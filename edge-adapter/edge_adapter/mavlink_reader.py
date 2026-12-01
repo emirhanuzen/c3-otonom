@@ -28,7 +28,7 @@ log = logging.getLogger(__name__)
 # The MAVLink message types we care about. Everything else is ignored.
 # MISSION_CURRENT is both stored (telemetry status.missionSeq) and forwarded (ROUTE / MISSION_UPLOAD).
 WANTED = {"HEARTBEAT", "GLOBAL_POSITION_INT", "VFR_HUD", "SYS_STATUS", "GPS_RAW_INT", "FENCE_STATUS",
-          "MISSION_CURRENT", "HOME_POSITION"}
+          "MISSION_CURRENT", "HOME_POSITION", "ATTITUDE", "TERRAIN_REPORT", "NAV_CONTROLLER_OUTPUT"}
 # Replies to commands, passed on to the listeners instead of being stored.
 # STATUSTEXT carries the autopilot's reason for refusing to arm ("PreArm: ...");
 # the MISSION_* messages drive the fence and route uploads (FENCE_UPLOAD, ROUTE).
@@ -39,6 +39,8 @@ FORWARDED = {"COMMAND_ACK", "PARAM_VALUE", "STATUSTEXT", "MISSION_REQUEST", "MIS
 FENCE_STATUS_INTERVAL_US = 1_000_000
 # The home position rarely changes; asked for every 5 s.
 HOME_POSITION_INTERVAL_US = 5_000_000
+# TERRAIN_REPORT (telemetry terrain) is not in every firmware's standard streams; asked for once a second.
+TERRAIN_REPORT_INTERVAL_US = 1_000_000
 
 RECONNECT_INTERVAL_S = 5  # seconds between two connection attempts of one aircraft
 # pymavlink does not raise when SITL closes the TCP socket, recv() just keeps
@@ -142,6 +144,10 @@ class MavlinkReader:
             msg.get_srcSystem(), msg.get_srcComponent(),
             mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
             mavutil.mavlink.MAVLINK_MSG_ID_HOME_POSITION, HOME_POSITION_INTERVAL_US, 0, 0, 0, 0, 0)
+        link.conn.mav.command_long_send(
+            msg.get_srcSystem(), msg.get_srcComponent(),
+            mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+            mavutil.mavlink.MAVLINK_MSG_ID_TERRAIN_REPORT, TERRAIN_REPORT_INTERVAL_US, 0, 0, 0, 0, 0)
         link.stream_requested = True
         log.info("Aircraft %d answered on %s, telemetry stream requested at %d Hz",
                  msg.get_srcSystem(), link.connection_string, self.stream_rate_hz)

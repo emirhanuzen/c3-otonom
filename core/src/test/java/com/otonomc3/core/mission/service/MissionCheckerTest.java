@@ -1,6 +1,7 @@
 package com.otonomc3.core.mission.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.Mockito.mock;
@@ -12,6 +13,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.otonomc3.core.config.RouteProperties;
+import com.otonomc3.core.config.MissionProperties;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.mission.dto.MissionLegDto;
@@ -43,7 +45,7 @@ class MissionCheckerTest {
 
 	private final RoutePlanner planner = new RoutePlanner(new RouteProperties(150, 10_000, 22));
 	private final RouteService routeService = mock(RouteService.class);
-	private final MissionChecker checker = new MissionChecker(planner, routeService);
+	private final MissionChecker checker = new MissionChecker(planner, routeService, MissionProperties.defaults());
 
 	@BeforeEach
 	void setUp() {
@@ -63,6 +65,22 @@ class MissionCheckerTest {
 				.containsExactly(org.assertj.core.groups.Tuple.tuple(0, 1, false),
 						org.assertj.core.groups.Tuple.tuple(1, 2, false));
 		assertThat(validation.waypointsInZone()).isEmpty();
+		// A 90° turn is no warning.
+		assertThat(validation.warnings()).isEmpty();
+	}
+
+	@Test
+	void sharpTurnIsAWarningThatDoesNotBlock() {
+		// East 6 km, then back west-north-west: a ~169° turn at the second waypoint.
+		MissionValidationDto validation = checker.validate(
+				List.of(point(0, 2000, 100), point(6000, 2000, 100), point(1000, 3000, 100)), false, null);
+
+		assertThat(validation.ok()).isTrue();
+		assertThat(validation.warnings()).singleElement().satisfies(warning -> {
+			assertThat(warning.index()).isEqualTo(1);
+			assertThat(warning.turnDeg()).isGreaterThan(120);
+			assertThat(warning.message()).isEqualTo("2. noktada keskin dönüş (169°): sapma beklenir");
+		});
 	}
 
 	@Test
@@ -170,6 +188,24 @@ class MissionCheckerTest {
 
 		assertThat(fix.added()).isEmpty();
 		assertThat(fix.waypoints()).isEqualTo(mission);
+	}
+
+	@Test
+	void autofixSmoothsSharpCornersOnlyWhenAsked() {
+		List<MissionWaypointDto> mission = List.of(point(0, 2000, 100), point(6000, 2000, 120), point(1000, 3000, 100));
+
+		assertThat(checker.autofix(mission, false, MAX_WAYPOINTS).added()).isEmpty();
+
+		MissionChecker.Fix fix = checker.autofix(mission, false, MAX_WAYPOINTS, true);
+
+		// Two points after the corner: 120 m (the turn radius) straight on, then 120 m toward the turn (north).
+		assertThat(fix.added()).containsExactly(2, 3);
+		assertThat(fix.waypoints()).hasSize(5);
+		assertThat(fix.waypoints().get(1)).isEqualTo(mission.get(1));
+		assertThat(fix.waypoints().get(2).lon()).isCloseTo(LON0 + 6120 / M_PER_DEG_LON, within(1e-6));
+		assertThat(fix.waypoints().get(3).lat()).isCloseTo(LAT0 + 2120 / M_PER_DEG_LAT, within(1e-6));
+		assertThat(fix.waypoints().get(3).alt()).isEqualTo(120.0);
+		assertThat(fix.validation().warnings()).isEmpty();
 	}
 
 	@Test

@@ -1,7 +1,7 @@
 /*
- * Test page (test.html). Tokens (colors, font, radii), the connection indicator,
- * the SİMÜLASYON tag and the base look of buttons and fields come from map.css,
- * which is loaded first; the theme is the map's (theme.js).
+ * Test page (test.html). Tokens (colors, fonts, radii) of docs/DESIGN.md, the connection
+ * indicator, the SİMÜLASYON tag, the status icons (ui.js) and the base look of buttons and
+ * fields come from map.css, which is loaded first; the theme is the map's (theme.js).
  */
 
 body.test-page {
@@ -20,13 +20,13 @@ body.test-page {
 	gap: 8px 16px;
 	min-height: var(--topbar-h);
 	padding: 8px 16px;
-	border-bottom: 1px solid var(--border);
-	background: var(--surface-solid);
+	border-bottom: 1px solid var(--line);
+	background: var(--bg-1);
 }
 
 .test-header h1 {
 	margin: 0;
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 14px;
 	font-weight: 500;
 }
@@ -41,17 +41,17 @@ body.test-page {
 	align-items: center;
 	min-height: 32px;
 	padding: 0 12px;
-	border: 1px solid var(--border-strong);
+	border: 1px solid var(--line-strong);
 	border-radius: var(--radius);
-	background: var(--surface-2);
-	color: var(--text);
+	background: var(--bg-2);
+	color: var(--text-1);
 	font-size: 12px;
 	font-weight: 600;
 	text-decoration: none;
 }
 
 .back-link:hover {
-	background: var(--surface-hover);
+	background: var(--bg-3);
 }
 
 main {
@@ -72,23 +72,22 @@ h2 {
 
 .hint {
 	margin: 0 0 8px;
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 13px;
 }
 
 .notice {
 	margin: 48px auto;
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 18px;
 	text-align: center;
 }
 
 .table-wrap {
 	overflow-x: auto;
-	border: 1px solid var(--border);
+	border: 1px solid var(--line);
 	border-radius: var(--radius-lg);
-	background: var(--surface-solid);
-	box-shadow: var(--shadow-sm);
+	background: var(--bg-1);
 }
 
 table {
@@ -99,15 +98,15 @@ table {
 th,
 td {
 	padding: 8px 12px;
-	border-bottom: 1px solid var(--border);
+	border-bottom: 1px solid var(--line);
 	text-align: left;
 	vertical-align: middle;
 	white-space: nowrap;
 }
 
 thead th {
-	background: var(--surface-2);
-	color: var(--muted);
+	background: var(--bg-2);
+	color: var(--text-2);
 	font-size: 11px;
 	font-weight: 600;
 	letter-spacing: 0.04em;
@@ -129,19 +128,21 @@ td {
 }
 
 tr.empty td {
-	color: var(--muted);
+	color: var(--text-2);
 }
 
 /* --- Fleet table ---------------------------------------------------------------- */
 
-.fleet-table .dot {
-	display: inline-block;
-	margin-right: 6px;
-	vertical-align: middle;
+.link-cell {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
 }
 
-.fleet-table tr.status-stale td,
-.fleet-table tr.status-lost td { color: var(--muted); }
+/* Stale data fades, as on the map; the link cell stays readable. */
+.fleet-table tr:is(.status-stale, .status-lost) :is(td.battery, td.gps, td.alt, td.mode) {
+	opacity: var(--stale-opacity);
+}
 
 .faults {
 	display: flex;
@@ -164,39 +165,27 @@ tr.empty td {
 
 .test-page .faults .reset {
 	border-color: var(--accent);
-	color: var(--accent);
 }
 
 /* --- History table ---------------------------------------------------------------- */
 
 .history-table .time {
-	font-variant-numeric: tabular-nums;
+	color: var(--text-2);
 }
 
 .history-table .detail {
-	color: var(--muted);
+	color: var(--text-2);
 	white-space: normal;
 }
 
+/* Command status: shape coded icon and the status in words; no colored fill. */
 .status-badge {
-	display: inline-block;
-	padding: 0 8px;
-	border-radius: 6px;
-	background: var(--surface-2);
-	color: var(--muted);
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--text-1);
 	font-size: 12px;
-	font-weight: 600;
-	line-height: 20px;
-}
-
-.command-accepted .status-badge {
-	background: var(--online-soft);
-	color: var(--online);
-}
-
-.command-failed .status-badge {
-	background: var(--lost-soft);
-	color: var(--critical);
+	font-weight: 500;
 }
 
 @media (max-width: 720px) {

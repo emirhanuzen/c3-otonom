@@ -1074,3 +1074,125 @@ def test_land_without_mission_current_of_the_landing_is_timeout(executor, clock)
     result = single_result(executor)
     assert result.status is CommandStatus.TIMEOUT
     assert "MISSION_CURRENT with item 1 or 2" in result.detail
+
+
+# --- Terrain frame, navigation parameters, terrain setup ---------------------------------
+
+def test_mission_with_terrain_frame_uploads_waypoints_above_the_ground(executor, reader):
+    executor.handle_message(command("MISSION_UPLOAD", {"waypoints": MISSION_POINTS, "loop": True,
+                                                       "altFrame": "TERRAIN"}))
+    request_route_items(executor, 5)
+    items = uploaded_items(reader)
+    # The home placeholder keeps its absolute altitude and the DO_JUMP its own frame.
+    assert items[0][3] == mavlink.MAV_FRAME_GLOBAL
+    assert {item[3] for item in items[1:4]} == {mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT_INT}
+    assert [item[13] for item in items[1:4]] == [100.0, 120.0, 100.0]
+    assert items[4][3] == mavlink.MAV_FRAME_MISSION
+
+    executor.on_mavlink(DRONE, mission_ack(mission_type=MISSION))
+    executor.on_mavlink(DRONE, mission_current(1))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE))
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert "uploaded with altitudes above the terrain" in result.detail
+
+
+def test_route_with_terrain_frame(executor, reader):
+    executor.handle_message(command("ROUTE", {"waypoints": ROUTE_POINTS, "altFrame": "TERRAIN"}))
+    request_route_items(executor, 4)
+    items = uploaded_items(reader)
+    assert {item[3] for item in items[1:]} == {mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT_INT}
+
+
+def test_wp_radius_and_l1_period_are_set_before_the_upload(executor, reader):
+    executor.handle_message(command("MISSION_UPLOAD", {"waypoints": MISSION_POINTS, "wpRadius": 40,
+                                                       "l1Period": 15}))
+    assert sent_param_sets(reader) == [("WP_RADIUS", 40.0)]
+    assert not [name for name, _ in reader.sent() if name == "mission_count"]
+
+    executor.on_mavlink(DRONE, param_value("WP_RADIUS", 40))
+    assert sent_param_sets(reader) == [("WP_RADIUS", 40.0), ("NAVL1_PERIOD", 15.0)]
+    executor.on_mavlink(DRONE, param_value("NAVL1_PERIOD", 15))
+    assert reader.sent()[-1] == ("mission_count", (DRONE, 1, 4, MISSION))
+
+    request_route_items(executor, 4)
+    executor.on_mavlink(DRONE, mission_ack(mission_type=MISSION))
+    executor.on_mavlink(DRONE, mission_current(1))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE))
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert result.detail.startswith("WP_RADIUS=40, NAVL1_PERIOD=15, mission of 3 waypoint(s) uploaded")
+
+
+def test_missing_navigation_parameter_is_skipped_and_the_upload_goes_on(executor, reader, clock):
+    executor.handle_message(command("ROUTE", {"waypoints": ROUTE_POINTS, "wpRadius": 40, "l1Period": 15}))
+    executor.on_mavlink(DRONE, param_value("WP_RADIUS", 40))
+    # No NAVL1_PERIOD on this firmware: no PARAM_VALUE comes.
+    clock.advance(2)
+    executor.tick()
+    assert reader.sent()[-1] == ("mission_count", (DRONE, 1, 4, MISSION))
+
+    request_route_items(executor, 4)
+    executor.on_mavlink(DRONE, mission_ack(mission_type=MISSION))
+    executor.on_mavlink(DRONE, mission_current(1))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE))
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert "WP_RADIUS=40, NAVL1_PERIOD skipped (no answer), route of 3" in result.detail
+
+
+def test_navigation_parameter_with_another_value_is_skipped(executor, reader):
+    executor.handle_message(command("ROUTE", {"waypoints": ROUTE_POINTS, "wpRadius": 40}))
+    executor.on_mavlink(DRONE, param_value("WP_RADIUS", 90))
+    assert reader.sent()[-1] == ("mission_count", (DRONE, 1, 4, MISSION))
+
+
+def test_without_navigation_params_no_parameter_is_set(executor, reader):
+    executor.handle_message(route_command())
+    assert sent_param_sets(reader) == []
+
+
+@pytest.fixture
+def setup_executor(reader, clock):
+    reader.fleet = {DRONE: object()}
+    return CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc, setup_terrain=True)
+
+
+def test_terrain_setup_enables_terrain_following_once_without_a_result(setup_executor, reader, caplog):
+    caplog.set_level("INFO")
+    setup_executor.tick()
+    assert sent_param_sets(reader) == [("TERRAIN_ENABLE", 1.0)]
+    setup_executor.on_mavlink(DRONE, param_value("TERRAIN_ENABLE", 1))
+    assert sent_param_sets(reader) == [("TERRAIN_ENABLE", 1.0), ("TERRAIN_FOLLOW", 1.0)]
+    setup_executor.on_mavlink(DRONE, param_value("TERRAIN_FOLLOW", 1))
+
+    assert setup_executor.take_results() == []
+    assert "Terrain setup of drone 3: TERRAIN_ENABLE=1, TERRAIN_FOLLOW=1 (ACCEPTED)" in caplog.text
+    setup_executor.tick()
+    assert len(sent_param_sets(reader)) == 2                  # only once per aircraft
+
+
+def test_terrain_setup_logs_a_missing_parameter(setup_executor, reader, clock, caplog):
+    setup_executor.tick()
+    clock.advance(2)
+    setup_executor.tick()                                     # TERRAIN_ENABLE never answered
+    setup_executor.on_mavlink(DRONE, param_value("TERRAIN_FOLLOW", 1))
+    assert "TERRAIN_ENABLE skipped (no answer)" in caplog.text
+
+
+def test_command_waits_for_the_terrain_setup(setup_executor, reader):
+    setup_executor.tick()
+    setup_executor.handle_message(command("RTL"))
+    assert not [args for name, args in reader.sent() if name == "command_long"]
+    setup_executor.on_mavlink(DRONE, param_value("TERRAIN_ENABLE", 1))
+    setup_executor.on_mavlink(DRONE, param_value("TERRAIN_FOLLOW", 1))
+    assert reader.sent()[-1][0] == "command_long"
+
+
+def test_goto_with_terrain_frame_sends_do_reposition_above_the_terrain(executor, reader):
+    executor.handle_message(command("GOTO", {"lat": 38.6063, "lon": 39.2914, "alt": 120, "altFrame": "TERRAIN"}))
+    name, args = reader.sent()[-1]
+    assert name == "command_int"
+    assert args[2] == mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT_INT
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_REPOSITION))
+    assert single_result(executor).detail.endswith("at 120 m above the terrain")

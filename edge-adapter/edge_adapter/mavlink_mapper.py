@@ -6,9 +6,12 @@ All MAVLink-specific knowledge lives here: scaled integer units, the
 Fields whose message has not arrived yet stay None.
 """
 
+import math
+
 from pymavlink import mavutil
 
-from edge_adapter.telemetry import Battery, DroneTelemetry, Gps, Home, Position, Status, Velocity
+from edge_adapter.telemetry import (TERRAIN_OK, TERRAIN_PENDING, Attitude, Battery, DroneTelemetry, Gps, Home,
+                                    Navigation, Position, Status, Terrain, Velocity)
 
 # MAVLink uses these values to say "unknown" in some fields.
 UINT8_UNKNOWN = 255
@@ -26,7 +29,39 @@ def to_telemetry(drone_id, state):
         status=_status(state.messages.get("HEARTBEAT"), state.messages.get("FENCE_STATUS"),
                        state.messages.get("MISSION_CURRENT")),
         home=_home(state.messages.get("HOME_POSITION")),
+        attitude=_attitude(state.messages.get("ATTITUDE")),
+        terrain=_terrain(state.messages.get("TERRAIN_REPORT")),
+        navigation=_navigation(state.messages.get("NAV_CONTROLLER_OUTPUT")),
     )
+
+
+def _terrain(msg):
+    """TERRAIN_REPORT: terrain_height (m MSL) and current_height (m above the terrain).
+
+    Without the message the status is UNAVAILABLE. While blocks are still pending the
+    heights may be placeholders (ArduPilot sends 0 for an unknown height), so they stay unknown.
+    """
+    if msg is None:
+        return Terrain()
+    if msg.pending > 0:
+        return Terrain(status=TERRAIN_PENDING)
+    return Terrain(height=float(msg.terrain_height), agl=float(msg.current_height), status=TERRAIN_OK)
+
+
+def _navigation(msg):
+    if msg is None:
+        return Navigation()
+    # xtrack_error: metres, signed; wp_dist: metres (uint16).
+    return Navigation(xtrack_error=float(msg.xtrack_error), wp_dist=float(msg.wp_dist))
+
+
+def _attitude(msg):
+    if msg is None:
+        return Attitude()
+    # ATTITUDE.roll/pitch are radians; NaN would mean the autopilot does not know them.
+    roll = math.degrees(msg.roll) if math.isfinite(msg.roll) else None
+    pitch = math.degrees(msg.pitch) if math.isfinite(msg.pitch) else None
+    return Attitude(roll=roll, pitch=pitch)
 
 
 def _home(msg):

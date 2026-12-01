@@ -18,6 +18,8 @@ ALTITUDE_DIGITS = 2
 SPEED_DIGITS = 2
 VOLTAGE_DIGITS = 2
 HEADING_DIGITS = 1
+ATTITUDE_DIGITS = 1
+TERRAIN_DIGITS = 1
 
 
 def _round(value, digits):
@@ -74,6 +76,21 @@ def build_snapshot(telemetry, session_id, seq, timestamp):
             "lat": _round(telemetry.home.lat, LATLON_DIGITS),
             "lon": _round(telemetry.home.lon, LATLON_DIGITS),
             "altMsl": _round(telemetry.home.alt_msl, ALTITUDE_DIGITS),
+        },
+        # Added without a schema version change: consumers ignore fields they do not know.
+        "attitude": {
+            "roll": _round(telemetry.attitude.roll, ATTITUDE_DIGITS),
+            "pitch": _round(telemetry.attitude.pitch, ATTITUDE_DIGITS),
+        },
+        # Also added without a schema version change (TERRAIN_REPORT, NAV_CONTROLLER_OUTPUT).
+        "terrain": {
+            "terrainHeight": _round(telemetry.terrain.height, TERRAIN_DIGITS),
+            "agl": _round(telemetry.terrain.agl, TERRAIN_DIGITS),
+            "terrainStatus": telemetry.terrain.status,
+        },
+        "navigation": {
+            "xtrackError": _round(telemetry.navigation.xtrack_error, TERRAIN_DIGITS),
+            "wpDist": _round(telemetry.navigation.wp_dist, TERRAIN_DIGITS),
         },
     }
 

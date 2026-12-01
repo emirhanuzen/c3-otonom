@@ -56,6 +56,20 @@ PLANE_MODE_TAKEOFF = 13
 
 PARAM_TAKEOFF_ALT = "TKOFF_ALT"              # metres
 
+# Navigation of ROUTE / MISSION_UPLOAD (optional params wpRadius, l1Period).
+PARAM_WP_RADIUS = "WP_RADIUS"                # metres: a waypoint counts as reached within this
+PARAM_L1_PERIOD = "NAVL1_PERIOD"             # seconds: L1 controller period, smaller = tighter tracking
+# Terrain following, set once per aircraft when the adapter first hears it (setup_terrain).
+PARAM_TERRAIN_ENABLE = "TERRAIN_ENABLE"
+PARAM_TERRAIN_FOLLOW = "TERRAIN_FOLLOW"
+# A parameter the firmware may not have: without a PARAM_VALUE within this it is skipped.
+OPTIONAL_PARAM_TIMEOUT_S = 2
+# altFrame of ROUTE / MISSION_UPLOAD -> MAVLink frame of the waypoint items.
+ALT_FRAMES = {
+    "RELATIVE": mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+    "TERRAIN": mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT_INT,
+}
+
 # Onboard geofence (FENCE_UPLOAD).
 PARAM_FENCE_ACTION = "FENCE_ACTION"
 PARAM_FENCE_TYPE = "FENCE_TYPE"              # bitmask; FENCE_TYPE_POLYGON is the polygon fences' bit
@@ -109,6 +123,7 @@ class _Run:
     steps: object               # the command's generator
     wait: _Await | None = None
     deadline: float = 0.0       # monotonic time by which `wait` must be satisfied
+    internal: tuple | None = None  # (drone_id, label) of an adapter task (terrain setup): logged, no result
 
 
 def _utcnow():
@@ -117,7 +132,7 @@ def _utcnow():
 
 class CommandExecutor:
     def __init__(self, reader, reply_timeout_s=REPLY_TIMEOUT_S, max_age_s=MAX_COMMAND_AGE_S,
-                 monotonic=time.monotonic, utcnow=_utcnow):
+                 monotonic=time.monotonic, utcnow=_utcnow, setup_terrain=False):
         self.reader = reader
         self.reply_timeout_s = reply_timeout_s
         self.max_age = timedelta(seconds=max_age_s)
@@ -129,6 +144,9 @@ class CommandExecutor:
         self._gps_param = {}               # drone_id -> PARAM_GPS_ENABLE or PARAM_GPS_DISABLE
         self._link_drop_until = {}         # drone_id -> monotonic time the telemetry drop ends
         self._prearm = defaultdict(lambda: deque(maxlen=PREARM_MEMORY))  # drone_id -> (monotonic, text)
+        # setup_terrain: TERRAIN_ENABLE=1 and TERRAIN_FOLLOW=1 on every aircraft once, when first heard.
+        self._setup_terrain = setup_terrain
+        self._terrain_setup_done = set()   # drone ids whose setup has started
 
     # --- Called from the main loop ----------------------------------------------
     def handle_message(self, body):
@@ -168,6 +186,8 @@ class CommandExecutor:
                 else:
                     self._finish_run(run, CommandStatus.TIMEOUT,
                                      f"no {run.wait.description} within {self.reply_timeout_s:g} s")
+        if self._setup_terrain:
+            self._start_terrain_setups()
         for drone_id in list(self._queues):
             self._start_next(drone_id)
         for drone_id, until in list(self._link_drop_until.items()):
@@ -225,9 +245,36 @@ class CommandExecutor:
         run.deadline = self._monotonic() + timeout
 
     def _finish_run(self, run, status, detail):
-        del self._running[run.command.drone_id]
+        drone_id = run.command.drone_id if run.internal is None else run.internal[0]
+        del self._running[drone_id]
         run.steps.close()
+        if run.internal is not None:
+            level = logging.INFO if status is CommandStatus.ACCEPTED else logging.WARNING
+            log.log(level, "%s of drone %s: %s (%s)", run.internal[1], drone_id, detail, status.value)
+            return
         self._finish_command(run.command, status, detail)
+
+    # --- Terrain setup -----------------------------------------------------------
+    def _start_terrain_setups(self):
+        """Start the terrain setup of every aircraft heard from that has none yet and is not busy."""
+        for drone_id in sorted(getattr(self.reader, "fleet", {})):
+            if (drone_id in self._terrain_setup_done or drone_id in self._running or self._queues.get(drone_id)
+                    or self.reader.connection_for(drone_id) is None):
+                continue
+            self._terrain_setup_done.add(drone_id)
+            run = _Run(None, self._terrain_setup(drone_id), internal=(drone_id, "Terrain setup"))
+            self._running[drone_id] = run
+            self._advance(run, None)
+
+    def _terrain_setup(self, drone_id):
+        """TERRAIN_ENABLE=1, TERRAIN_FOLLOW=1, each checked with its PARAM_VALUE; a missing one is skipped."""
+        enable = yield from self._try_set_param(drone_id, PARAM_TERRAIN_ENABLE, 1)
+        follow = yield from self._try_set_param(drone_id, PARAM_TERRAIN_FOLLOW, 1)
+        detail = f"{enable}, {follow}"
+        if "skipped" in detail:
+            # Logged as a warning: the aircraft will not follow the terrain.
+            raise _Outcome(CommandStatus.FAILED, detail)
+        return detail
 
     def _finish_command(self, command, status, detail):
         self._finish(command.command_id, command.drone_id, command.type.value, status, detail)
@@ -251,14 +298,19 @@ class CommandExecutor:
         if kind is CommandType.LOITER:
             return (yield from self._set_mode(drone_id, "LOITER", PLANE_MODE_LOITER))
         if kind is CommandType.GOTO:
-            return (yield from self._reposition(drone_id, params["lat"], params["lon"], params["alt"]))
+            return (yield from self._reposition(drone_id, params["lat"], params["lon"], params["alt"],
+                                                params.get("altFrame", "RELATIVE")))
         if kind is CommandType.ROUTE:
-            return (yield from self._route(drone_id, params["waypoints"]))
+            navigation = yield from self._navigation_params(drone_id, params)
+            route = yield from self._route(drone_id, params["waypoints"], params.get("altFrame", "RELATIVE"))
+            return f"{navigation}{route}"
         if kind is CommandType.LAND:
             return (yield from self._land(drone_id, params["approach"], params["land"]))
         if kind is CommandType.MISSION_UPLOAD:
-            return (yield from self._mission_upload(drone_id, params["waypoints"], params["loop"],
-                                                    params["startSeq"]))
+            navigation = yield from self._navigation_params(drone_id, params)
+            mission = yield from self._mission_upload(drone_id, params["waypoints"], params["loop"],
+                                                      params["startSeq"], params.get("altFrame", "RELATIVE"))
+            return f"{navigation}{mission}"
         if kind is CommandType.TAKEOFF:
             return (yield from self._takeoff(drone_id, params["alt"]))
         if kind is CommandType.FENCE_UPLOAD:
@@ -386,7 +438,38 @@ class CommandExecutor:
             send_item(self._connection(drone_id), seq)
             sent.add(seq)
 
-    def _route(self, drone_id, waypoints):
+    def _navigation_params(self, drone_id, params):
+        """WP_RADIUS and NAVL1_PERIOD before an upload, when the command carries them; "" when it does not.
+
+        A parameter this firmware does not have (no PARAM_VALUE) or that does not take the value is
+        skipped and logged; it never fails the upload.
+        """
+        parts = []
+        for key, name in (("wpRadius", PARAM_WP_RADIUS), ("l1Period", PARAM_L1_PERIOD)):
+            if params.get(key) is not None:
+                parts.append((yield from self._try_set_param(drone_id, name, params[key])))
+        return "".join(f"{part}, " for part in parts)
+
+    def _try_set_param(self, drone_id, name, value):
+        """PARAM_SET checked with its PARAM_VALUE, like _set_param, but a missing or different answer is
+        only logged and the detail says "<name> skipped (...)"."""
+        self._connection(drone_id).mav.param_set_send(
+            drone_id, AUTOPILOT, name.encode("ascii"), float(value), mavlink.MAV_PARAM_TYPE_REAL32)
+        reply = yield _Await(f"PARAM_VALUE for {name}",
+                             lambda m: m.get_type() == "PARAM_VALUE" and _param_id(m) == name,
+                             timeout_s=OPTIONAL_PARAM_TIMEOUT_S, optional=True)
+        if reply is None:
+            log.warning("Drone %s: parameter %s did not answer within %g s, skipped (not on this firmware?)",
+                        drone_id, name, OPTIONAL_PARAM_TIMEOUT_S)
+            return f"{name} skipped (no answer)"
+        if not math.isclose(reply.param_value, value, rel_tol=1e-4, abs_tol=1e-4):
+            log.warning("Drone %s: parameter %s is %g, expected %g; skipped", drone_id, name,
+                        reply.param_value, value)
+            return f"{name} skipped (is {reply.param_value:g})"
+        log.info("Drone %s: parameter %s=%g set", drone_id, name, value)
+        return f"{name}={value:g}"
+
+    def _route(self, drone_id, waypoints, alt_frame="RELATIVE"):
         """Upload the route as the mission, make item 1 current, then switch to AUTO.
 
         Item 0 is ArduPilot's home slot; it gets the aircraft's current position as a
@@ -394,30 +477,34 @@ class CommandExecutor:
         target is a NAV_LOITER_UNLIM, so the plane circles there instead of ending the mission.
         The upload replaces the mission that was on the aircraft.
         """
+        frame = ALT_FRAMES[alt_frame]
         items = [self._home_placeholder(drone_id, waypoints[0])]
-        items += [_nav_item(mavlink.MAV_CMD_NAV_WAYPOINT, point) for point in waypoints[:-1]]
-        items.append(_nav_item(mavlink.MAV_CMD_NAV_LOITER_UNLIM, waypoints[-1]))
+        items += [_nav_item(mavlink.MAV_CMD_NAV_WAYPOINT, point, frame) for point in waypoints[:-1]]
+        items.append(_nav_item(mavlink.MAV_CMD_NAV_LOITER_UNLIM, waypoints[-1], frame))
         mode = yield from self._fly_mission(drone_id, items, 1)
-        return f"route of {len(waypoints)} waypoint(s) uploaded as the mission, item 1 current, {mode}"
+        return (f"route of {len(waypoints)} waypoint(s) uploaded as the mission{_frame_text(alt_frame)}, "
+                f"item 1 current, {mode}")
 
-    def _mission_upload(self, drone_id, waypoints, loop, start_seq):
+    def _mission_upload(self, drone_id, waypoints, loop, start_seq, alt_frame="RELATIVE"):
         """Upload a planned mission, make item start_seq current, then switch to AUTO.
 
         Items: 0 the home placeholder (as for ROUTE), 1..n the waypoints. A loop's waypoints are
         all NAV_WAYPOINTs followed by DO_JUMP(1, -1), which sends the plane back to item 1 for ever;
         otherwise the last waypoint is a NAV_LOITER_UNLIM, so the plane circles there.
         """
+        frame = ALT_FRAMES[alt_frame]
         items = [self._home_placeholder(drone_id, waypoints[0])]
         if loop:
-            items += [_nav_item(mavlink.MAV_CMD_NAV_WAYPOINT, point) for point in waypoints]
+            items += [_nav_item(mavlink.MAV_CMD_NAV_WAYPOINT, point, frame) for point in waypoints]
             # param1: the item to jump to; param2: repeat count, -1 = for ever.
             items.append((mavlink.MAV_CMD_DO_JUMP, mavlink.MAV_FRAME_MISSION, 1, -1, 0, 0, 0))
         else:
-            items += [_nav_item(mavlink.MAV_CMD_NAV_WAYPOINT, point) for point in waypoints[:-1]]
-            items.append(_nav_item(mavlink.MAV_CMD_NAV_LOITER_UNLIM, waypoints[-1]))
+            items += [_nav_item(mavlink.MAV_CMD_NAV_WAYPOINT, point, frame) for point in waypoints[:-1]]
+            items.append(_nav_item(mavlink.MAV_CMD_NAV_LOITER_UNLIM, waypoints[-1], frame))
         mode = yield from self._fly_mission(drone_id, items, start_seq)
         kind = "looped mission" if loop else "mission"
-        return f"{kind} of {len(waypoints)} waypoint(s) uploaded, item {start_seq} current, {mode}"
+        return (f"{kind} of {len(waypoints)} waypoint(s) uploaded{_frame_text(alt_frame)}, item {start_seq} current, "
+                f"{mode}")
 
     def _land(self, drone_id, approach, land):
         """Upload a landing: [home, DO_LAND_START, approach waypoint, NAV_LAND], start at DO_LAND_START, AUTO.
@@ -511,12 +598,17 @@ class CommandExecutor:
                                       mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, custom_mode)
         return f"mode {name} set"
 
-    def _reposition(self, drone_id, lat, lon, alt):
-        """MAV_CMD_DO_REPOSITION as COMMAND_INT; lat/lon go into x/y as degrees * 10^7."""
+    def _reposition(self, drone_id, lat, lon, alt, alt_frame="RELATIVE"):
+        """MAV_CMD_DO_REPOSITION as COMMAND_INT; lat/lon go into x/y as degrees * 10^7.
+
+        altFrame TERRAIN sends MAV_FRAME_GLOBAL_TERRAIN_ALT_INT: ArduPlane's
+        handle_command_int_do_reposition turns it into an ABOVE_TERRAIN location and keeps it
+        (no conversion to absolute for terrain_alt) for the GUIDED waypoint.
+        """
         command = mavlink.MAV_CMD_DO_REPOSITION
         self._connection(drone_id).mav.command_int_send(
             drone_id, AUTOPILOT,
-            mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+            ALT_FRAMES[alt_frame],
             command,
             0, 0,                                           # current, autocontinue: unused
             -1,                                             # param1: ground speed, -1 = default
@@ -527,7 +619,7 @@ class CommandExecutor:
         )
         ack = yield self._await_ack(command)
         self._check_ack(command, ack)
-        return f"repositioning to {lat:.7f}, {lon:.7f} at {alt:g} m"
+        return f"repositioning to {lat:.7f}, {lon:.7f} at {alt:g} m{' above the terrain' if alt_frame == 'TERRAIN' else ''}"
 
     def _set_param(self, drone_id, name, value):
         """PARAM_SET, then check the PARAM_VALUE the autopilot answers with."""
@@ -578,10 +670,15 @@ class CommandExecutor:
         return f"{_command_name(command)} accepted"
 
 
-def _nav_item(command, point):
-    """A navigation mission item at (lat, lon, alt above home), with the autopilot's default params."""
+def _nav_item(command, point, frame=mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT):
+    """A navigation mission item at (lat, lon, alt): alt above home, or above the ground in the terrain frame."""
     lat, lon, alt = point
-    return (command, mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT, 0, 0, lat, lon, alt)
+    return (command, frame, 0, 0, lat, lon, alt)
+
+
+def _frame_text(alt_frame):
+    """The detail's note on the terrain frame; nothing for the default frame."""
+    return " with altitudes above the terrain" if alt_frame == "TERRAIN" else ""
 
 
 def _is_mission(msg, mission_type, *types):

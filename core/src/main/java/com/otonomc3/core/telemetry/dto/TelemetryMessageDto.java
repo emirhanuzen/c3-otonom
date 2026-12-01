@@ -23,14 +23,73 @@ public record TelemetryMessageDto(
 		Battery battery,
 		Gps gps,
 		Status status,
-		Home home) {
+		Home home,
+		Attitude attitude,
+		Terrain terrain,
+		Navigation navigation) {
 
 	public static final int SCHEMA_VERSION = 2;
 
-	/** Without the home (unknown). */
+	/** Without the home and the attitude (unknown). */
 	public TelemetryMessageDto(Integer schemaVersion, UUID sessionId, Integer droneId, Long seq, Instant timestamp,
 			Position position, Velocity velocity, Battery battery, Gps gps, Status status) {
-		this(schemaVersion, sessionId, droneId, seq, timestamp, position, velocity, battery, gps, status, null);
+		this(schemaVersion, sessionId, droneId, seq, timestamp, position, velocity, battery, gps, status, null, null,
+				null, null);
+	}
+
+	/** Without the attitude (unknown; publishers before it was added). */
+	public TelemetryMessageDto(Integer schemaVersion, UUID sessionId, Integer droneId, Long seq, Instant timestamp,
+			Position position, Velocity velocity, Battery battery, Gps gps, Status status, Home home) {
+		this(schemaVersion, sessionId, droneId, seq, timestamp, position, velocity, battery, gps, status, home, null,
+				null, null);
+	}
+
+	/** Without the terrain and the navigation (publishers before they were added). */
+	public TelemetryMessageDto(Integer schemaVersion, UUID sessionId, Integer droneId, Long seq, Instant timestamp,
+			Position position, Velocity velocity, Battery battery, Gps gps, Status status, Home home,
+			Attitude attitude) {
+		this(schemaVersion, sessionId, droneId, seq, timestamp, position, velocity, battery, gps, status, home,
+				attitude, null, null);
+	}
+
+	/** The terrain under the drone, as terrainStatus says (MAVLink TERRAIN_REPORT). */
+	public static final String TERRAIN_OK = "OK";
+
+	/**
+	 * The ground under the drone (MAVLink TERRAIN_REPORT); added without a schema version change.
+	 *
+	 * @param terrainHeight metres above mean sea level of the ground; null unless terrainStatus is OK
+	 * @param agl           metres above that ground; null unless terrainStatus is OK
+	 * @param terrainStatus OK, PENDING (terrain blocks still loading) or UNAVAILABLE (no terrain report)
+	 */
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record Terrain(Double terrainHeight, Double agl, String terrainStatus) {
+
+		/** agl when the terrain data is OK, otherwise null. */
+		public Double knownAgl() {
+			return TERRAIN_OK.equals(terrainStatus) ? agl : null;
+		}
+
+	}
+
+	/**
+	 * The autopilot's navigation (MAVLink NAV_CONTROLLER_OUTPUT); added without a schema version change.
+	 *
+	 * @param xtrackError metres off the line to the current waypoint, signed
+	 * @param wpDist      metres to the current waypoint
+	 */
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record Navigation(Double xtrackError, Double wpDist) {
+	}
+
+	/**
+	 * Roll and pitch in degrees (MAVLink ATTITUDE); added without a schema version change, null when unknown.
+	 *
+	 * @param roll  positive when the right wing is down
+	 * @param pitch positive when the nose is up
+	 */
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record Attitude(Double roll, Double pitch) {
 	}
 
 	/** The autopilot's home (MAVLink HOME_POSITION); the fields are null until the autopilot sent it. */

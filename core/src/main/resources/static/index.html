@@ -7,7 +7,7 @@
 	<link rel="icon" href="favicon.svg" type="image/svg+xml">
 	<link rel="preconnect" href="https://fonts.googleapis.com">
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-	<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+	<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap">
 	<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
 		integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 	<link rel="stylesheet" href="css/map.css">
@@ -31,6 +31,8 @@
 			<symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7"/><path d="M6 9.5V20h12V9.5"/><path d="M10 20v-5h4v5"/></symbol>
 			<symbol id="i-land" viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M4 8l4-1 9 5a2 2 0 0 1-1.4 3.6L5 13z"/></symbol>
 			<symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 7a8 8 0 1 0 11.4 0"/></symbol>
+			<symbol id="i-focus" viewBox="0 0 24 24"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/><circle cx="12" cy="12" r="2.5"/></symbol>
+			<symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
 		</defs>
 	</svg>
 
@@ -42,9 +44,11 @@
 		</div>
 		<div class="topbar-status">
 			<span class="sim-tag" hidden>SİMÜLASYON</span>
-			<div class="connection"><span class="dot"></span><span class="text">Yükleniyor…</span></div>
-			<button type="button" class="alarm-badge" data-drawer="alarms" title="Aktif alarmlar">
+			<div class="connection"><span class="conn-icon"></span><span class="text">Yükleniyor…</span></div>
+			<button type="button" class="alarm-badge" data-drawer="alarms" title="Aktif alarmlar (A)">
 				<svg class="icon" aria-hidden="true"><use href="#i-alarms"/></svg>
+				<svg class="status-icon s-warn" aria-hidden="true"><use href="#s-warn"/></svg>
+				<svg class="status-icon s-crit" aria-hidden="true"><use href="#s-crit"/></svg>
 				<span class="alarm-badge-count">0</span>
 			</button>
 		</div>
@@ -54,13 +58,13 @@
 		<button type="button" class="rail-button" data-drawer="fleet" title="Filo (F)">
 			<svg class="icon" aria-hidden="true"><use href="#i-fleet"/></svg><span>Filo</span>
 		</button>
-		<button type="button" class="rail-button" data-drawer="missions" title="Görevler">
+		<button type="button" class="rail-button" data-drawer="missions" title="Görevler (G)">
 			<svg class="icon" aria-hidden="true"><use href="#i-missions"/></svg><span>Görevler</span>
 		</button>
-		<button type="button" class="rail-button" data-drawer="zones" title="Yasak bölgeler">
+		<button type="button" class="rail-button" data-drawer="zones" title="Yasak bölgeler (B)">
 			<svg class="icon" aria-hidden="true"><use href="#i-zones"/></svg><span>Bölgeler</span>
 		</button>
-		<button type="button" class="rail-button" data-drawer="alarms" title="Alarmlar">
+		<button type="button" class="rail-button" data-drawer="alarms" title="Alarmlar (A)">
 			<svg class="icon" aria-hidden="true"><use href="#i-alarms"/></svg><span>Alarmlar</span>
 			<span class="rail-badge" hidden></span>
 		</button>
@@ -85,7 +89,8 @@
 			<section class="drawer-pane" data-pane="fleet" data-title="Filo" hidden>
 				<div class="fleet-summary"></div>
 				<ul class="drone-list"><li class="empty">Henüz İHA yok</li></ul>
-				<p class="pane-hint">Kısayol: 1-9 İHA seçer · F filo · Esc kapatır</p>
+				<p class="pane-hint">Kısayollar: <kbd>1</kbd>-<kbd>9</kbd> İHA seçer · <kbd>F</kbd> filo · <kbd>G</kbd> görevler ·
+					<kbd>B</kbd> bölgeler · <kbd>A</kbd> alarmlar · <kbd>Space</kbd> kritik alarmı onaylar · <kbd>Esc</kbd> kapatır</p>
 			</section>
 			<section class="drawer-pane" data-pane="missions" data-title="Görevler" hidden>
 				<div class="mission-controls mission-body"></div>
@@ -95,6 +100,7 @@
 			</section>
 			<section class="drawer-pane" data-pane="alarms" data-title="Alarmlar" hidden>
 				<ul class="alarm-list"><li class="empty">Aktif alarm yok</li></ul>
+				<p class="pane-hint"><kbd>Space</kbd>: seçili İHA'nın, yoksa listedeki ilk onaylanmamış kritik alarmı onaylar</p>
 			</section>
 			<section class="drawer-pane" data-pane="layers" data-title="Katmanlar" hidden>
 				<div class="pane-group">
@@ -102,6 +108,15 @@
 					<div class="segmented" role="radiogroup" aria-label="Tema">
 						<button type="button" role="radio" data-theme-choice="dark">Koyu</button>
 						<button type="button" role="radio" data-theme-choice="light">Açık</button>
+					</div>
+				</div>
+				<div class="pane-group">
+					<h3 class="pane-group-title">İHA sembolü</h3>
+					<div class="segmented" role="radiogroup" aria-label="İHA sembolü">
+						<button type="button" role="radio" data-symbology-choice="military"
+							title="MIL-STD-2525 / APP-6 dost hava unsuru, insansız hava aracı">Askerî semboloji</button>
+						<button type="button" role="radio" data-symbology-choice="simple"
+							title="Yöne dönen uçak ikonu">Basit ikon</button>
 					</div>
 				</div>
 				<div class="pane-group trail-controls">
@@ -136,6 +151,9 @@
 	<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
 		integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 	<script src="https://cdn.jsdelivr.net/npm/@stomp/stompjs@7.0.0/bundles/stomp.umd.min.js"></script>
+	<script src="https://cdn.jsdelivr.net/npm/milsymbol@2.2.0/dist/milsymbol.js"
+		integrity="sha384-nBeSn7MTFykY3q7Irc8DaMFNJsqvJE1xMmD74ebMBp8ZK6QTtcooJ6Yb8+62w8ur" crossorigin="anonymous"></script>
+	<script src="js/ui.js"></script>
 	<script src="js/layout.js"></script>
 	<script src="js/commands.js"></script>
 	<script src="js/geofences.js"></script>

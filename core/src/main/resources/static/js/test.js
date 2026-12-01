@@ -6,10 +6,11 @@
  *
  * One row per drone with its live values (GET /api/drones, then /topic/drones)
  * and the FAULT_* command buttons; below, the last 20 commands as they change
- * on /topic/commands.
+ * on /topic/commands. Same tokens, fonts and status icons as the map (map.css, ui.js).
  */
 (() => {
 	const Commands = window.OtonomCommands;
+	const Ui = window.OtonomUi;
 	const HISTORY_SIZE = 20;
 	const RECONNECT_DELAY_MS = 2000;
 	const LINK_DROP_SECONDS = [5, 15, 30];
@@ -23,11 +24,13 @@
 	};
 	// MAVLink GPS_FIX_TYPE.
 	const FIX_LABELS = ['GPS yok', 'Fix yok', '2D', '3D', 'DGPS', 'RTK float', 'RTK fixed', 'Statik', 'PPP'];
-	const CONNECTION_TEXTS = {
-		connecting: 'Sunucuya bağlanıyor…',
-		connected: 'Sunucuya bağlı',
-		disconnected: 'Bağlantı koptu, yeniden deneniyor…',
+	const CONNECTION_STATES = {
+		connecting: { text: 'Sunucuya bağlanıyor…', kind: 'pending' },
+		connected: { text: 'Sunucuya bağlı', kind: 'ok' },
+		disconnected: { text: 'Bağlantı koptu, yeniden deneniyor…', kind: 'crit' },
 	};
+	/** Command status class (Commands.statusClass) -> status icon. */
+	const COMMAND_KINDS = { pending: 'pending', accepted: 'ok', failed: 'crit' };
 
 	/** Buttons of the commands column; LINK_DROP and RESET are added separately. */
 	const FAULTS = [
@@ -107,8 +110,10 @@
 	}
 
 	function setConnection(state) {
+		const { text, kind } = CONNECTION_STATES[state];
 		connectionEl.className = `connection ${state}`;
-		connectionEl.querySelector('.text').textContent = CONNECTION_TEXTS[state];
+		Ui.setStatusIcon(connectionEl.querySelector('.conn-icon'), kind, text);
+		connectionEl.querySelector('.text').textContent = text;
 	}
 
 	// --- Drones --------------------------------------------------------------------
@@ -124,10 +129,13 @@
 		const { row } = entry;
 		const link = state.linkStatus;
 		row.className = `status-${link.toLowerCase()}`;
-		row.querySelector('.link-text').textContent = LINK_LABELS[link] ?? link;
-		row.querySelector('.battery').textContent = state.battery?.percent == null ? '—' : `%${state.battery.percent}`;
-		row.querySelector('.gps').textContent = gpsText(state.gps);
-		row.querySelector('.alt').textContent = state.position?.altRel == null ? '—' : `${formatNumber(state.position.altRel, 1)} m`;
+		Ui.setStatusIcon(row.querySelector('.link-icon'), Ui.LINK_KINDS[link], LINK_LABELS[link] ?? link);
+		row.querySelector('.link-text').textContent = link === 'ONLINE'
+			? LINK_LABELS[link] : `${LINK_LABELS[link] ?? link} · ${Math.round(state.ageMs / 1000)} sn`;
+		row.querySelector('.battery').innerHTML = state.battery?.percent == null ? Ui.numHtml(null)
+			: `<span class="num">%${state.battery.percent}</span>`;
+		row.querySelector('.gps').innerHTML = gpsHtml(state.gps);
+		row.querySelector('.alt').innerHTML = Ui.numHtml(state.position?.altRel, 0, 'm');
 		row.querySelector('.mode').textContent = state.status?.mode ?? '—';
 		// The core refuses commands to a drone that is not ONLINE (409).
 		row.querySelectorAll('button, select').forEach((control) => {
@@ -140,7 +148,7 @@
 		row.dataset.droneId = droneId;
 		row.innerHTML = `
 			<th scope="row">${label(droneId)}</th>
-			<td><span class="dot"></span> <span class="link-text"></span></td>
+			<td><span class="link-cell"><span class="link-icon"></span><span class="link-text"></span></span></td>
 			<td class="num battery"></td>
 			<td class="gps"></td>
 			<td class="num alt"></td>
@@ -236,13 +244,14 @@
 
 	function fillHistoryRow(row, time, droneId, commandText, cls, statusText, detail) {
 		row.className = `command-${cls}`;
-		row.innerHTML = '<td class="time"></td><td></td><td></td><td><span class="status-badge"></span></td>'
+		row.innerHTML = '<td class="time num"></td><td></td><td></td>'
+			+ `<td><span class="status-badge">${Ui.statusIcon(COMMAND_KINDS[cls] ?? 'off')}<span></span></span></td>`
 			+ '<td class="detail"></td>';
 		const cells = row.children;
 		cells[0].textContent = formatTime(time);
 		cells[1].textContent = label(droneId);
 		cells[2].textContent = commandText;
-		cells[3].firstElementChild.textContent = statusText;
+		cells[3].querySelector('.status-badge > span').textContent = statusText;
 		cells[4].textContent = detail ?? '';
 	}
 
@@ -252,17 +261,13 @@
 		return `IHA-${droneId}`;
 	}
 
-	function gpsText(gps) {
+	function gpsHtml(gps) {
 		if (gps?.fixType == null && gps?.satellites == null) {
-			return '—';
+			return Ui.numHtml(null);
 		}
 		const fix = gps.fixType == null ? '—' : (FIX_LABELS[gps.fixType] ?? String(gps.fixType));
 		const satellites = gps.satellites == null ? '—' : gps.satellites;
-		return `${fix} / ${satellites}`;
-	}
-
-	function formatNumber(value, digits) {
-		return value.toLocaleString('tr-TR', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+		return `${Ui.escapeHtml(fix)} / <span class="num">${satellites}</span>`;
 	}
 
 	function formatTime(iso) {

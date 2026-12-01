@@ -13,6 +13,8 @@ What it does, in a single loop (no threads):
      the aircraft's MAVLink link and publishes their results
      (docs/contracts/command-v1.md). An aircraft under FAULT_LINK_DROP gets
      no snapshots for the requested time.
+  7. Sets TERRAIN_ENABLE=1 and TERRAIN_FOLLOW=1 on every aircraft once and logs when its
+     terrain data is missing or still loading (terrain_watch.py).
 
 Data flow of one snapshot:
   mavlink_reader (raw MAVLink messages) -> mavlink_mapper (DroneTelemetry)
@@ -41,6 +43,7 @@ from edge_adapter.mavlink_reader import MavlinkReader
 from edge_adapter.outbox import Outbox
 from edge_adapter.publisher import PublishResult, Publisher
 from edge_adapter.schema import build_snapshot, to_json
+from edge_adapter.terrain_watch import TerrainWatch
 
 log = logging.getLogger("edge_adapter")
 
@@ -76,7 +79,9 @@ def run():
     commands = CommandChannel(config.rabbitmq_host, config.rabbitmq_port,
                               config.rabbitmq_user, config.rabbitmq_password,
                               max_backoff_s=config.rabbitmq_max_backoff_s)
-    executor = CommandExecutor(reader)
+    # setup_terrain: TERRAIN_ENABLE=1 and TERRAIN_FOLLOW=1 on every aircraft when it is first heard.
+    executor = CommandExecutor(reader, setup_terrain=True)
+    terrain = TerrainWatch()
     # COMMAND_ACK / PARAM_VALUE read by reader.poll() go straight to the waiting commands.
     reader.add_listener(executor.on_mavlink)
 
@@ -108,6 +113,7 @@ def run():
                     if executor.is_link_dropped(drone_id):
                         continue  # FAULT_LINK_DROP: the core must see this aircraft go silent
                     telemetry = to_telemetry(drone_id, state)
+                    terrain.update(drone_id, telemetry.terrain.status)
                     outbox.append(drone_id, to_json(build_snapshot(telemetry, session_id, seq[drone_id], timestamp)))
                     seq[drone_id] += 1
                 next_publish += publish_period

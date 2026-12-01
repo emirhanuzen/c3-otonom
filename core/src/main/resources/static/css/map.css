@@ -1,98 +1,113 @@
 /*
- * Map page (index.html) and the shared look of the test page (test.html).
- * Colors are tokens on :root: dark by default, light with data-theme="light" on
- * <html> (theme.js). Spacing follows an 8 px grid; corners are 8-12 px.
- * Link status and alarm severity share three colors: online green, stale/warning
- * orange, lost/critical red.
+ * Map page (index.html) and the shared look of the test page (test.html), after docs/DESIGN.md.
+ *
+ * Every color is a token on :root (section 2 of the guide): dark by default, light with
+ * data-theme="light" on <html> (theme.js). Nothing below the token blocks writes a color value;
+ * derived colors are mixed from the tokens. Map layers that Leaflet draws with SVG attributes
+ * read the tokens through OtonomUi.color() (ui.js).
+ *
+ * Quiet normal, loud abnormal: normal state is told in grays; green, orange and red appear only in
+ * the shape coded status icons (ui.js), the battery bar's low levels and real alarms. Only an
+ * unacknowledged critical alarm blinks. 8 px grid; radius 6 px for controls, 10 px for cards.
  */
 
-/* --- Tokens ------------------------------------------------------------------------- */
+/* --- Tokens ------------------------------------------------------------------------------- */
 
 :root,
 :root[data-theme="dark"] {
 	color-scheme: dark;
-	--bg: #0b0f14;
-	--surface: rgba(17, 22, 29, 0.9);
-	--surface-solid: #121821;
-	--surface-2: #19202b;
-	--surface-hover: #212a37;
-	--border: rgba(255, 255, 255, 0.08);
-	--border-strong: rgba(255, 255, 255, 0.16);
-	--text: #e6edf3;
-	--muted: #8d99a8;
-	--accent: #4c8dff;
-	--accent-hover: #6aa1ff;
-	--accent-soft: rgba(76, 141, 255, 0.16);
-	--on-accent: #fff;
-	--online: #2fbf71;
-	--stale: #f29b38;
-	--lost: #f0544c;
-	--neutral: #6b7686;
-	--online-soft: rgba(47, 191, 113, 0.16);
-	--stale-soft: rgba(242, 155, 56, 0.16);
-	--lost-soft: rgba(240, 84, 76, 0.18);
-	--shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
-	--shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.3);
-	--label-bg: rgba(18, 24, 33, 0.85);
-	--fence-line: #e6edf3;
-	--point-ring: #e6edf3;
-	--point-bg: #121821;
-	--scrollbar: rgba(255, 255, 255, 0.14);
+	--bg-0: #0b0e12;
+	--bg-1: #12161c;
+	--bg-2: #1a2028;
+	--line: #2a323d;
+	--text-1: #e6eaf0;
+	--text-2: #9aa5b1;
+	--text-3: #5f6b78;
+	--accent: #4da3ff;
+	--ok: #3fb950;
+	--warn: #d29922;
+	--crit: #f85149;
+	--zone-perm: #b62324;
+	--zone-temp: #d29922;
+	--zone-mission: #a371f7;
+
+	/* Text on an --accent fill: dark on the light blue of the dark theme (7:1). */
+	--on-accent: #0b0e12;
+	/* Attitude indicator: sky and ground as two grays. */
+	--adi-sky: #4a5563;
+	--adi-ground: #262d36;
+	--shadow-color: #000000;
+	/* Base map tiles (DESIGN.md 6): dim and low contrast, so they do not compete with the symbols. */
+	--tile-filter: invert(1) hue-rotate(180deg) brightness(0.62) contrast(0.72) saturate(0.12);
 }
 
 :root[data-theme="light"] {
 	color-scheme: light;
-	--bg: #eef1f5;
-	--surface: rgba(255, 255, 255, 0.92);
-	--surface-solid: #fff;
-	--surface-2: #f3f5f8;
-	--surface-hover: #e8edf3;
-	--border: rgba(15, 23, 42, 0.1);
-	--border-strong: rgba(15, 23, 42, 0.2);
-	--text: #16202c;
-	--muted: #5b6878;
+	--bg-0: #e9edf2;
+	--bg-1: #ffffff;
+	--bg-2: #f1f4f8;
+	--line: #d3d9e1;
+	--text-1: #141a22;
+	--text-2: #4e5a68;
+	--text-3: #8a95a3;
 	--accent: #1f6feb;
-	--accent-hover: #1a5fd0;
-	--accent-soft: rgba(31, 111, 235, 0.12);
-	--on-accent: #fff;
-	--online: #1f9d55;
-	--stale: #d97706;
-	--lost: #d1242f;
-	--neutral: #8a94a3;
-	--online-soft: rgba(31, 157, 85, 0.12);
-	--stale-soft: rgba(217, 119, 6, 0.13);
-	--lost-soft: rgba(209, 36, 47, 0.12);
-	--shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
-	--shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.1);
-	--label-bg: rgba(255, 255, 255, 0.88);
-	--fence-line: #1f2933;
-	--point-ring: #1f2933;
-	--point-bg: #fff;
-	--scrollbar: rgba(15, 23, 42, 0.2);
+	--ok: #1a7f37;
+	--warn: #9a6700;
+	--crit: #cf222e;
+	--zone-perm: #b62324;
+	--zone-temp: #bf8700;
+	--zone-mission: #8250df;
+
+	--on-accent: #ffffff;
+	--adi-sky: #c3ccd6;
+	--adi-ground: #7d8895;
+	--shadow-color: #0b1220;
+	--tile-filter: grayscale(0.55) contrast(0.85) brightness(1.02);
 }
 
 :root {
-	/* Aliases used by the modules: alarm severities have the link status colors. */
-	--critical: var(--lost);
-	--critical-bg: var(--lost-soft);
-	--warning: var(--stale);
-	--warning-bg: var(--stale-soft);
-	--accepted-bg: var(--online-soft);
-	--failed-bg: var(--lost-soft);
-	--pending-bg: var(--surface-2);
-	--panel-bg: var(--surface);
+	/* Drone colors (symbol frame, trail, route, mission): blue, cyan, violet, pink and yellow-green tones,
+	   never a status red, orange or green. The same in both themes, so the trails need no redraw. */
+	--uav-1: #3b82f6;
+	--uav-2: #06b6d4;
+	--uav-3: #8b5cf6;
+	--uav-4: #ec4899;
+	--uav-5: #a3b818;
+	--uav-6: #0ea5e9;
+	--uav-7: #d946ef;
+	--uav-8: #6366f1;
+
+	/* Derived from the tokens above. */
+	--bg-3: color-mix(in srgb, var(--bg-2) 86%, var(--text-1));
+	--line-strong: color-mix(in srgb, var(--line) 70%, var(--text-2));
+	--panel: color-mix(in srgb, var(--bg-1) 92%, transparent);
+	--label-bg: color-mix(in srgb, var(--bg-1) 86%, transparent);
+	--accent-soft: color-mix(in srgb, var(--accent) 16%, transparent);
+	--accent-strong: color-mix(in srgb, var(--accent) 85%, var(--text-1));
+	--warn-soft: color-mix(in srgb, var(--warn) 14%, transparent);
+	--crit-soft: color-mix(in srgb, var(--crit) 16%, transparent);
+	--fence-line: var(--text-1);
+	--point-ring: var(--text-1);
+	--point-bg: var(--bg-1);
+	--shadow: 0 4px 16px color-mix(in srgb, var(--shadow-color) 28%, transparent);
+	--shadow-sm: 0 1px 4px color-mix(in srgb, var(--shadow-color) 20%, transparent);
+	--scrollbar: color-mix(in srgb, var(--text-2) 35%, transparent);
+
+	/* Opacity of everything a drone shows while its data is stale (STALE or LOST). */
+	--stale-opacity: 0.45;
 
 	--topbar-h: 48px;
 	--rail-w: 56px;
 	--drawer-w: 340px;
+	--card-w: 720px;
 	--gap: 8px;
-	--radius: 8px;
-	--radius-lg: 12px;
+	--radius: 6px;
+	--radius-lg: 10px;
 	--font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-	--mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+	--mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
 }
 
-/* --- Base ---------------------------------------------------------------------------- */
+/* --- Base ------------------------------------------------------------------------------------ */
 
 *,
 *::before,
@@ -107,8 +122,8 @@ body {
 }
 
 body {
-	background: var(--bg);
-	color: var(--text);
+	background: var(--bg-0);
+	color: var(--text-1);
 	font-family: var(--font);
 	font-size: 13px;
 	line-height: 1.4;
@@ -121,8 +136,8 @@ body {
 
 .icon {
 	flex: none;
-	width: 18px;
-	height: 18px;
+	width: 16px;
+	height: 16px;
 	fill: none;
 	stroke: currentColor;
 	stroke-width: 1.7;
@@ -140,7 +155,52 @@ body {
 	outline-offset: 2px;
 }
 
-/* --- Controls (buttons, fields) ----------------------------------------------------- */
+/* Numbers: mono and tabular, so a changing value never moves its neighbors; the unit is dimmer. */
+.num,
+.mono {
+	font-family: var(--mono);
+	font-variant-numeric: tabular-nums;
+	font-feature-settings: "tnum" 1, "zero" 0;
+}
+
+.num.unknown {
+	color: var(--text-3);
+}
+
+.unit {
+	margin-left: 2px;
+	color: var(--text-2);
+	font-family: var(--font);
+	font-size: 0.85em;
+	font-weight: 400;
+}
+
+/* Short labels only are upper case. */
+.label {
+	color: var(--text-2);
+	font-size: 11px;
+	font-weight: 500;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+/* --- Status icons (ui.js) ------------------------------------------------------------------ */
+
+.status-icon {
+	flex: none;
+	width: 10px;
+	height: 10px;
+	fill: currentColor;
+	vertical-align: -1px;
+}
+
+.status-icon.s-ok { color: var(--ok); }
+.status-icon.s-warn { color: var(--warn); }
+.status-icon.s-crit { color: var(--crit); }
+.status-icon.s-pending { color: var(--text-2); }
+.status-icon.s-off { color: var(--text-3); }
+
+/* --- Controls (buttons, fields) ------------------------------------------------------------ */
 
 :where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button {
 	display: inline-flex;
@@ -149,52 +209,57 @@ body {
 	gap: 6px;
 	min-height: 32px;
 	padding: 4px 12px;
-	border: 1px solid var(--border-strong);
+	border: 1px solid var(--line-strong);
 	border-radius: var(--radius);
-	background: var(--surface-2);
-	color: var(--text);
+	background: var(--bg-2);
+	color: var(--text-1);
 	font: inherit;
 	font-size: 12px;
 	font-weight: 500;
 	cursor: pointer;
-	transition: background 0.12s, border-color 0.12s;
+	transition: background 0.12s ease-out, border-color 0.12s ease-out;
 }
 
 :where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button:hover:not(:disabled) {
-	background: var(--surface-hover);
+	background: var(--bg-3);
 }
 
 :where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button:disabled {
 	cursor: not-allowed;
-	opacity: 0.45;
+	color: var(--text-3);
+	border-color: var(--line);
 }
 
 :where(.drawer, .drone-card, .leaflet-popup, .test-page) :is(input[type="text"], input[type="number"],
 	input[type="datetime-local"], select) {
 	min-height: 32px;
 	padding: 4px 8px;
-	border: 1px solid var(--border-strong);
+	border: 1px solid var(--line-strong);
 	border-radius: var(--radius);
-	background: var(--surface-2);
-	color: var(--text);
+	background: var(--bg-2);
+	color: var(--text-1);
 	font: inherit;
 	font-size: 12px;
 	font-variant-numeric: tabular-nums;
 }
 
+:where(.drawer, .drone-card, .leaflet-popup) input[type="number"] {
+	font-family: var(--mono);
+}
+
 :where(.drawer, .drone-card, .leaflet-popup) :is(input, select):focus {
 	border-color: var(--accent);
 	outline: none;
-	box-shadow: 0 0 0 3px var(--accent-soft);
+	box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 :where(.drawer, .drone-card, .leaflet-popup) input:invalid {
-	border-color: var(--critical);
+	border-color: var(--crit);
 }
 
+/* Primary action: --accent fill. */
 .button.primary,
-.confirm-actions .confirm-yes,
-.mission-controls .confirm-yes {
+:where(.drawer, .drone-card, .leaflet-popup, .test-page) button.primary {
 	border-color: var(--accent);
 	background: var(--accent);
 	color: var(--on-accent);
@@ -202,9 +267,33 @@ body {
 }
 
 .button.primary:hover:not(:disabled),
+:where(.drawer, .drone-card, .leaflet-popup, .test-page) button.primary:hover:not(:disabled) {
+	background: var(--accent-strong);
+}
+
+/*
+ * The yes button of a confirmation (Havalan, Eve dön, İniş yap, Motoru kapat, Başlat, Sil...): neutral,
+ * with a red border, since this is the step that does it. There are no red buttons.
+ */
+.confirm-actions .confirm-yes,
+.mission-controls .confirm-yes,
+.leaflet-popup .danger {
+	border-color: var(--crit);
+	background: var(--bg-2);
+	color: var(--text-1);
+	font-weight: 600;
+}
+
 .confirm-actions .confirm-yes:hover:not(:disabled),
-.mission-controls .confirm-yes:hover:not(:disabled) {
-	background: var(--accent-hover);
+.mission-controls .confirm-yes:hover:not(:disabled),
+.leaflet-popup .danger:hover:not(:disabled) {
+	background: var(--crit-soft);
+}
+
+/* Ghost button: no fill until hovered. */
+:where(.drone-card) button.ghost {
+	border-color: var(--line);
+	background: transparent;
 }
 
 .icon-button {
@@ -217,7 +306,7 @@ body {
 	border: none;
 	border-radius: var(--radius);
 	background: transparent;
-	color: var(--muted);
+	color: var(--text-2);
 	cursor: pointer;
 }
 
@@ -230,8 +319,26 @@ body {
 
 .icon-button:hover,
 :where(.drawer, .drone-card) .icon-button:hover:not(:disabled) {
-	background: var(--surface-hover);
-	color: var(--text);
+	background: var(--bg-3);
+	color: var(--text-1);
+}
+
+/* Small square icon button inside a list row ("Göreve git", "Bölgeye git"). */
+:where(.drawer) button.row-icon {
+	flex: none;
+	width: 28px;
+	min-height: 28px;
+	height: 28px;
+	padding: 0;
+	border-color: transparent;
+	background: transparent;
+	color: var(--text-2);
+}
+
+:where(.drawer) button.row-icon:hover:not(:disabled) {
+	border-color: var(--line-strong);
+	background: var(--bg-3);
+	color: var(--text-1);
 }
 
 /* On/off switch: the checkbox stays in place for keyboard and screen readers, but is invisible. */
@@ -266,8 +373,8 @@ body {
 	width: 34px;
 	height: 20px;
 	border-radius: 10px;
-	background: var(--border-strong);
-	transition: background 0.15s;
+	background: var(--line-strong);
+	transition: background 0.15s ease-out;
 	pointer-events: none;
 }
 
@@ -279,9 +386,8 @@ body {
 	width: 14px;
 	height: 14px;
 	border-radius: 50%;
-	background: #fff;
-	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-	transition: transform 0.15s;
+	background: var(--text-1);
+	transition: transform 0.15s ease-out;
 }
 
 .switch input:checked + .switch-track {
@@ -289,6 +395,7 @@ body {
 }
 
 .switch input:checked + .switch-track::after {
+	background: var(--on-accent);
 	transform: translateX(14px);
 }
 
@@ -303,42 +410,26 @@ body {
 	grid-auto-flow: column;
 	gap: 4px;
 	padding: 4px;
-	border: 1px solid var(--border);
+	border: 1px solid var(--line);
 	border-radius: var(--radius);
-	background: var(--surface-2);
+	background: var(--bg-2);
 }
 
 .drawer .segmented button {
 	min-height: 28px;
 	border: none;
-	border-radius: 6px;
+	border-radius: 4px;
 	background: transparent;
-	color: var(--muted);
+	color: var(--text-2);
 }
 
 .drawer .segmented button[aria-checked="true"] {
-	background: var(--surface-solid);
-	color: var(--text);
-	box-shadow: var(--shadow-sm);
+	background: var(--bg-1);
+	color: var(--text-1);
+	box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 
-/* Status dots: link status and connection. */
-.dot {
-	flex: none;
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
-	background: var(--neutral);
-}
-
-.status-online .dot,
-.connection.connected .dot { background: var(--online); }
-.status-stale .dot { background: var(--stale); }
-.status-lost .dot,
-.connection.disconnected .dot { background: var(--lost); }
-.connection.connecting .dot { background: var(--stale); }
-
-/* --- Top bar ----------------------------------------------------------------------------- */
+/* --- Top bar ------------------------------------------------------------------------------------ */
 
 .topbar {
 	position: fixed;
@@ -350,20 +441,19 @@ body {
 	gap: 16px;
 	height: var(--topbar-h);
 	padding: 0 16px;
-	border-bottom: 1px solid var(--border);
-	background: var(--surface-solid);
+	border-bottom: 1px solid var(--line);
+	background: var(--bg-1);
 }
 
 .brand {
 	font-size: 14px;
-	font-weight: 700;
+	font-weight: 600;
 	letter-spacing: 0.12em;
 }
 
 .clock {
 	display: flex;
 	gap: 16px;
-	font-variant-numeric: tabular-nums;
 }
 
 .clock-item {
@@ -371,11 +461,11 @@ body {
 	align-items: baseline;
 	gap: 6px;
 	font-size: 14px;
-	font-weight: 600;
+	font-weight: 500;
 }
 
 .clock-zone {
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 11px;
 	font-weight: 500;
 	letter-spacing: 0.04em;
@@ -395,7 +485,7 @@ body {
 	align-items: center;
 	gap: 8px;
 	min-width: 0;
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 12px;
 	white-space: nowrap;
 }
@@ -406,13 +496,12 @@ body {
 }
 
 .sim-tag {
-	padding: 2px 8px;
-	border: 1px solid var(--stale);
-	border-radius: 6px;
-	background: var(--stale-soft);
-	color: var(--stale);
+	padding: 1px 8px;
+	border: 1px solid var(--warn);
+	border-radius: var(--radius);
+	color: var(--warn);
 	font-size: 11px;
-	font-weight: 700;
+	font-weight: 600;
 	letter-spacing: 0.08em;
 }
 
@@ -422,23 +511,33 @@ body {
 	gap: 6px;
 	height: 32px;
 	padding: 0 12px;
-	border: 1px solid var(--border);
+	border: 1px solid var(--line);
 	border-radius: 16px;
-	background: var(--surface-2);
-	color: var(--muted);
+	background: var(--bg-2);
+	color: var(--text-2);
 	font: inherit;
 	font-size: 13px;
-	font-weight: 700;
-	font-variant-numeric: tabular-nums;
+	font-weight: 600;
 	cursor: pointer;
 }
 
-.alarm-badge:hover { background: var(--surface-hover); }
-.alarm-badge.active { border-color: var(--accent); }
-.alarm-badge.has-warning { border-color: var(--warning); background: var(--warning-bg); color: var(--warning); }
-.alarm-badge.has-critical { border-color: var(--critical); background: var(--critical); color: #fff; }
+.alarm-badge .alarm-badge-count {
+	font-family: var(--mono);
+	font-variant-numeric: tabular-nums;
+}
 
-/* --- Icon rail ----------------------------------------------------------------------------- */
+.alarm-badge .status-icon {
+	display: none;
+}
+
+.alarm-badge:hover { background: var(--bg-3); }
+.alarm-badge.active { border-color: var(--accent); }
+.alarm-badge.has-warning { border-color: var(--warn); color: var(--text-1); }
+.alarm-badge.has-warning .status-icon.s-warn { display: block; }
+.alarm-badge.has-critical { border-color: var(--crit); background: var(--crit); color: var(--bg-0); }
+.alarm-badge.has-critical .status-icon.s-crit { display: block; color: var(--bg-0); }
+
+/* --- Icon rail ----------------------------------------------------------------------------------- */
 
 .rail {
 	position: fixed;
@@ -452,8 +551,8 @@ body {
 	gap: 4px;
 	width: var(--rail-w);
 	padding: 8px 0;
-	border-right: 1px solid var(--border);
-	background: var(--surface-solid);
+	border-right: 1px solid var(--line);
+	background: var(--bg-1);
 }
 
 .rail-button {
@@ -469,9 +568,9 @@ body {
 	border: none;
 	border-radius: var(--radius);
 	background: transparent;
-	color: var(--muted);
+	color: var(--text-2);
 	font: inherit;
-	font-size: 9px;
+	font-size: 10px;
 	font-weight: 500;
 	text-decoration: none;
 	cursor: pointer;
@@ -483,8 +582,8 @@ body {
 }
 
 .rail-button:hover {
-	background: var(--surface-hover);
-	color: var(--text);
+	background: var(--bg-3);
+	color: var(--text-1);
 }
 
 .rail-button.active {
@@ -498,8 +597,8 @@ body {
 	left: -4px;
 	top: 12px;
 	bottom: 12px;
-	width: 3px;
-	border-radius: 2px;
+	width: 2px;
+	border-radius: 1px;
 	background: var(--accent);
 }
 
@@ -514,19 +613,20 @@ body {
 	min-width: 16px;
 	padding: 0 4px;
 	border-radius: 8px;
-	background: var(--neutral);
-	color: #fff;
+	background: var(--text-3);
+	color: var(--bg-0);
+	font-family: var(--mono);
 	font-size: 10px;
-	font-weight: 700;
+	font-weight: 600;
 	line-height: 16px;
 	text-align: center;
 	font-variant-numeric: tabular-nums;
 }
 
-.rail-badge.has-warning { background: var(--warning); }
-.rail-badge.has-critical { background: var(--critical); }
+.rail-badge.has-warning { background: var(--warn); }
+.rail-badge.has-critical { background: var(--crit); }
 
-/* --- Map --------------------------------------------------------------------------------- */
+/* --- Map ------------------------------------------------------------------------------------------ */
 
 #map {
 	position: fixed;
@@ -535,47 +635,47 @@ body {
 	bottom: 0;
 	left: var(--rail-w);
 	z-index: 0;
-	background: var(--bg);
+	background: var(--bg-0);
 }
 
 .leaflet-container {
-	background: var(--bg);
+	background: var(--bg-0);
 	font-family: var(--font);
 }
 
-/* Dark theme base map: OpenStreetMap tiles inverted to a dark, low-saturation map. */
-.dark-tiles {
-	filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85) saturate(0.35);
+/* Base map tiles: dim and low contrast in the dark theme, desaturated in the light one (--tile-filter). */
+.base-tiles {
+	filter: var(--tile-filter);
 }
 
 /* Leaflet's own controls follow the theme; the zoom buttons move aside for the open drawer. */
 .leaflet-bar,
 .leaflet-touch .leaflet-bar {
 	overflow: hidden;
-	border: 1px solid var(--border) !important;
+	border: 1px solid var(--line) !important;
 	border-radius: var(--radius) !important;
 	box-shadow: var(--shadow-sm) !important;
 }
 
 .leaflet-bar a,
 .leaflet-touch .leaflet-bar a {
-	border-bottom-color: var(--border);
-	background: var(--surface-solid);
-	color: var(--text);
+	border-bottom-color: var(--line);
+	background: var(--bg-1);
+	color: var(--text-1);
 }
 
 .leaflet-bar a:hover {
-	background: var(--surface-hover);
-	color: var(--text);
+	background: var(--bg-3);
+	color: var(--text-1);
 }
 
 .leaflet-bar a.leaflet-disabled {
-	background: var(--surface-2);
-	color: var(--muted);
+	background: var(--bg-2);
+	color: var(--text-3);
 }
 
 .leaflet-top.leaflet-left {
-	transition: transform 0.18s ease;
+	transition: transform 0.16s ease-out;
 }
 
 body.drawer-open .leaflet-top.leaflet-left {
@@ -583,8 +683,8 @@ body.drawer-open .leaflet-top.leaflet-left {
 }
 
 .leaflet-control-attribution {
-	background: var(--surface) !important;
-	color: var(--muted);
+	background: var(--panel) !important;
+	color: var(--text-2);
 	font-size: 10px;
 }
 
@@ -594,13 +694,13 @@ body.drawer-open .leaflet-top.leaflet-left {
 
 .leaflet-popup-content-wrapper,
 .leaflet-popup-tip {
-	background: var(--surface-solid);
-	color: var(--text);
+	background: var(--bg-1);
+	color: var(--text-1);
 	box-shadow: var(--shadow);
 }
 
 .leaflet-popup-content-wrapper {
-	border: 1px solid var(--border);
+	border: 1px solid var(--line);
 	border-radius: var(--radius-lg);
 }
 
@@ -611,10 +711,10 @@ body.drawer-open .leaflet-top.leaflet-left {
 }
 
 .leaflet-container a.leaflet-popup-close-button {
-	color: var(--muted);
+	color: var(--text-2);
 }
 
-/* --- Drawer -------------------------------------------------------------------------------- */
+/* --- Drawer ------------------------------------------------------------------------------------- */
 
 .drawer {
 	position: fixed;
@@ -626,11 +726,11 @@ body.drawer-open .leaflet-top.leaflet-left {
 	flex-direction: column;
 	width: var(--drawer-w);
 	max-width: calc(100vw - var(--rail-w) - 2 * var(--gap));
-	border: 1px solid var(--border);
+	border: 1px solid var(--line);
 	border-radius: var(--radius-lg);
-	background: var(--surface);
-	box-shadow: var(--shadow);
-	backdrop-filter: blur(12px);
+	background: var(--panel);
+	box-shadow: var(--shadow-sm);
+	backdrop-filter: blur(8px);
 	animation: drawer-in 0.16s ease-out;
 }
 
@@ -644,7 +744,7 @@ body.drawer-open .leaflet-top.leaflet-left {
 	justify-content: space-between;
 	gap: 8px;
 	padding: 8px 8px 8px 16px;
-	border-bottom: 1px solid var(--border);
+	border-bottom: 1px solid var(--line);
 }
 
 .drawer-title {
@@ -662,22 +762,30 @@ body.drawer-open .leaflet-top.leaflet-left {
 
 .pane-hint {
 	margin: 16px 0 0;
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 11px;
+}
+
+.pane-hint kbd {
+	padding: 0 4px;
+	border: 1px solid var(--line-strong);
+	border-radius: 4px;
+	font-family: var(--mono);
+	font-size: 10px;
 }
 
 .pane-group + .pane-group {
 	margin-top: 16px;
 	padding-top: 16px;
-	border-top: 1px solid var(--border);
+	border-top: 1px solid var(--line);
 }
 
 .pane-group-title {
 	margin: 0 0 8px;
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 11px;
 	font-weight: 600;
-	letter-spacing: 0.06em;
+	letter-spacing: 0.04em;
 	text-transform: uppercase;
 }
 
@@ -695,20 +803,19 @@ body.drawer-open .leaflet-top.leaflet-left {
 
 .drawer li.empty {
 	padding: 16px 0;
-	color: var(--muted);
+	color: var(--text-2);
 	text-align: center;
 }
 
-/* --- Fleet drawer ------------------------------------------------------------------------------ */
+/* --- Fleet drawer --------------------------------------------------------------------------------- */
 
 .fleet-summary {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 8px 16px;
 	margin-bottom: 8px;
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 12px;
-	font-variant-numeric: tabular-nums;
 }
 
 .fleet-summary:empty {
@@ -724,181 +831,213 @@ body.drawer-open .leaflet-top.leaflet-left {
 .drone-list {
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
+	gap: 2px;
 }
 
+/* One line: status · name · color · mode · altitude · speed · battery · highest alarm. */
 .drone-list li[data-drone-id] {
-	display: flex;
+	position: relative;
+	display: grid;
+	grid-template-columns: 10px 40px 10px minmax(0, 1fr) 40px 48px 34px 10px;
 	align-items: center;
-	gap: 12px;
-	padding: 8px 12px;
-	border: 1px solid transparent;
+	gap: 5px;
+	min-height: 36px;
+	padding: 4px 8px 4px 10px;
 	border-radius: var(--radius);
 	cursor: pointer;
+	font-size: 12px;
 }
 
 .drone-list li[data-drone-id]:hover {
-	background: var(--surface-hover);
+	background: var(--bg-3);
 }
 
 .drone-list li.selected {
-	border-color: var(--accent);
 	background: var(--accent-soft);
+}
+
+.drone-list li.selected::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 4px;
+	bottom: 4px;
+	width: 2px;
+	background: var(--accent);
 }
 
 .drone-list li.no-position {
 	cursor: default;
-	opacity: 0.6;
 }
 
-/* The drone's own color (plane icon and trail). */
+/* Stale data fades (DESIGN.md 1.6); the status icon and the age stay readable. */
+.drone-list li.is-stale :is(.name, .swatch, .mode, .alt, .speed, .battery) {
+	opacity: var(--stale-opacity);
+}
+
+/* The drone's own color (symbol frame and trail). */
 .drone-list .swatch {
-	flex: none;
-	width: 4px;
-	height: 28px;
+	width: 10px;
+	height: 4px;
 	border-radius: 2px;
-}
-
-.drone-main {
-	display: flex;
-	flex: 1;
-	flex-direction: column;
-	min-width: 0;
 }
 
 .drone-list .name {
 	font-weight: 600;
+	white-space: nowrap;
 }
 
-.drone-meta {
+.drone-list .mode {
 	overflow: hidden;
-	color: var(--muted);
-	font-size: 12px;
-	font-variant-numeric: tabular-nums;
+	color: var(--text-2);
+	font-size: 11px;
+	font-weight: 500;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.drone-list .link {
-	display: inline-flex;
-	flex: none;
-	align-items: center;
-	gap: 6px;
-	color: var(--muted);
-	font-size: 12px;
+.drone-list :is(.alt, .speed, .battery) {
+	text-align: right;
+	white-space: nowrap;
 }
 
-.drone-list .status-online .link-text { color: var(--online); }
-.drone-list .status-stale .link-text { color: var(--stale); }
-.drone-list .status-lost .link-text { color: var(--lost); }
+.drone-list .age {
+	grid-column: 4 / 8;
+	color: var(--text-2);
+	font-size: 11px;
+}
 
-/* --- Drone marker ------------------------------------------------------------------------------ */
+.drone-list .alarm-level {
+	display: flex;
+	justify-content: center;
+}
 
-/* Replaces Leaflet's default white box around divIcons. */
+/* --- Drone markers ------------------------------------------------------------------------------- */
+
+/* Replaces Leaflet's default white box around divIcons; the icon has no size, its content is placed around the point. */
 .drone-marker {
 	background: none;
 	border: none;
 }
 
-.drone-icon {
-	position: relative;
-	width: 32px;
-	height: 32px;
+.drone-mark {
+	position: absolute;
+	left: 0;
+	top: 0;
 	cursor: pointer;
 }
 
-.drone-plane {
-	display: block;
-	transform-origin: 50% 50%;
-	filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
+/* APP-6 symbol (milsymbol): its SVG is placed so its anchor is on the position (map.js). */
+.drone-symbol {
+	position: absolute;
+	line-height: 0;
 }
 
-/* The fill is the drone's own color (--drone-color, set per marker), same as its trail. */
+.drone-symbol svg {
+	display: block;
+	overflow: visible;
+}
+
+/* Simple icon: an airplane turned to the heading, in the drone's color. */
+.drone-plane {
+	position: absolute;
+	left: -14px;
+	top: -14px;
+	display: block;
+	width: 28px;
+	height: 28px;
+	transform-origin: 50% 50%;
+}
+
 .drone-plane path {
-	fill: var(--drone-color, var(--neutral));
-	stroke: #fff;
+	fill: var(--drone-color);
+	stroke: var(--bg-0);
 	stroke-width: 1;
 	stroke-linejoin: round;
 }
 
-/* Link status: ONLINE as is, STALE faded, LOST faded with a red cross on top. */
-.drone-icon.status-stale .drone-plane,
-.drone-icon.status-lost .drone-plane {
-	opacity: 0.45;
+.drone-mark.status-lost .drone-plane path {
+	fill: var(--bg-2);
+	stroke: var(--text-3);
+	stroke-width: 1.5;
 }
 
-.drone-lost {
-	display: none;
-	position: absolute;
-	left: 9px;
-	top: 9px;
-	pointer-events: none;
-}
-
-.drone-lost path {
-	fill: none;
-	stroke: var(--lost);
-	stroke-width: 2.5;
-	stroke-linecap: round;
-	paint-order: stroke;
-	filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
-}
-
-.drone-icon.status-lost .drone-lost {
-	display: block;
-}
-
-/* Dashed ring around the selected drone. */
-.drone-icon.selected::after {
-	content: "";
-	position: absolute;
-	inset: -10px;
-	border: 2px dashed var(--accent);
-	border-radius: 50%;
-	pointer-events: none;
-}
-
-/* Red ring around a drone that has an active CRITICAL alarm. */
-.drone-icon.has-critical::before {
-	content: "";
-	position: absolute;
-	inset: -6px;
-	border: 3px solid var(--critical);
-	border-radius: 50%;
-	box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.6), 0 0 10px var(--critical);
-	pointer-events: none;
-}
-
+/* Label block: "IHA-2 / 098m / 22", right of the symbol and just below its center, so an eastbound speed vector stays visible. */
 .drone-label {
 	position: absolute;
-	left: 34px;
-	top: 6px;
-	padding: 2px 6px;
-	border: 1px solid var(--border);
-	border-radius: 6px;
+	left: 22px;
+	top: 2px;
+	padding: 1px 5px;
+	border: 1px solid var(--line);
+	border-radius: 4px;
 	background: var(--label-bg);
-	color: var(--text);
+	color: var(--text-1);
+	font-family: var(--mono);
 	font-size: 11px;
-	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	line-height: 16px;
 	white-space: nowrap;
 	pointer-events: none;
 }
 
-/* --- Selected drone card ----------------------------------------------------------------------- */
+/* Age of the last data next to a stale symbol ("12 sn"). */
+.drone-age {
+	position: absolute;
+	left: 22px;
+	top: 21px;
+	color: var(--text-2);
+	font-family: var(--mono);
+	font-size: 10px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.drone-mark.status-stale :is(.drone-symbol, .drone-plane, .drone-label),
+.drone-mark.status-lost :is(.drone-symbol, .drone-plane, .drone-label) {
+	opacity: var(--stale-opacity);
+}
+
+/* Selection: a thin --accent ring. */
+.drone-mark.selected::after {
+	content: "";
+	position: absolute;
+	left: -22px;
+	top: -22px;
+	width: 44px;
+	height: 44px;
+	border: 2px solid var(--accent);
+	border-radius: 50%;
+	pointer-events: none;
+}
+
+/* A drone with an active critical alarm: a red ring, steady (only the alarm card blinks). */
+.drone-mark.has-critical::before {
+	content: "";
+	position: absolute;
+	left: -18px;
+	top: -18px;
+	width: 36px;
+	height: 36px;
+	border: 2px solid var(--crit);
+	border-radius: 50%;
+	pointer-events: none;
+}
+
+/* --- Selected drone card ------------------------------------------------------------------------ */
 
 .drone-card {
 	position: fixed;
-	bottom: 16px;
+	bottom: 12px;
 	left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
 	z-index: 1040;
-	width: min(720px, calc(100vw - var(--rail-w) - 32px));
-	padding: 12px 16px 16px;
-	border: 1px solid var(--border);
-	border-top: 3px solid var(--drone-color, var(--accent));
+	width: min(var(--card-w), calc(100vw - var(--rail-w) - 32px));
+	overflow: hidden;
+	border: 1px solid var(--line);
 	border-radius: var(--radius-lg);
-	background: var(--surface);
-	box-shadow: var(--shadow);
-	backdrop-filter: blur(12px);
+	background: var(--panel);
+	box-shadow: var(--shadow-sm);
+	backdrop-filter: blur(8px);
 	transform: translateX(-50%);
 	animation: card-in 0.16s ease-out;
 }
@@ -911,8 +1050,102 @@ body.drawer-open .leaflet-top.leaflet-left {
 @media (min-width: 1280px) {
 	body.drawer-open .drone-card {
 		left: calc(var(--rail-w) + var(--drawer-w) + var(--gap) + (100vw - var(--rail-w) - var(--drawer-w) - var(--gap)) / 2);
-		width: min(720px, calc(100vw - var(--rail-w) - var(--drawer-w) - var(--gap) - 32px));
+		width: min(var(--card-w), calc(100vw - var(--rail-w) - var(--drawer-w) - var(--gap) - 32px));
 	}
+}
+
+/* Up to 1500 px wide (e.g. 1366x768) the card and the alarm stack are narrower, so the map keeps 70 % of the screen. */
+@media (max-width: 1500px) {
+	:root {
+		--card-w: 640px;
+	}
+
+	.alarm-stack {
+		width: 296px;
+	}
+}
+
+/* Compass tape along the top edge: N/E/S/W and 10° marks slide under the fixed center line. */
+.compass {
+	position: relative;
+	height: 24px;
+	overflow: hidden;
+	border-bottom: 1px solid var(--line);
+	background: var(--bg-2);
+}
+
+.compass-strip {
+	position: absolute;
+	top: 0;
+	left: 50%;
+	height: 100%;
+	will-change: transform;
+}
+
+.compass-tick {
+	position: absolute;
+	bottom: 0;
+	width: 1px;
+	height: 5px;
+	background: var(--text-3);
+}
+
+.compass-tick.major {
+	height: 8px;
+	background: var(--text-2);
+}
+
+.compass-text {
+	position: absolute;
+	top: 2px;
+	color: var(--text-2);
+	font-family: var(--mono);
+	font-size: 10px;
+	transform: translateX(-50%);
+}
+
+.compass-text.cardinal {
+	color: var(--text-1);
+	font-weight: 600;
+}
+
+/* Center mark and the current heading. */
+.compass-center {
+	position: absolute;
+	top: 0;
+	left: 50%;
+	height: 100%;
+	transform: translateX(-50%);
+	pointer-events: none;
+}
+
+.compass-center::after {
+	content: "";
+	position: absolute;
+	bottom: 0;
+	left: 50%;
+	width: 2px;
+	height: 10px;
+	background: var(--accent);
+	transform: translateX(-50%);
+}
+
+.compass-readout {
+	position: relative;
+	z-index: 1;
+	display: block;
+	margin-top: 2px;
+	padding: 0 6px;
+	border: 1px solid var(--line-strong);
+	border-radius: 4px;
+	background: var(--bg-1);
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 16px;
+}
+
+.card-main {
+	padding: 6px 12px 10px;
 }
 
 .card-head {
@@ -924,86 +1157,209 @@ body.drawer-open .leaflet-top.leaflet-left {
 
 .card-swatch {
 	flex: none;
-	width: 12px;
-	height: 12px;
-	border-radius: 50%;
+	width: 4px;
+	height: 18px;
+	border-radius: 2px;
 	background: var(--drone-color, var(--accent));
 }
 
 .card-name {
 	margin: 0;
 	font-size: 15px;
-	font-weight: 700;
+	font-weight: 600;
 }
 
 .pill {
 	display: inline-flex;
 	align-items: center;
-	padding: 2px 8px;
-	border-radius: 10px;
-	background: var(--surface-2);
-	color: var(--muted);
+	gap: 6px;
+	padding: 1px 8px;
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	color: var(--text-2);
 	font-size: 11px;
 	font-weight: 600;
+	white-space: nowrap;
 }
 
-.pill.status-online { background: var(--online-soft); color: var(--online); }
-.pill.status-stale { background: var(--stale-soft); color: var(--stale); }
-.pill.status-lost { background: var(--lost-soft); color: var(--lost); }
+.pill.mode-pill {
+	color: var(--text-1);
+	font-family: var(--mono);
+}
+
+.pill.arm-armed {
+	border-color: var(--crit);
+	color: var(--text-1);
+}
+
+.card-link {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	color: var(--text-2);
+	font-size: 12px;
+	white-space: nowrap;
+}
 
 .drone-card .command-target {
 	overflow: hidden;
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 12px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.card-close {
+:where(.drone-card) .card-close {
+	width: 24px;
+	height: 24px;
 	margin-left: auto;
 }
 
-/* Two rows: six short values, then GPS, onboard fences and the mission two columns each. */
-.card-metrics {
+/* Instruments: attitude, big altitude and speed boxes, then the small tiles. */
+.card-body {
 	display: grid;
-	grid-template-columns: repeat(6, minmax(0, 1fr));
-	gap: 8px 12px;
-	margin: 8px 0 12px;
+	grid-template-columns: 96px 112px 112px minmax(0, 1fr);
+	gap: 8px;
+	margin-top: 6px;
 }
 
-.metric {
+.drone-card.is-stale :is(.compass-strip, .compass-readout, .card-body, .card-mission) {
+	opacity: var(--stale-opacity);
+}
+
+.adi {
+	display: block;
+	width: 96px;
+	height: 96px;
+}
+
+.adi .sky { fill: var(--adi-sky); }
+.adi .ground { fill: var(--adi-ground); }
+.adi .horizon { stroke: var(--text-1); stroke-width: 1.5; }
+.adi .ladder { stroke: var(--text-1); stroke-width: 1; opacity: 0.7; }
+.adi .bezel { fill: none; stroke: var(--line-strong); stroke-width: 1; }
+.adi .roll-scale { stroke: var(--text-2); stroke-width: 1; }
+.adi .roll-pointer { fill: var(--text-1); }
+.adi .aircraft { fill: none; stroke: var(--bg-0); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+.adi .aircraft-top { fill: none; stroke: var(--text-1); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.adi .aircraft-dot { fill: var(--text-1); }
+.adi .attitude { transition: transform 0.15s ease-out; }
+.adi.unknown .attitude { opacity: 0.35; }
+
+.adi-wrap {
+	position: relative;
+}
+
+.adi-unknown {
+	position: absolute;
+	inset: auto 0 2px;
+	color: var(--text-2);
+	font-size: 10px;
+	text-align: center;
+}
+
+.big-value {
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	padding: 6px 10px;
+	border: 1px solid var(--line);
+	border-radius: var(--radius);
+	background: var(--bg-2);
+}
+
+.big-value .value {
+	font-size: 26px;
+	font-weight: 600;
+	line-height: 1.1;
+	white-space: nowrap;
+}
+
+/* Altitude: "YER 85 m" above the ground and "KALKIŞ 140 m" above home, one line each. */
+.alt-box .alt-row {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 6px;
+}
+
+.alt-box .alt-ref {
+	color: var(--text-2);
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: 0.04em;
+}
+
+.alt-box .value {
+	font-size: 19px;
+}
+
+.big-value .value .unit {
+	font-size: 13px;
+}
+
+.big-value .sub {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	color: var(--text-2);
+	font-size: 11px;
+	white-space: nowrap;
+}
+
+.climb-arrow {
+	width: 10px;
+	height: 10px;
+	fill: var(--text-2);
+	transition: transform 0.15s ease-out;
+}
+
+.card-tiles {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	grid-auto-rows: 1fr;
+	gap: 4px 8px;
+	margin: 0;
+	align-content: start;
+}
+
+.tile {
 	min-width: 0;
+	padding: 2px 0;
 }
 
-.metric.wide {
+.tile.wide {
 	grid-column: span 2;
 }
 
-.metric dt {
-	color: var(--muted);
+.tile dt {
+	color: var(--text-2);
 	font-size: 11px;
+	font-weight: 500;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
 }
 
-.metric dd {
+.tile dd {
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
+	gap: 3px;
 	margin: 0;
 	overflow: hidden;
 	font-size: 13px;
-	font-weight: 600;
-	font-variant-numeric: tabular-nums;
+	font-weight: 500;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.metric dd > span:first-child {
+.tile dd > span:first-child,
+.tile dd > .v {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
 
-.critical-text {
-	color: var(--critical);
+.crit-text {
+	color: var(--crit);
 }
 
 .meter {
@@ -1011,38 +1367,69 @@ body.drawer-open .leaflet-top.leaflet-left {
 	height: 4px;
 	overflow: hidden;
 	border-radius: 2px;
-	background: var(--surface-hover);
+	background: var(--bg-3);
 }
 
 .meter-fill {
 	display: block;
 	height: 100%;
 	border-radius: 2px;
-	background: var(--accent);
-	transition: width 0.3s;
+	background: var(--text-2);
+	transition: width 0.18s ease-out;
 }
 
-.meter.level-ok .meter-fill { background: var(--online); }
-.meter.level-warning .meter-fill { background: var(--warning); }
-.meter.level-critical .meter-fill { background: var(--critical); }
+.meter.level-warning .meter-fill { background: var(--warn); }
+.meter.level-critical .meter-fill { background: var(--crit); }
+.meter.progress-meter .meter-fill { background: var(--drone-color, var(--accent)); }
+
+/* "Şafak Operasyonu · 4/12 · %37" and its thin bar. */
+.card-mission {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 4px;
+	margin-top: 6px;
+	font-size: 12px;
+}
+
+.mission-line {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+	white-space: nowrap;
+}
+
+.mission-line .mission-title {
+	overflow: hidden;
+	font-weight: 600;
+	text-overflow: ellipsis;
+}
+
+.mission-line .sep {
+	color: var(--text-3);
+}
+
+.mission-line .muted {
+	color: var(--text-2);
+}
 
 .command-hint {
-	margin-bottom: 8px;
-	padding: 8px 12px;
+	margin-top: 8px;
+	padding: 6px 12px;
 	border-radius: var(--radius);
 	background: var(--accent-soft);
-	color: var(--text);
+	color: var(--text-1);
 	font-size: 12px;
 }
 
 .command-confirm,
 .mission-confirm,
 .mission-list li.mission-launch-row {
-	margin-bottom: 8px;
+	margin-top: 8px;
 	padding: 8px 12px;
-	border: 1px solid var(--accent);
+	border: 1px solid var(--line-strong);
 	border-radius: var(--radius);
-	background: var(--accent-soft);
+	background: var(--bg-2);
 	font-size: 12px;
 }
 
@@ -1052,29 +1439,20 @@ body.drawer-open .leaflet-top.leaflet-left {
 	margin-top: 8px;
 }
 
-/* All commands in one row: icon and short text. */
+/* All commands in one row: icon and short verb. A label is never cut short; without room the row wraps. */
 .command-bar {
 	display: flex;
-	gap: 4px;
+	flex-wrap: wrap;
+	gap: 3px;
+	margin-top: 6px;
 }
 
 .drone-card .cmd {
-	flex: 1 1 auto;
+	flex: 1 0 auto;
 	gap: 4px;
-	min-width: 0;
-	min-height: 36px;
-	padding: 4px 6px;
+	min-height: 32px;
+	padding: 4px 4px;
 	white-space: nowrap;
-}
-
-.drone-card .cmd span {
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-
-.drone-card .cmd .icon {
-	width: 16px;
-	height: 16px;
 }
 
 .takeoff-group {
@@ -1084,31 +1462,20 @@ body.drawer-open .leaflet-top.leaflet-left {
 
 .drone-card .takeoff-group .cmd {
 	flex: none;
-}
-
-.drone-card .takeoff-button {
-	border-color: var(--accent);
 	border-top-right-radius: 0;
 	border-bottom-right-radius: 0;
-	background: var(--accent);
-	color: var(--on-accent);
-	font-weight: 600;
-}
-
-.drone-card .takeoff-button:hover:not(:disabled) {
-	background: var(--accent-hover);
 }
 
 .takeoff-alt {
 	display: flex;
 	align-items: center;
-	gap: 4px;
-	padding: 0 8px 0 0;
-	border: 1px solid var(--border-strong);
+	gap: 2px;
+	padding: 0 6px 0 0;
+	border: 1px solid var(--line-strong);
 	border-left: none;
 	border-radius: 0 var(--radius) var(--radius) 0;
-	background: var(--surface-2);
-	color: var(--muted);
+	background: transparent;
+	color: var(--text-2);
 	font-size: 12px;
 }
 
@@ -1116,9 +1483,9 @@ body.drawer-open .leaflet-top.leaflet-left {
 .drone-card .takeoff-alt input {
 	appearance: textfield;
 	-moz-appearance: textfield;
-	width: 3.4em;
-	min-height: 34px;
-	padding: 0 4px 0 8px;
+	width: 2.7em;
+	min-height: 30px;
+	padding: 0 2px 0 8px;
 	border: none;
 	background: transparent;
 	box-shadow: none;
@@ -1132,20 +1499,10 @@ body.drawer-open .leaflet-top.leaflet-left {
 }
 
 .drone-card .takeoff-alt input:disabled {
-	opacity: 0.45;
+	color: var(--text-3);
 }
 
-.drone-card .land-button:not(:disabled) {
-	border-color: var(--accent);
-	color: var(--accent);
-}
-
-.drone-card .danger-button:not(:disabled) {
-	border-color: var(--critical);
-	color: var(--critical);
-}
-
-/* --- Alarms -------------------------------------------------------------------------------------- */
+/* --- Alarms ------------------------------------------------------------------------------------------ */
 
 .alarm-stack {
 	position: fixed;
@@ -1155,7 +1512,7 @@ body.drawer-open .leaflet-top.leaflet-left {
 	display: flex;
 	flex-direction: column;
 	align-items: flex-end;
-	gap: 8px;
+	gap: 6px;
 	width: 320px;
 	max-width: calc(100vw - var(--rail-w) - 24px);
 }
@@ -1168,67 +1525,90 @@ body.alarms-open .alarm-stack {
 .alarm-list {
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
+	gap: 6px;
 }
 
 .alarm-item {
 	display: grid;
-	grid-template-columns: 1fr auto;
+	grid-template-columns: minmax(0, 1fr) auto;
 	align-items: center;
-	gap: 4px 8px;
+	gap: 2px 8px;
 	width: 100%;
-	padding: 8px 12px;
-	border: 1px solid var(--border);
-	border-left: 4px solid var(--neutral);
+	padding: 6px 10px 6px 12px;
+	border: 1px solid var(--line);
+	border-left: 3px solid var(--text-3);
 	border-radius: var(--radius);
-	background: var(--surface-2);
+	background: var(--bg-2);
 }
 
+/* The stack's compact card: two lines, "title · time" and "detail · Onayla"; the severity is told by the icon and the stripe. */
 .alarm-item.compact {
-	background: var(--surface);
+	grid-template-areas: "title duration" "message action";
+	padding: 4px 8px 4px 10px;
+	background: var(--panel);
 	box-shadow: var(--shadow-sm);
-	backdrop-filter: blur(12px);
+	backdrop-filter: blur(8px);
 }
 
-.alarm-item.severity-critical { border-left-color: var(--critical); }
-.alarm-item.severity-warning { border-left-color: var(--warning); }
+.alarm-item.compact .alarm-title { grid-area: title; }
+.alarm-item.compact .alarm-duration { grid-area: duration; justify-self: end; }
+.alarm-item.compact .alarm-message { grid-area: message; grid-column: auto; }
+.alarm-item.compact .alarm-action { grid-area: action; }
+.alarm-item.compact .alarm-severity { display: none; }
 
-/* Unacknowledged CRITICAL alarms blink until an operator acknowledges them. */
+.alarm-item.severity-critical { border-left-color: var(--crit); }
+.alarm-item.severity-warning { border-left-color: var(--warn); }
+
+/* Unacknowledged CRITICAL alarms blink, 1 Hz with a soft opacity change, until acknowledged. Nothing else blinks. */
 .alarm-item.blink {
-	animation: alarm-blink 1s steps(1, end) infinite;
+	animation: alarm-blink 1s ease-in-out infinite;
 }
 
 @keyframes alarm-blink {
-	50% { background: var(--critical-bg); }
+	50% { opacity: 0.4; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.alarm-item.blink {
+		animation-duration: 2s;
+	}
+}
+
+.alarm-item.selected-target {
+	box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .alarm-title {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
 	overflow: hidden;
 	font-weight: 600;
-	text-overflow: ellipsis;
 	white-space: nowrap;
 	cursor: pointer;
 }
 
-.alarm-title:hover {
+.alarm-title-text {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.alarm-title:hover .alarm-title-text {
 	color: var(--accent);
 }
 
 .alarm-severity {
-	padding: 0 8px;
-	border-radius: 6px;
-	color: #fff;
+	color: var(--text-2);
 	font-size: 11px;
 	font-weight: 600;
-	line-height: 18px;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
 }
-
-.severity-critical .alarm-severity { background: var(--critical); }
-.severity-warning .alarm-severity { background: var(--warning); }
 
 .alarm-message {
 	grid-column: 1 / -1;
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 12px;
 }
 
@@ -1239,8 +1619,9 @@ body.alarms-open .alarm-stack {
 }
 
 .alarm-duration {
-	color: var(--muted);
-	font-size: 12px;
+	color: var(--text-2);
+	font-family: var(--mono);
+	font-size: 11px;
 	font-variant-numeric: tabular-nums;
 }
 
@@ -1255,19 +1636,20 @@ body.alarms-open .alarm-stack {
 }
 
 .alarm-acked {
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 12px;
 }
 
 .alarm-stack .alarm-more {
 	min-height: 28px;
 	border-radius: 14px;
-	background: var(--surface);
+	background: var(--panel);
 	box-shadow: var(--shadow-sm);
+	font-family: var(--font);
 	font-weight: 600;
 }
 
-/* --- Toasts ---------------------------------------------------------------------------------------- */
+/* --- Toasts ---------------------------------------------------------------------------------------------- */
 
 .toasts {
 	position: fixed;
@@ -1276,55 +1658,54 @@ body.alarms-open .alarm-stack {
 	z-index: 1060;
 	display: flex;
 	flex-direction: column;
-	gap: 8px;
-	width: 320px;
+	gap: 6px;
+	width: 340px;
 	max-width: calc(100vw - var(--rail-w) - 24px);
 	pointer-events: none;
 }
 
 /* Above the selected drone's card when there is no room beside it. */
-@media (max-width: 1599px) {
+@media (max-width: 1799px) {
 	body.has-card .toasts {
-		bottom: 200px;
+		bottom: 300px;
 	}
 }
 
 .toast {
-	padding: 8px 12px;
-	border: 1px solid var(--border);
-	border-left: 4px solid var(--neutral);
+	padding: 6px 10px;
+	border: 1px solid var(--line);
 	border-radius: var(--radius);
-	background: var(--surface-solid);
-	box-shadow: var(--shadow);
-	font-size: 13px;
+	background: var(--bg-1);
+	box-shadow: var(--shadow-sm);
+	font-size: 12px;
 	cursor: pointer;
 	pointer-events: auto;
 }
 
-.toast.accepted { border-left-color: var(--online); }
-.toast.failed { border-left-color: var(--critical); }
-
 .toast-head {
 	display: flex;
-	justify-content: space-between;
+	align-items: center;
 	gap: 8px;
 }
 
 .toast-title {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
 	font-weight: 600;
-}
-
-.toast-status {
-	color: var(--muted);
+	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-.toast.accepted .toast-status { color: var(--online); }
-.toast.failed .toast-status { color: var(--critical); }
+.toast-status {
+	color: var(--text-2);
+	white-space: nowrap;
+}
 
 .toast-detail {
 	margin-top: 4px;
-	color: var(--muted);
+	padding-left: 18px;
+	color: var(--text-2);
 	font-size: 12px;
 	white-space: pre-line;
 	overflow-wrap: anywhere;
@@ -1350,20 +1731,23 @@ body.alarms-open .alarm-stack {
 	height: 14px;
 	border: 2px solid var(--drone-color, var(--accent));
 	border-radius: 50%;
-	background: radial-gradient(circle, var(--drone-color, var(--accent)) 0 2px, rgba(255, 255, 255, 0.7) 3px);
-	box-shadow: 0 0 0 1px #fff;
+	background: radial-gradient(circle, var(--drone-color, var(--accent)) 0 2px, transparent 3px);
+	box-shadow: 0 0 0 1px var(--bg-0);
 }
 
 /* --- No-fly zones (geofences.js) ---------------------------------------------------------------------- */
 
 /* Zone name in the middle of its polygon. */
 .leaflet-tooltip.geofence-label {
-	padding: 2px 6px;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 1px 6px;
 	border: none;
-	border-radius: 6px;
+	border-radius: 4px;
 	background: var(--label-bg);
 	box-shadow: none;
-	color: var(--critical);
+	color: var(--text-1);
 	font-family: var(--font);
 	font-size: 11px;
 	font-weight: 600;
@@ -1374,13 +1758,22 @@ body.alarms-open .alarm-stack {
 	display: none;
 }
 
-.leaflet-tooltip.geofence-label.kind-permanent { color: #c0392b; }
-.leaflet-tooltip.geofence-label.kind-temporary { color: var(--warning); }
-.leaflet-tooltip.geofence-label.kind-mission { color: #a066c8; }
-.leaflet-tooltip.geofence-label.passive { color: var(--muted); font-weight: 500; }
+.lock-icon {
+	width: 11px;
+	height: 11px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	flex: none;
+}
 
-:root[data-theme="light"] .leaflet-tooltip.geofence-label.kind-permanent { color: #8b0000; }
-:root[data-theme="light"] .leaflet-tooltip.geofence-label.kind-mission { color: #8e44ad; }
+.leaflet-tooltip.geofence-label.kind-permanent .lock-icon { color: var(--zone-perm); }
+.leaflet-tooltip.geofence-label.kind-temporary { box-shadow: inset 2px 0 0 var(--zone-temp); }
+.leaflet-tooltip.geofence-label.kind-mission { box-shadow: inset 2px 0 0 var(--zone-mission); }
+.leaflet-tooltip.geofence-label.kind-permanent { box-shadow: inset 2px 0 0 var(--zone-perm); }
+.leaflet-tooltip.geofence-label.passive { color: var(--text-2); font-weight: 500; box-shadow: none; }
 
 .geofence-control {
 	display: flex;
@@ -1391,24 +1784,18 @@ body.alarms-open .alarm-stack {
 .drawer .geofence-draw {
 	width: 100%;
 	min-height: 36px;
-	border-color: var(--critical);
-	color: var(--critical);
 	font-weight: 600;
 }
 
 .drawer .geofence-draw.active {
-	background: var(--critical);
-	color: #fff;
-}
-
-.drawer .geofence-draw.active:hover:not(:disabled) {
-	background: var(--critical);
+	border-color: var(--accent);
+	background: var(--accent-soft);
 }
 
 .geofence-hint {
 	padding: 8px 12px;
 	border-radius: var(--radius);
-	background: var(--critical-bg);
+	background: var(--accent-soft);
 	font-size: 12px;
 }
 
@@ -1417,16 +1804,16 @@ body.alarms-open .alarm-stack {
 	flex-direction: column;
 	gap: 8px;
 	padding: 12px;
-	border: 1px solid var(--border);
+	border: 1px solid var(--line);
 	border-radius: var(--radius);
-	background: var(--surface-2);
+	background: var(--bg-2);
 }
 
 .geofence-form label {
 	display: flex;
 	flex-direction: column;
 	gap: 4px;
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 12px;
 }
 
@@ -1451,36 +1838,15 @@ body.alarms-open .alarm-stack {
 	margin-top: 8px;
 }
 
-.drawer .geofence-save,
-.leaflet-popup .danger {
-	border-color: var(--critical);
-	background: var(--critical);
-	color: #fff;
-	font-weight: 600;
-}
-
-.drawer .geofence-save:hover:not(:disabled),
-.leaflet-popup .danger:hover:not(:disabled) {
-	background: var(--critical);
-	filter: brightness(1.1);
-}
-
-.leaflet-popup .danger-outline,
-.mission-controls .mission-delete {
-	border-color: var(--critical);
-	color: var(--critical);
-}
-
 .geofence-error {
-	color: var(--critical);
+	color: var(--crit);
 	font-size: 12px;
 }
 
 .zone-summary {
 	margin-top: 8px;
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 12px;
-	font-variant-numeric: tabular-nums;
 }
 
 .zone-summary:empty {
@@ -1494,57 +1860,90 @@ body.alarms-open .alarm-stack {
 }
 
 .zone-item {
+	position: relative;
 	display: grid;
-	grid-template-columns: auto 1fr auto;
+	grid-template-columns: auto minmax(0, 1fr) auto auto;
 	align-items: center;
 	gap: 8px;
-	padding: 8px;
+	padding: 4px 4px 4px 10px;
 	border-radius: var(--radius);
 	cursor: pointer;
 }
 
 .zone-item:hover {
-	background: var(--surface-hover);
+	background: var(--bg-3);
+}
+
+.zone-item.selected {
+	background: var(--accent-soft);
+}
+
+.zone-item.selected::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 4px;
+	bottom: 4px;
+	width: 2px;
+	background: var(--accent);
 }
 
 .zone-item.passive {
-	color: var(--muted);
+	color: var(--text-2);
 }
 
 .zone-dot {
 	width: 10px;
 	height: 10px;
-	border-radius: 3px;
+	border-radius: 2px;
 }
 
+.zone-dot.kind-permanent { background: var(--zone-perm); }
+.zone-dot.kind-temporary { background: var(--zone-temp); }
+.zone-dot.kind-mission { background: var(--zone-mission); }
+.zone-dot.passive { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-3); }
+
 .zone-name {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	min-width: 0;
 	overflow: hidden;
-	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
+.zone-name span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
 .zone-meta {
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 11px;
 	white-space: nowrap;
 }
 
 .geofence-panel h3 {
+	display: flex;
+	align-items: center;
+	gap: 6px;
 	margin: 0 0 4px;
 	font-size: 14px;
 }
 
 .geofence-meta {
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 12px;
 }
 
 .geofence-state {
+	display: flex;
+	align-items: center;
+	gap: 6px;
 	font-size: 12px;
 }
 
-.geofence-state.active { color: var(--critical); }
-.geofence-state.passive { color: var(--muted); }
+.geofence-state.passive { color: var(--text-2); }
 
 .geofence-question {
 	flex-basis: 100%;
@@ -1590,23 +1989,33 @@ body.alarms-open .alarm-stack {
 }
 
 .mission-list li:not(.mission-launch-row):not(.empty) {
+	position: relative;
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px;
+	gap: 4px 8px;
 	min-height: 40px;
-	padding: 4px 8px;
-	border: 1px solid transparent;
+	padding: 4px 4px 4px 10px;
 	border-radius: var(--radius);
 	cursor: pointer;
 }
 
 .mission-list li:not(.mission-launch-row):not(.empty):hover {
-	background: var(--surface-hover);
+	background: var(--bg-3);
 }
 
 .mission-list li.selected {
-	border-color: var(--accent) !important;
 	background: var(--accent-soft);
+}
+
+.mission-list li.selected::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 4px;
+	bottom: 4px;
+	width: 2px;
+	background: var(--accent);
 }
 
 .mission-list .name {
@@ -1618,16 +2027,42 @@ body.alarms-open .alarm-stack {
 }
 
 .mission-list .meta {
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 11px;
 	white-space: nowrap;
 }
 
 .mission-list .swatch {
 	flex: none;
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
+	width: 10px;
+	height: 4px;
+	border-radius: 2px;
+}
+
+/* One line per drone flying the mission: "IHA-2 · 4/12 · %37" and a thin bar. */
+.mission-progress {
+	display: grid;
+	grid-template-columns: 10px minmax(0, 1fr);
+	align-items: center;
+	gap: 2px 8px;
+	flex-basis: 100%;
+	padding: 0 36px 4px 0;
+	font-size: 11px;
+}
+
+.mission-progress .text {
+	overflow: hidden;
+	color: var(--text-2);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.mission-progress .meter {
+	grid-column: 2;
+}
+
+.mission-progress.is-stale {
+	opacity: var(--stale-opacity);
 }
 
 .mission-controls .mission-item-launch {
@@ -1676,9 +2111,9 @@ body.alarms-open .alarm-stack {
 .mission-editor {
 	margin-top: 16px;
 	padding: 12px;
-	border: 1px solid var(--border);
+	border: 1px solid var(--line);
 	border-radius: var(--radius);
-	background: var(--surface-2);
+	background: var(--bg-2);
 }
 
 .mission-editor .control-row {
@@ -1690,13 +2125,13 @@ body.alarms-open .alarm-stack {
 }
 
 .mission-summary {
+	display: flex;
+	align-items: center;
+	gap: 6px;
 	margin: 8px 0;
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 12px;
 }
-
-.mission-summary.ok { color: var(--online); }
-.mission-summary.blocked { color: var(--critical); }
 
 .mission-hint {
 	padding: 8px 12px;
@@ -1712,37 +2147,22 @@ body.alarms-open .alarm-stack {
 
 .mission-controls .mission-launch-button {
 	grid-column: 1 / -1;
-	border-color: var(--online);
-	background: var(--online);
-	color: #fff;
-	font-weight: 600;
-}
-
-.mission-controls .mission-launch-button:hover:not(:disabled) {
-	background: var(--online);
-	filter: brightness(1.1);
 }
 
 .mission-controls .mission-move.active {
 	border-color: var(--accent);
-	background: var(--accent);
-	color: var(--on-accent);
+	background: var(--accent-soft);
 }
 
 .mission-controls .suggested {
 	margin-top: 8px;
-	border-color: var(--warning);
-	box-shadow: 0 0 0 2px var(--warning-bg);
+	border-color: var(--warn);
 	font-weight: 600;
-}
-
-.mission-confirm {
-	margin-top: 8px;
 }
 
 .mission-reason {
 	margin-top: 4px;
-	color: var(--muted);
+	color: var(--text-2);
 	font-size: 11px;
 	line-height: 1.3;
 }
@@ -1750,14 +2170,17 @@ body.alarms-open .alarm-stack {
 .mission-error,
 .mission-point-error {
 	margin-top: 8px;
-	color: var(--critical);
+	color: var(--crit);
 	font-size: 12px;
 	white-space: pre-line;
 }
 
 .mission-info {
+	display: flex;
+	align-items: center;
+	gap: 6px;
 	margin-top: 8px;
-	color: var(--online);
+	color: var(--text-1);
 	font-size: 12px;
 }
 
@@ -1777,14 +2200,33 @@ body.alarms-open .alarm-stack {
 	border-radius: 50%;
 	background: var(--point-bg);
 	color: var(--point-ring);
+	font-family: var(--mono);
 	font-size: 11px;
-	font-weight: 700;
+	font-weight: 600;
 	cursor: grab;
-	box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
 }
 
 .mission-point.in-zone {
-	box-shadow: 0 0 0 3px #fff, 0 0 0 6px var(--critical);
+	box-shadow: 0 0 0 2px var(--bg-0), 0 0 0 4px var(--crit);
+}
+
+/* A waypoint with a turn sharper than otonom.mission.sharp-turn-deg: the plane will overshoot it. */
+.mission-point.sharp-turn {
+	box-shadow: 0 0 0 2px var(--bg-0), 0 0 0 4px var(--warn);
+}
+
+.drawer .mission-warnings {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin: -4px 0 8px;
+	font-size: 12px;
+}
+
+.mission-warnings li {
+	display: flex;
+	align-items: center;
+	gap: 6px;
 }
 
 .mission-point-panel h3 {
@@ -1821,6 +2263,16 @@ body.alarms-open .alarm-stack {
 
 /* --- Narrow screens ------------------------------------------------------------------------------------ */
 
+@media (max-width: 860px) {
+	.card-body {
+		grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr);
+	}
+
+	.card-tiles {
+		grid-column: 1 / -1;
+	}
+}
+
 @media (max-width: 720px) {
 	.topbar {
 		grid-template-columns: auto 1fr;
@@ -1844,14 +2296,6 @@ body.alarms-open .alarm-stack {
 	.drone-card {
 		max-height: 60vh;
 		overflow-y: auto;
-	}
-
-	.card-metrics {
-		grid-template-columns: repeat(3, minmax(0, 1fr));
-	}
-
-	.metric.wide {
-		grid-column: span 3;
 	}
 
 	.command-bar {

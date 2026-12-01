@@ -34,6 +34,7 @@ import com.otonomc3.core.command.messaging.CommandPublisher;
 import com.otonomc3.core.command.persistence.CommandEntity;
 import com.otonomc3.core.command.persistence.CommandRepository;
 import com.otonomc3.core.config.CommandProperties;
+import com.otonomc3.core.config.MissionProperties;
 import com.otonomc3.core.config.SimProperties;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
@@ -134,7 +135,8 @@ class CommandServiceTest {
 		return new CommandService(repository, publisher, liveStateService, geofenceChecker, routeService,
 				droneMissionService, landingService, messagingTemplate,
 				eventPublisher, JsonMapper.builder().build(), clock,
-				new CommandProperties(Duration.ofSeconds(12), Duration.ofSeconds(5)), new SimProperties(simEnabled));
+				new CommandProperties(Duration.ofSeconds(12), Duration.ofSeconds(5)), new SimProperties(simEnabled),
+				MissionProperties.defaults());
 	}
 
 	// --- issuing ---------------------------------------------------------------------
@@ -174,8 +176,10 @@ class CommandServiceTest {
 		CommandDto command = service(false).issue(1, CommandType.GOTO, Map.of("lat", 38.61, "lon", 39.29, "alt", 120));
 
 		assertThat(command.type()).isEqualTo(CommandType.ROUTE);
+		// With how the adapter flies it (otonom.mission.*): above the terrain, WP_RADIUS 40, NAVL1_PERIOD 15.
 		assertThat(command.params()).isEqualTo(Map.of("waypoints",
-				List.of(List.of(38.605, 39.30, 120.0), List.of(38.61, 39.29, 120.0))));
+				List.of(List.of(38.605, 39.30, 120.0), List.of(38.61, 39.29, 120.0)),
+				"altFrame", "TERRAIN", "wpRadius", 40.0, "l1Period", 15.0));
 		ArgumentCaptor<CommandMessageDto> message = ArgumentCaptor.forClass(CommandMessageDto.class);
 		verify(publisher).publish(message.capture());
 		assertThat(message.getValue().type()).isEqualTo(CommandType.ROUTE);
@@ -769,6 +773,27 @@ class CommandServiceTest {
 			return this;
 		}
 
+	}
+
+
+	@Test
+	void missionUploadCarriesTheAltitudeFrameAndTheNavigationParameters() throws Exception {
+		List<List<Double>> two = List.of(List.of(38.61, 39.28, 100.0), List.of(38.62, 39.29, 100.0));
+
+		CommandDto command = service(false).issue(1, CommandType.MISSION_UPLOAD, Map.of("waypoints", two));
+
+		assertThat(command.params()).containsEntry("altFrame", "TERRAIN").containsEntry("wpRadius", 40.0)
+				.containsEntry("l1Period", 15.0);
+		ArgumentCaptor<CommandMessageDto> message = ArgumentCaptor.forClass(CommandMessageDto.class);
+		verify(publisher).publish(message.capture());
+		assertThat(message.getValue().params()).containsEntry("altFrame", "TERRAIN");
+	}
+
+	@Test
+	void otherCommandsGetNoNavigationParameters() throws Exception {
+		CommandDto command = service(false).issue(1, CommandType.GOTO, Map.of("lat", 38.6063, "lon", 39.2914, "alt", 120));
+
+		assertThat(command.params()).doesNotContainKeys("altFrame", "wpRadius", "l1Period");
 	}
 
 }

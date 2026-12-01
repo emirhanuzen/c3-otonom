@@ -6,6 +6,7 @@ import java.util.List;
 import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.mission.dto.MissionAssignRequestDto;
 import com.otonomc3.core.mission.dto.MissionAssignmentDto;
+import com.otonomc3.core.config.MissionProperties;
 import com.otonomc3.core.mission.dto.MissionAutofixDto;
 import com.otonomc3.core.mission.dto.MissionDto;
 import com.otonomc3.core.mission.dto.MissionLaunchDto;
@@ -46,11 +47,13 @@ public class MissionController {
 	private static final String PROBLEM = "application/problem+json";
 
 	private final MissionService service;
+	private final MissionProperties properties;
 	private final MissionLaunchService launchService;
 
-	public MissionController(MissionService service, MissionLaunchService launchService) {
+	public MissionController(MissionService service, MissionLaunchService launchService, MissionProperties properties) {
 		this.service = service;
 		this.launchService = launchService;
+		this.properties = properties;
 	}
 
 	@Operation(summary = "Görevler", description = "Kayıtlı görevler, kimliğe göre sıralı.")
@@ -179,8 +182,10 @@ public class MissionController {
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/missions/{id}/autofix")
 	public MissionAutofixDto autofix(@PathVariable long id,
-			@Parameter(description = "true: düzeltilmiş görevi kaydet") @RequestParam(defaultValue = "false") boolean save) {
-		return service.autofix(id, save);
+			@Parameter(description = "true: düzeltilmiş görevi kaydet") @RequestParam(defaultValue = "false") boolean save,
+			@Parameter(description = "true: otonom.mission.sharp-turn-deg'den keskin köşelere dönüş yarıçapına göre "
+					+ "iki ara nokta ekle (köşe yumuşatma)") @RequestParam(defaultValue = "false") boolean smoothCorners) {
+		return service.autofix(id, save, smoothCorners);
 	}
 
 	@Operation(summary = "Kaydedilmemiş görevi otomatik düzelt", description = "Önizleme; hiçbir şey kaydedilmez.")
@@ -191,8 +196,21 @@ public class MissionController {
 	@ApiResponse(responseCode = "409", description = "Kayıtlı görevin düzeltmesindeki gibi",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/missions/autofix")
-	public MissionAutofixDto autofixDraft(@RequestBody MissionRequestDto draft) {
-		return service.autofixDraft(draft);
+	public MissionAutofixDto autofixDraft(@RequestBody MissionRequestDto draft,
+			@Parameter(description = "true: keskin köşeleri de yumuşat") @RequestParam(defaultValue = "false")
+			boolean smoothCorners) {
+		return service.autofixDraft(draft, smoothCorners);
+	}
+
+	@Operation(summary = "Görev uçuş ayarları",
+			description = "Yol noktası irtifalarının neye göre olduğu (TERRAIN: yerden, RELATIVE: kalkışa göre), "
+					+ "WP_RADIUS, NAVL1_PERIOD, keskin dönüş eşiği ve köşe yumuşatmanın dönüş yarıçapı "
+					+ "(otonom.mission.*). Arayüz irtifa etiketini buna göre yazar.")
+	@ApiResponse(responseCode = "200", description = "Ayarlar",
+			content = @Content(schema = @Schema(implementation = MissionProperties.class)))
+	@GetMapping("/api/missions/settings")
+	public MissionProperties settings() {
+		return properties;
 	}
 
 	@Operation(summary = "Görevi İHA'ya ata",

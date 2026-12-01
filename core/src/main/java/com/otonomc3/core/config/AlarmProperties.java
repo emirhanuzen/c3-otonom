@@ -21,6 +21,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param airborneMargin         an armed drone counts as airborne once it has reached lowAltitudeMeters plus
  *                               this; LOW_ALTITUDE is only checked for airborne drones, so a take-off does not trigger it
  * @param geofenceLookahead      GEOFENCE_PREDICTED looks this far ahead along the drone's current heading and ground speed
+ * @param terrainClearanceM      TERRAIN_CLEARANCE when an airborne drone is less than this above the ground (agl)
+ * @param xtrackWarnM            ROUTE_DEVIATION when the cross-track error in AUTO is larger than this (m)...
+ * @param xtrackWarnDuration     ...for at least this long
  */
 @ConfigurationProperties("otonom.alarm")
 public record AlarmProperties(
@@ -32,7 +35,10 @@ public record AlarmProperties(
 		@DefaultValue("30") double lowAltitudeMeters,
 		@DefaultValue({ "AUTO", "GUIDED", "RTL" }) Set<String> lowAltitudeModes,
 		@DefaultValue("10") double airborneMargin,
-		@DefaultValue("30s") Duration geofenceLookahead) {
+		@DefaultValue("30s") Duration geofenceLookahead,
+		@DefaultValue("40") double terrainClearanceM,
+		@DefaultValue("80") double xtrackWarnM,
+		@DefaultValue("5s") Duration xtrackWarnDuration) {
 
 	public AlarmProperties {
 		if (batteryCriticalPercent >= batteryWarningPercent) {
@@ -48,6 +54,10 @@ public record AlarmProperties(
 		if (geofenceLookahead.isNegative() || geofenceLookahead.isZero()) {
 			throw new IllegalArgumentException(
 					"otonom.alarm.geofence-lookahead must be positive, was " + geofenceLookahead);
+		}
+		if (!(terrainClearanceM > 0) || !(xtrackWarnM > 0) || xtrackWarnDuration.isNegative()) {
+			throw new IllegalArgumentException("otonom.alarm.terrain-clearance-m and xtrack-warn-m must be positive, "
+					+ "xtrack-warn-duration not negative");
 		}
 		lowAltitudeModes = lowAltitudeModes.stream()
 				.map(mode -> mode.trim().toUpperCase(Locale.ROOT))

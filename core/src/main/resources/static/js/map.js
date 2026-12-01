@@ -12,11 +12,21 @@
  *
  * Alarms are loaded from GET /api/alarms and then follow the change events on
  * /topic/alarms: the full list is in the drawer, the first ones are stacked at the
- * top right of the map and the top bar counts them.
+ * top right of the map and the top bar counts them. Only an unacknowledged critical
+ * alarm blinks; Space acknowledges the selected drone's (else the first) one.
+ *
+ * Drones are drawn as APP-6 / MIL-STD-2525 symbols (milsymbol: friendly air, unmanned aerial
+ * vehicle, frame in the drone's color) or, as chosen in "Katmanlar", as a simple airplane turned
+ * to the heading. Next to each a mono label "IHA-2 / 098m / 22" (name / altitude / speed) and a
+ * speed vector as long as the way flown in 30 s. A drone whose data is stale (STALE or LOST) is
+ * faded everywhere (symbol, label, trail, list row, card values) and shows its data's age; a LOST
+ * one keeps a gray frame at its last known position and loses its vector.
  *
  * Clicking a drone (icon, list, alarm or keys 1-9) selects it: a card at the bottom
- * of the map shows its values and command buttons. Command results arrive on
- * /topic/commands and are shown as toasts.
+ * of the map shows its values (compass tape, attitude indicator, altitude and speed,
+ * mission progress) and command buttons. Command results arrive on
+ * /topic/commands and are shown as toasts. Dangerous commands (Havalan, Göreve devam,
+ * Eve dön, İniş, Motoru kapat) ask for a confirmation that names the action and the drone.
  * "Noktaya git" asks POST /api/drones/{id}/route/preview for the route around the
  * no-fly zones first and shows it dashed; the core may send the GOTO as a ROUTE. The
  * route then stays on the map, thin, until the drone reaches the target or gets
@@ -35,10 +45,14 @@
  * drawer; this file forwards /topic/missions to it, draws nothing of them itself and
  * shows the assigned mission and its progress on the drone's card.
  *
- * The base map follows the theme: OpenStreetMap, darkened by a CSS filter in the dark theme
- * (CARTO Dark Matter needs an API key).
+ * The base map is OpenStreetMap under a CSS filter of the theme (--tile-filter): dim and low
+ * contrast in the dark theme, so the tiles do not compete with the symbols (CARTO Dark Matter
+ * needs an API key).
+ *
+ * Colors come from the tokens of map.css (OtonomUi.color); status icons from ui.js.
  */
 (() => {
+	const Ui = window.OtonomUi;
 	const CENTER = [38.6069, 39.2914]; // Elazığ Airport
 	const ZOOM = 14;
 	const RECONNECT_DELAY_MS = 2000;
@@ -65,14 +79,35 @@
 		{ label: '30 dk', ms: 30 * 60 * 1000 },
 		{ label: 'Sınırsız', ms: Infinity },
 	];
-	/** Drone colors (plane icon and trail), picked by drone number. None of them is a link status color. */
-	const TRAIL_PALETTE = ['#1f6feb', '#e8710a', '#8e44ad', '#d81b84', '#0097a7', '#6d4c41', '#c0a000', '#283593'];
+	/** Drone colors (symbol frame, trail, route), picked by drone number: the --uav-N tokens of map.css. */
+	const DRONE_COLOR_TOKENS = ['--uav-1', '--uav-2', '--uav-3', '--uav-4', '--uav-5', '--uav-6', '--uav-7', '--uav-8'];
+	const TRAIL_OPACITY = 0.85;
+
+	// --- Map symbols ----------------------------------------------------------------
+
+	/**
+	 * MIL-STD-2525D SIDC of a friendly unmanned aerial vehicle: version 10, standard identity 03
+	 * (friend), symbol set 01 (air), status 0 (present), entity 110300 (military, unmanned aerial
+	 * vehicle). milsymbol 2.x reads it (docs: "Number based SIDC").
+	 */
+	const UAV_SIDC = '10030100001103000000';
+	const SYMBOL_SIZE = 20;
+	/** The speed vector is as long as the way flown in this time (also the predicted zone check's horizon). */
+	const VECTOR_SECONDS = 30;
+	/** Below this ground speed (m/s) no vector is drawn. */
+	const VECTOR_MIN_SPEED_MS = 1;
+	const SYMBOLOGY_KEY = 'otonom.symbology';
+	const SYMBOLOGIES = ['military', 'simple'];
+	const M_PER_DEG_LAT = 111_195;
 
 	const LINK_LABELS = {
 		ONLINE: 'Çevrimiçi',
 		STALE: 'Gecikmeli',
 		LOST: 'Bağlantı kayıp',
 	};
+
+	/** STALE and LOST data is old: shown faded, with its age. */
+	const isStale = (state) => state.linkStatus !== 'ONLINE';
 
 	// --- Alarm settings ------------------------------------------------------------
 
@@ -84,6 +119,8 @@
 		GEOFENCE_VIOLATION: 'Yasak bölge ihlali',
 		GEOFENCE_PREDICTED: 'Yasak bölgeye yaklaşıyor',
 		FENCE_BREACH: 'Otopilot koruması devrede',
+		TERRAIN_CLEARANCE: 'Araziye yakın',
+		ROUTE_DEVIATION: 'Rotadan sapma',
 	};
 	const ALARM_SEVERITY_LABELS = {
 		CRITICAL: 'Kritik',
@@ -103,42 +140,39 @@
 		+ 'L12 20.9 L8 22 L8 20.4 L10.9 18.3 L10.4 12.6 L2 15.2 L2 13 L10.4 8.5 Z';
 
 	const map = L.map('map').setView(CENTER, ZOOM);
+	/** Speed vectors: above the trails (overlay pane), below the symbols (marker pane). */
+	map.createPane('vectors').style.zIndex = 450;
 
 	const OSM_COPYRIGHT = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> katkıda bulunanlar';
 	/**
-	 * Base map per theme (theme.js). CARTO Dark Matter needs an API key now (without one every
-	 * tile carries an "API KEY REQUIRED" watermark), so the dark theme darkens the OpenStreetMap
-	 * tiles with a CSS filter instead (.dark-tiles in map.css).
+	 * OpenStreetMap tiles under the theme's CSS filter (.base-tiles, --tile-filter in map.css). CARTO
+	 * Dark Matter needs an API key now (without one every tile carries an "API KEY REQUIRED" watermark).
+	 * The filter follows the theme by itself; the layer is never rebuilt.
 	 */
-	const BASE_LAYERS = {
-		light: () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-			maxZoom: 19,
-			attribution: OSM_COPYRIGHT,
-		}),
-		dark: () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-			maxZoom: 19,
-			className: 'dark-tiles',
-			attribution: OSM_COPYRIGHT,
-		}),
-	};
-	let baseLayer = null;
-
-	function showBaseLayer(theme) {
-		baseLayer?.remove();
-		baseLayer = (BASE_LAYERS[theme] ?? BASE_LAYERS.dark)().addTo(map);
-		baseLayer.bringToBack();
-	}
-	showBaseLayer(window.OtonomTheme.get());
-	window.OtonomTheme.onChange((theme) => {
-		showBaseLayer(theme);
+	L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+		maxZoom: 19,
+		className: 'base-tiles',
+		attribution: OSM_COPYRIGHT,
+	}).addTo(map).bringToBack();
+	window.OtonomTheme.onChange(() => {
 		renderFenceLayer();
+		geofences.restyle();
+		symbolCache.clear();
+		drones.forEach((entry) => {
+			if (entry.marker) {
+				entry.symbolKey = null;
+				updateMarker(entry);
+			}
+		});
 	});
 
 	/**
-	 * droneId -> { state, marker, segments, listItem }. segments are the trail's
+	 * droneId -> { state, marker, vector, symbolKey, segments, listItem }. segments are the trail's
 	 * pieces, oldest first: { line, points, startedAt }, points being { latLng, time }.
 	 */
 	const drones = new Map();
+	/** Speed vectors of the drones. */
+	const vectorLayer = L.layerGroup().addTo(map);
 
 	/**
 	 * All trail pieces, so they can be shown or hidden together. They are in
@@ -169,7 +203,7 @@
 	/** The line color follows the theme (--fence-line of map.css): dark on the light map, light on the dark one. */
 	const fenceStyle = () => ({
 		...FENCE_STYLE,
-		color: getComputedStyle(document.documentElement).getPropertyValue('--fence-line').trim() || '#1f2933',
+		color: Ui.color('--fence-line'),
 	});
 	let fenceVisible = false;
 
@@ -247,11 +281,71 @@
 	/** Elements of the selected drone's card, set by setupDroneCard(). */
 	const card = {};
 
+	/** Compass tape: px per degree, and the range of marks drawn (the visible heading ±120° always fits). */
+	const COMPASS_PX_PER_DEG = 3;
+	const COMPASS_FROM_DEG = -180;
+	const COMPASS_TO_DEG = 540;
+	const CARDINALS = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' };
+	/** Attitude indicator: px per degree of pitch; the horizon stays inside the instrument within ±PITCH_LIMIT. */
+	const ADI_PX_PER_DEG = 1.6;
+	const ADI_PITCH_LIMIT_DEG = 40;
+	/** Climb rates smaller than this (m/s) count as level. */
+	const LEVEL_CLIMB_MS = 0.2;
+
+	/** "military" (APP-6 symbols) or "simple" (airplane icon); kept in localStorage. */
+	let symbology = readSymbology();
+
 	setupLayerControls();
 	setupDroneCard();
 
-	/** "Katmanlar" drawer: trails and onboard fences (the theme buttons belong to layout.js). */
+	function readSymbology() {
+		if (!window.ms) {
+			return 'simple'; // the symbol library did not load
+		}
+		try {
+			const value = localStorage.getItem(SYMBOLOGY_KEY);
+			return SYMBOLOGIES.includes(value) ? value : 'military';
+		} catch {
+			// Storage may be unavailable (private mode, blocked site data).
+			return 'military';
+		}
+	}
+
+	function setSymbology(value) {
+		if (!SYMBOLOGIES.includes(value) || value === symbology || (value === 'military' && !window.ms)) {
+			return;
+		}
+		symbology = value;
+		try {
+			localStorage.setItem(SYMBOLOGY_KEY, value);
+		} catch {
+			// See readSymbology().
+		}
+		renderSymbologyChoice();
+		drones.forEach((entry) => {
+			if (entry.marker) {
+				entry.symbolKey = null;
+				updateMarker(entry);
+			}
+		});
+	}
+
+	function renderSymbologyChoice() {
+		document.querySelectorAll('[data-symbology-choice]').forEach((button) => {
+			button.setAttribute('aria-checked', String(button.dataset.symbologyChoice === symbology));
+		});
+	}
+
+	/** "Katmanlar" drawer: symbols, trails and onboard fences (the theme buttons belong to layout.js). */
 	function setupLayerControls() {
+		document.querySelectorAll('[data-symbology-choice]').forEach((button) => {
+			if (button.dataset.symbologyChoice === 'military' && !window.ms) {
+				button.disabled = true;
+				button.title = 'Semboloji kütüphanesi (milsymbol) yüklenemedi; basit ikon kullanılıyor';
+			}
+			button.addEventListener('click', () => setSymbology(button.dataset.symbologyChoice));
+		});
+		renderSymbologyChoice();
 		const durationEl = document.querySelector('.trail-duration');
 		durationEl.innerHTML = TRAIL_DURATIONS
 			.map((d) => `<option value="${d.ms}"${d.ms === DEFAULT_TRAIL_DURATION_MS ? ' selected' : ''}>${d.label}</option>`)
@@ -278,68 +372,151 @@
 		return `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 	}
 
-	/** One command button of the card: icon and short text; the full name is the tooltip while it is enabled. */
+	/** One command button of the card: icon and short verb; the full name is the tooltip while it is enabled. */
 	function commandButton(type, iconName, text, title, cls = '') {
-		return `<button type="button" class="cmd ${cls}" data-command="${type}" data-title="${title}">`
+		return `<button type="button" class="cmd ghost ${cls}" data-command="${type}" data-title="${title}">`
 			+ `${icon(iconName)}<span>${text}</span></button>`;
+	}
+
+	// --- Flight instruments of the card ------------------------------------------------------
+
+	/** The tape's marks: a tick every 10°, a longer one with a label every 30°, N/E/S/W at the cardinals. */
+	function compassMarks() {
+		const parts = [];
+		for (let deg = COMPASS_FROM_DEG; deg <= COMPASS_TO_DEG; deg += 10) {
+			const x = deg * COMPASS_PX_PER_DEG;
+			const norm = ((deg % 360) + 360) % 360;
+			const major = norm % 30 === 0;
+			parts.push(`<span class="compass-tick${major ? ' major' : ''}" style="left:${x}px"></span>`);
+			if (major) {
+				const cardinal = CARDINALS[norm];
+				parts.push(`<span class="compass-text${cardinal ? ' cardinal' : ''}" style="left:${x}px">`
+					+ `${cardinal ?? String(norm).padStart(3, '0')}</span>`);
+			}
+		}
+		return parts.join('');
+	}
+
+	/** A plain two-gray attitude indicator (96 px): sky, ground, horizon, pitch ladder, fixed aircraft mark. */
+	function attitudeSvg() {
+		const ladder = [-20, -10, 10, 20].map((deg) => {
+			const y = -deg * ADI_PX_PER_DEG;
+			const half = Math.abs(deg) === 10 ? 10 : 15;
+			return `<line class="ladder" x1="${-half}" y1="${y}" x2="${half}" y2="${y}"/>`;
+		}).join('');
+		const rollTicks = [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60].map((deg) => {
+			const inner = deg % 30 === 0 ? 39 : 42;
+			return `<line class="roll-scale" x1="0" y1="${-inner}" x2="0" y2="-46" transform="rotate(${deg})"/>`;
+		}).join('');
+		return `<svg class="adi" viewBox="-48 -48 96 96" role="img" aria-label="Yapay ufuk">
+				<defs><clipPath id="adi-clip"><circle r="46"/></clipPath></defs>
+				<g clip-path="url(#adi-clip)">
+					<g class="attitude">
+						<rect class="sky" x="-150" y="-150" width="300" height="150"/>
+						<rect class="ground" x="-150" y="0" width="300" height="150"/>
+						<line class="horizon" x1="-150" y1="0" x2="150" y2="0"/>
+						${ladder}
+						<path class="roll-pointer" d="M0 -38 L-4 -31 H4 Z"/>
+					</g>
+				</g>
+				<circle class="bezel" r="46"/>
+				${rollTicks}
+				<path class="aircraft" d="M-28 0 H-11 L-5 6 M28 0 H11 L5 6"/>
+				<path class="aircraft-top" d="M-28 0 H-11 L-5 6 M28 0 H11 L5 6"/>
+				<circle class="aircraft-dot" r="2"/>
+			</svg>`;
 	}
 
 	/** The card floating at the bottom of the map: the selected drone's values and its commands. */
 	function setupDroneCard() {
 		cardEl.innerHTML = `
-			<div class="card-head">
-				<span class="card-swatch" title="İz rengi"></span>
-				<h2 class="card-name"></h2>
-				<span class="pill card-link"></span>
-				<span class="command-target" hidden></span>
-				<button type="button" class="icon-button card-close" title="Seçimi kaldır" aria-label="Seçimi kaldır">
-					${icon('close')}
-				</button>
+			<div class="compass" title="Yön">
+				<div class="compass-strip">${compassMarks()}</div>
+				<div class="compass-center"><span class="compass-readout num">---°</span></div>
 			</div>
-			<dl class="card-metrics">
-				<div class="metric"><dt>Mod</dt><dd data-field="mode"></dd></div>
-				<div class="metric"><dt>Arm</dt><dd data-field="armed"></dd></div>
-				<div class="metric"><dt>İrtifa</dt><dd data-field="alt"></dd></div>
-				<div class="metric"><dt>Hız</dt><dd data-field="speed"></dd></div>
-				<div class="metric"><dt>Batarya</dt><dd><span data-field="battery"></span>
-					<span class="meter battery-meter"><span class="meter-fill"></span></span></dd></div>
-				<div class="metric"><dt>Bağlantı</dt><dd data-field="link"></dd></div>
-				<div class="metric wide"><dt>GPS</dt><dd data-field="gps"></dd></div>
-				<div class="metric wide"><dt>Otopilot bölgeleri</dt><dd data-field="fence"></dd></div>
-				<div class="metric wide"><dt>Aktif görev</dt><dd><span data-field="mission"></span>
-					<span class="meter mission-meter" hidden><span class="meter-fill"></span></span></dd></div>
-			</dl>
-			<div class="command-hint" hidden>Hedef için haritaya tıklayın · Esc: iptal</div>
-			<div class="command-confirm" hidden>
-				<div class="text"></div>
-				<div class="confirm-actions">
-					<button type="button" class="button primary confirm-yes">Gönder</button>
-					<button type="button" class="button confirm-no">Vazgeç</button>
+			<div class="card-main">
+				<div class="card-head">
+					<span class="card-swatch" title="İHA rengi (sembol, iz ve rota)"></span>
+					<h2 class="card-name"></h2>
+					<span class="pill mode-pill" title="Uçuş modu"></span>
+					<span class="pill arm-pill"></span>
+					<span class="card-link"><span class="link-icon"></span><span class="link-text"></span></span>
+					<span class="command-target" hidden></span>
+					<button type="button" class="icon-button card-close" title="Seçimi kaldır (Esc ile çekmece kapanır)"
+						aria-label="Seçimi kaldır">${icon('close')}</button>
 				</div>
-			</div>
-			<div class="command-bar">
-				<div class="takeoff-group">
-					${commandButton('TAKEOFF', 'takeoff', 'Havalan', 'Havalan', 'takeoff-button')}
-					<label class="takeoff-alt" title="Kalkış irtifası, eve göre (${TAKEOFF_MIN_ALT_M}-${TAKEOFF_MAX_ALT_M} m)">
-						<input type="number" min="${TAKEOFF_MIN_ALT_M}" max="${TAKEOFF_MAX_ALT_M}" step="1"
-							value="${TAKEOFF_DEFAULT_ALT_M}" inputmode="numeric" aria-label="Kalkış irtifası">
-						<span>m</span>
-					</label>
+				<div class="card-body">
+					<div class="adi-wrap">${attitudeSvg()}<span class="adi-unknown" hidden>yönelim yok</span></div>
+					<div class="big-value alt-box">
+						<span class="label">İrtifa</span>
+						<span class="alt-row" data-row="agl"><span class="alt-ref">YER</span>
+							<span class="value" data-field="agl"></span></span>
+						<span class="alt-row" title="Kalkış (home) noktasına göre"><span class="alt-ref">KALKIŞ</span>
+							<span class="value" data-field="alt"></span></span>
+						<span class="sub" title="Tırmanma hızı"><svg class="climb-arrow" viewBox="0 0 10 10" aria-hidden="true">
+							<path d="M5 1 L9 8 H1 Z"/></svg><span data-field="climb"></span></span>
+					</div>
+					<div class="big-value">
+						<span class="label">Yer hızı</span>
+						<span class="value" data-field="speed"></span>
+						<span class="sub">Hava <span data-field="airspeed"></span></span>
+					</div>
+					<dl class="card-tiles">
+						<div class="tile"><dt>Yön</dt><dd data-field="heading"></dd></div>
+						<div class="tile"><dt>Batarya</dt><dd><span data-field="battery"></span>
+							<span class="meter battery-meter"><span class="meter-fill"></span></span></dd></div>
+						<div class="tile"><dt>GPS</dt><dd data-field="gps"></dd></div>
+						<div class="tile"><dt>Bağlantı</dt><dd data-field="link"></dd></div>
+						<div class="tile wide"><dt>Otopilot bölgeleri</dt><dd data-field="fence"></dd></div>
+					</dl>
 				</div>
-				${commandButton('RESUME_MISSION', 'play', 'Görev', 'Göreve devam')}
-				${commandButton('LOITER', 'pause', 'Bekle', 'Bekle')}
-				${commandButton('GOTO', 'target', 'Noktaya git', 'Noktaya git')}
-				${commandButton('RTL', 'home', 'Eve dön', 'Eve dön')}
-				${commandButton('LAND', 'land', 'İniş', 'İniş yap', 'land-button')}
-				${commandButton('DISARM', 'power', 'Motoru kapat', 'Motoru kapat', 'danger-button')}
+				<div class="card-mission" hidden>
+					<div class="mission-line"></div>
+					<span class="meter progress-meter"><span class="meter-fill"></span></span>
+				</div>
+				<div class="command-hint" hidden>Hedef için haritaya tıklayın · Esc: iptal</div>
+				<div class="command-confirm" hidden>
+					<div class="text"></div>
+					<div class="confirm-actions">
+						<button type="button" class="confirm-yes">Gönder</button>
+						<button type="button" class="confirm-no">Vazgeç</button>
+					</div>
+				</div>
+				<div class="command-bar">
+					<div class="takeoff-group">
+						${commandButton('TAKEOFF', 'takeoff', 'Havalan', 'Havalan', 'takeoff-button')}
+						<label class="takeoff-alt" title="Kalkış irtifası, eve göre (${TAKEOFF_MIN_ALT_M}-${TAKEOFF_MAX_ALT_M} m)">
+							<input type="number" min="${TAKEOFF_MIN_ALT_M}" max="${TAKEOFF_MAX_ALT_M}" step="1"
+								value="${TAKEOFF_DEFAULT_ALT_M}" inputmode="numeric" aria-label="Kalkış irtifası">
+							<span>m</span>
+						</label>
+					</div>
+					${commandButton('RESUME_MISSION', 'play', 'Görev', 'Göreve devam')}
+					${commandButton('LOITER', 'pause', 'Bekle', 'Bekle')}
+					${commandButton('GOTO', 'target', 'Noktaya git', 'Noktaya git')}
+					${commandButton('RTL', 'home', 'Eve dön', 'Eve dön')}
+					${commandButton('LAND', 'land', 'İniş', 'İniş yap')}
+					${commandButton('DISARM', 'power', 'Motoru kapat', 'Motoru kapat')}
+				</div>
 			</div>`;
 		card.name = cardEl.querySelector('.card-name');
-		card.swatch = cardEl.querySelector('.card-swatch');
-		card.link = cardEl.querySelector('.card-link');
+		card.mode = cardEl.querySelector('.mode-pill');
+		card.arm = cardEl.querySelector('.arm-pill');
+		card.linkIcon = cardEl.querySelector('.card-link .link-icon');
+		card.linkText = cardEl.querySelector('.card-link .link-text');
+		card.compassStrip = cardEl.querySelector('.compass-strip');
+		card.compassReadout = cardEl.querySelector('.compass-readout');
+		card.adi = cardEl.querySelector('.adi');
+		card.attitude = cardEl.querySelector('.adi .attitude');
+		card.adiUnknown = cardEl.querySelector('.adi-unknown');
+		card.climbArrow = cardEl.querySelector('.climb-arrow');
+		card.aglRow = cardEl.querySelector('[data-row="agl"]');
 		card.fields = Object.fromEntries([...cardEl.querySelectorAll('[data-field]')]
 			.map((element) => [element.dataset.field, element]));
 		card.batteryMeter = cardEl.querySelector('.battery-meter');
-		card.missionMeter = cardEl.querySelector('.mission-meter');
+		card.mission = cardEl.querySelector('.card-mission');
+		card.missionLine = cardEl.querySelector('.mission-line');
+		card.missionMeter = cardEl.querySelector('.card-mission .meter');
 		cardEl.querySelector('.card-close').addEventListener('click', () => selectDrone(null));
 		setupCommandControls(cardEl);
 	}
@@ -353,39 +530,124 @@
 			return;
 		}
 		const { state } = entry;
-		const status = state.linkStatus.toLowerCase();
+		const stale = isStale(state);
 		cardEl.style.setProperty('--drone-color', droneColor(state.droneId));
+		cardEl.classList.toggle('is-stale', stale);
 		card.name.textContent = label(state.droneId);
-		card.link.className = `pill card-link status-${status}`;
-		card.link.textContent = LINK_LABELS[state.linkStatus] ?? state.linkStatus;
+		card.mode.textContent = state.status?.mode ?? '—';
 
 		const armed = state.status?.armed;
+		card.arm.textContent = armed == null ? 'ARM ?' : (armed ? 'ARMED' : 'SAFE');
+		card.arm.className = `pill arm-pill${armed ? ' arm-armed' : ''}`;
+		card.arm.title = armed == null ? 'Motorların durumu bilinmiyor' : (armed ? 'Motorlar açık' : 'Motorlar kapalı');
+
+		const ageS = state.ageMs / 1000;
+		Ui.setStatusIcon(card.linkIcon, Ui.LINK_KINDS[state.linkStatus], LINK_LABELS[state.linkStatus] ?? '');
+		card.linkText.textContent = stale
+			? `${LINK_LABELS[state.linkStatus] ?? state.linkStatus} · son veri ${formatAge(state.ageMs)} önce`
+			: (LINK_LABELS[state.linkStatus] ?? state.linkStatus);
+
+		renderInstruments(state);
+
 		const percent = state.battery?.percent;
 		const fence = fenceStatuses.get(state.droneId);
-		const mission = missions.progress(state);
-		setField('mode', state.status?.mode);
-		setField('armed', armed == null ? null : (armed ? 'Evet' : 'Hayır'));
-		setField('alt', withUnit(formatNumber(state.position?.altRel, 1), 'm'));
-		setField('speed', withUnit(formatNumber(state.velocity?.groundSpeed, 1), 'm/s'));
-		setField('battery', percent == null ? null : `%${percent}`);
-		setField('gps', gpsText(state.gps));
-		setField('link', `${formatNumber(state.ageMs / 1000, 1)} sn önce`);
+		setFieldHtml('alt', Ui.numHtml(state.position?.altRel, 0, 'm'));
+		const terrain = state.terrain;
+		const agl = terrain?.terrainStatus === 'OK' ? terrain.agl : null;
+		setFieldHtml('agl', Ui.numHtml(agl, 0, 'm'));
+		card.aglRow.title = terrainReason(terrain);
+		setFieldHtml('speed', Ui.numHtml(state.velocity?.groundSpeed, 1, 'm/s'));
+		setFieldHtml('airspeed', Ui.numHtml(state.velocity?.airSpeed, 1, 'm/s'));
+		setFieldHtml('climb', Ui.numHtml(state.velocity?.climbRate, 1, 'm/s'));
+		const heading = state.position?.heading;
+		setFieldHtml('heading', heading == null ? Ui.numHtml(null)
+			: `<span class="num">${String(Math.round(heading) % 360).padStart(3, '0')}°</span>`);
+		setFieldHtml('battery', percent == null ? Ui.numHtml(null) : `<span class="num">%${percent}</span>`);
+		setFieldHtml('gps', gpsHtml(state.gps));
+		setFieldHtml('link', stale
+			? `<span class="num">${formatAge(state.ageMs)}</span> önce`
+			: `<span class="num">${Ui.formatNumber(ageS, 1)}</span><span class="unit">sn</span>`);
 		setField('fence', fenceText(fence));
-		setField('mission', mission?.text ?? 'Yok');
-		card.fields.fence.classList.toggle('critical-text', fence?.status === 'FAILED');
+		card.fields.fence.classList.toggle('crit-text', fence?.status === 'FAILED');
 
 		card.batteryMeter.hidden = percent == null;
 		card.batteryMeter.className = `meter battery-meter ${batteryLevel(percent)}`;
 		card.batteryMeter.firstElementChild.style.width = `${Math.max(0, Math.min(100, percent ?? 0))}%`;
-		const progress = mission?.progress;
-		card.missionMeter.hidden = progress == null;
-		card.missionMeter.firstElementChild.style.width = `${Math.round((progress ?? 0) * 100)}%`;
+
+		const mission = missions.progress(state);
+		card.mission.hidden = !mission;
+		if (mission) {
+			const parts = mission.launch ? [`<span class="muted">${Ui.escapeHtml(mission.launch)}</span>`]
+				: missions.progressParts(mission);
+			// How far the drone is from the planned line of the leg it flies (core: missionDeviation).
+			const deviation = state.missionDeviation;
+			if (deviation != null && !mission.launch) {
+				parts.push(`<span title="İHA'nın uçtuğu bacağın planlanan çizgisine uzaklığı">Sapma `
+					+ `<span class="num">${Math.round(deviation)}</span><span class="unit">m</span></span>`);
+			}
+			const html = [`<span class="mission-title">${Ui.escapeHtml(mission.name)}</span>`, ...parts]
+				.join('<span class="sep">·</span>');
+			if (card.missionLine.innerHTML !== html) {
+				card.missionLine.innerHTML = html;
+			}
+			card.missionMeter.hidden = mission.fraction == null;
+			card.missionMeter.firstElementChild.style.width = `${Math.round((mission.fraction ?? 0) * 100)}%`;
+		}
 	}
 
-	/** The value, also as the tooltip, since a long one is cut off. */
+	/** Why the height above the ground is shown or missing (the tooltip of "YER"). */
+	function terrainReason(terrain) {
+		switch (terrain?.terrainStatus) {
+			case 'OK':
+				return 'Yerden yükseklik: otopilotun arazi verisine göre (TERRAIN_REPORT)';
+			case 'PENDING':
+				return 'Arazi verisi yükleniyor: otopilot hâlâ arazi bloklarını bekliyor (TERRAIN_REPORT pending > 0)';
+			case 'UNAVAILABLE':
+				return 'Arazi verisi yok: otopilot TERRAIN_REPORT göndermiyor (TERRAIN_ENABLE kapalı ya da arazi dosyası yok)';
+			default:
+				return 'Arazi verisi yok: kenar adaptörü bu alanı göndermiyor (eski sürüm)';
+		}
+	}
+
+	/** Compass tape, attitude indicator and climb arrow. */
+	function renderInstruments(state) {
+		const heading = state.position?.heading;
+		card.compassStrip.style.transform = `translateX(${-(heading ?? 0) * COMPASS_PX_PER_DEG}px)`;
+		card.compassReadout.textContent = heading == null ? '---°' : `${String(Math.round(heading) % 360).padStart(3, '0')}°`;
+
+		const roll = state.attitude?.roll;
+		const pitch = state.attitude?.pitch;
+		const known = roll != null && pitch != null;
+		card.adi.classList.toggle('unknown', !known);
+		card.adiUnknown.hidden = known;
+		const clampedPitch = Math.max(-ADI_PITCH_LIMIT_DEG, Math.min(ADI_PITCH_LIMIT_DEG, pitch ?? 0));
+		// Roll right (positive) turns the horizon left; nose up (positive) moves it down.
+		card.attitude.style.transform = `rotate(${-(roll ?? 0)}deg) translate(0px, ${clampedPitch * ADI_PX_PER_DEG}px)`;
+		card.adi.setAttribute('aria-label', known
+			? `Yapay ufuk: yatış ${Ui.formatNumber(roll, 0)}°, yunuslama ${Ui.formatNumber(pitch, 0)}°`
+			: 'Yapay ufuk: yönelim bilinmiyor');
+
+		const climb = state.velocity?.climbRate;
+		const level = climb == null || Math.abs(climb) < LEVEL_CLIMB_MS;
+		card.climbArrow.style.visibility = level ? 'hidden' : 'visible';
+		card.climbArrow.style.transform = climb < 0 ? 'rotate(180deg)' : '';
+	}
+
+	/** The value as text (also the tooltip, since a long one is cut off). */
 	function setField(name, value) {
 		card.fields[name].textContent = value ?? '—';
 		card.fields[name].title = value ?? '';
+	}
+
+	/**
+	 * Trusted markup built from numbers (Ui.numHtml), in one span so a value never breaks into the
+	 * lines of its tile; only rewritten when it changed.
+	 */
+	function setFieldHtml(name, html) {
+		const wrapped = `<span class="v">${html}</span>`;
+		if (card.fields[name].innerHTML !== wrapped) {
+			card.fields[name].innerHTML = wrapped;
+		}
 	}
 
 	/** The alarm engine's thresholds (otonom.alarm.battery-*-percent), for the color of the battery bar. */
@@ -400,12 +662,17 @@
 	}
 
 	/** "3D · 12 uydu". */
-	function gpsText(gps) {
+	function gpsHtml(gps) {
 		if (gps?.fixType == null && gps?.satellites == null) {
-			return null;
+			return Ui.numHtml(null);
 		}
 		const fix = gps.fixType == null ? '—' : (GPS_FIX_LABELS[gps.fixType] ?? String(gps.fixType));
-		return `${fix} · ${gps.satellites ?? '—'} uydu`;
+		return `${Ui.escapeHtml(fix)} · <span class="num">${gps.satellites ?? '—'}</span><span class="unit">uydu</span>`;
+	}
+
+	/** "12 sn", "3 dk 05 sn": a stale value's age. */
+	function formatAge(ms) {
+		return formatDuration(Math.max(0, ms));
 	}
 
 	function updateFleetSummary() {
@@ -413,12 +680,15 @@
 		drones.forEach((entry) => {
 			counts[entry.state.linkStatus] = (counts[entry.state.linkStatus] ?? 0) + 1;
 		});
-		fleetSummaryEl.innerHTML = drones.size === 0 ? '' : [
-			['online', counts.ONLINE, 'çevrimiçi'],
-			['stale', counts.STALE, 'gecikmeli'],
-			['lost', counts.LOST, 'kayıp'],
-		].map(([cls, n, text]) => `<span class="summary-item status-${cls}"><span class="dot"></span>${n} ${text}</span>`)
-			.join('');
+		const html = drones.size === 0 ? '' : [
+			['ONLINE', 'çevrimiçi'],
+			['STALE', 'gecikmeli'],
+			['LOST', 'kayıp'],
+		].map(([status, text]) => `<span class="summary-item">${Ui.statusIcon(Ui.LINK_KINDS[status])}`
+			+ `<span class="num">${counts[status]}</span> ${text}</span>`).join('');
+		if (fleetSummaryEl.innerHTML !== html) {
+			fleetSummaryEl.innerHTML = html;
+		}
 	}
 
 	// --- Keys ----------------------------------------------------------------------------
@@ -432,6 +702,22 @@
 		if (droneId != null) {
 			selectDrone(droneId);
 			focusDrone(droneId);
+		}
+	});
+
+	// Space acknowledges the selected drone's first unacknowledged critical alarm, else the first one of the list.
+	document.addEventListener('keydown', (event) => {
+		if (event.code !== 'Space' || Layout.isTyping(event) || event.ctrlKey || event.metaKey || event.altKey) {
+			return;
+		}
+		// Space on a focused button or link presses it; that stays as it is.
+		if (event.target instanceof Element && event.target.closest('button, a, [role="radio"], [role="switch"], summary')) {
+			return;
+		}
+		const alarm = spaceTargetAlarm();
+		if (alarm) {
+			event.preventDefault();
+			acknowledgeAlarm(alarm.id);
 		}
 	});
 
@@ -455,6 +741,7 @@
 		droneColor: (droneId) => droneColor(droneId),
 		droneLabel: (droneId) => label(droneId),
 		dronePosition: (droneId) => positionOf(drones.get(droneId)?.state ?? {}),
+		droneState: (droneId) => drones.get(droneId)?.state ?? null,
 		onCommand: (command) => handleCommandEvent(command),
 		selectedDroneId: () => selectedDroneId,
 		onLaunch: (launch) => {
@@ -470,24 +757,29 @@
 	// Esc ends a map mode first (its own handler does that); only then does it close the drawer.
 	Layout.setEscapeGuard(() => pendingCommand !== null || pickingTarget || geofences.isDrawing() || missions.isEditing());
 
-	const CONNECTION_TEXTS = {
-		connecting: 'Sunucuya bağlanıyor…',
-		connected: 'Sunucuya bağlı',
-		disconnected: 'Bağlantı koptu, yeniden deneniyor…',
+	const CONNECTION_STATES = {
+		connecting: { text: 'Sunucuya bağlanıyor…', kind: 'pending' },
+		connected: { text: 'Sunucuya bağlı', kind: 'ok' },
+		disconnected: { text: 'Bağlantı koptu, yeniden deneniyor…', kind: 'crit' },
 	};
 
 	function setConnection(state) {
+		const { text, kind } = CONNECTION_STATES[state];
 		connectionEl.className = `connection ${state}`;
-		connectionEl.querySelector('.text').textContent = CONNECTION_TEXTS[state];
+		Ui.setStatusIcon(connectionEl.querySelector('.conn-icon'), kind, text);
+		connectionEl.querySelector('.text').textContent = text;
 	}
 
+	/** One line: status · name · color · mode · altitude · speed · battery · highest alarm; the age below when stale. */
 	function createListItem(droneId) {
 		const item = document.createElement('li');
 		item.dataset.droneId = droneId;
 		item.tabIndex = 0;
-		item.innerHTML = '<span class="swatch" title="İz rengi"></span>'
-			+ '<span class="drone-main"><span class="name"></span><span class="drone-meta"></span></span>'
-			+ '<span class="link"><span class="dot"></span><span class="link-text"></span></span>';
+		item.innerHTML = '<span class="link-icon"></span><span class="name"></span>'
+			+ '<span class="swatch" title="İHA rengi"></span><span class="mode" title="Uçuş modu"></span>'
+			+ '<span class="alt" title="İrtifa (eve göre)"></span><span class="speed" title="Yer hızı"></span>'
+			+ '<span class="battery" title="Batarya"></span><span class="alarm-level"></span>'
+			+ '<span class="age" hidden></span>';
 		item.querySelector('.name').textContent = label(droneId);
 		item.querySelector('.swatch').style.background = droneColor(droneId);
 		const choose = () => {
@@ -508,18 +800,43 @@
 		return item;
 	}
 
+	function setHtml(element, html) {
+		if (element.innerHTML !== html) {
+			element.innerHTML = html;
+		}
+	}
+
 	function updateListItem(entry) {
 		const { state, listItem } = entry;
+		const stale = isStale(state);
 		listItem.className = `status-${state.linkStatus.toLowerCase()}`;
 		listItem.classList.toggle('no-position', !entry.marker);
 		listItem.classList.toggle('selected', state.droneId === selectedDroneId);
-		listItem.querySelector('.link-text').textContent = LINK_LABELS[state.linkStatus] ?? state.linkStatus;
+		listItem.classList.toggle('is-stale', stale);
+		const linkText = LINK_LABELS[state.linkStatus] ?? state.linkStatus;
+		Ui.setStatusIcon(listItem.querySelector('.link-icon'), Ui.LINK_KINDS[state.linkStatus], linkText);
+		const mode = listItem.querySelector('.mode');
+		mode.textContent = state.status?.mode ?? '—';
+		mode.title = `Uçuş modu: ${state.status?.mode ?? 'bilinmiyor'}`;
+		setHtml(listItem.querySelector('.alt'), Ui.numHtml(state.position?.altRel, 0, 'm'));
+		setHtml(listItem.querySelector('.speed'), Ui.numHtml(state.velocity?.groundSpeed, 0, 'm/s'));
 		const percent = state.battery?.percent;
-		listItem.querySelector('.drone-meta').textContent = [
-			state.status?.mode ?? '—',
-			withUnit(formatNumber(state.position?.altRel, 0), 'm') ?? '— m',
-			percent == null ? '%—' : `%${percent}`,
-		].join(' · ');
+		const battery = listItem.querySelector('.battery');
+		setHtml(battery, percent == null ? Ui.numHtml(null) : `<span class="num">%${percent}</span>`);
+		battery.className = `battery${percent != null && percent <= BATTERY_CRITICAL_PERCENT ? ' crit-text' : ''}`;
+		const severity = highestAlarm(state.droneId);
+		const alarmEl = listItem.querySelector('.alarm-level');
+		if (severity) {
+			Ui.setStatusIcon(alarmEl, Ui.SEVERITY_KINDS[severity], `${ALARM_SEVERITY_LABELS[severity]} alarm`);
+		} else if (alarmEl.dataset.kind) {
+			alarmEl.innerHTML = '';
+			delete alarmEl.dataset.kind;
+		}
+		const age = listItem.querySelector('.age');
+		age.hidden = !stale;
+		if (stale) {
+			age.textContent = `${linkText} · son veri ${formatAge(state.ageMs)} önce`;
+		}
 	}
 
 	function focusDrone(droneId) {
@@ -536,7 +853,7 @@
 		let entry = drones.get(state.droneId);
 		const linkChanged = entry?.state.linkStatus !== state.linkStatus;
 		if (!entry) {
-			entry = { segments: [], marker: null };
+			entry = { segments: [], marker: null, vector: null, symbolKey: null };
 			entry.listItem = createListItem(state.droneId);
 			drones.set(state.droneId, entry);
 			loadFenceStatus(state.droneId);
@@ -544,6 +861,7 @@
 		entry.state = state;
 		if (linkChanged) {
 			missions.refreshDrones();
+			restyleTrail(entry);
 		}
 
 		const latLng = positionOf(state);
@@ -559,8 +877,10 @@
 		if (entry.marker) {
 			updateMarker(entry);
 		}
+		updateVector(entry);
 		updateListItem(entry);
 		updateFleetSummary();
+		missions.updateProgress();
 		if (state.droneId === selectedDroneId) {
 			updateCommandControls();
 			renderDroneCard();
@@ -578,14 +898,16 @@
 
 	function createMarker(entry, latLng) {
 		const droneId = entry.state.droneId;
+		// The icon has no size: its parts are placed around the position (map.css .drone-mark).
 		const icon = L.divIcon({
 			className: 'drone-marker',
-			iconSize: [32, 32],
-			iconAnchor: [16, 16],
-			html: `<div class="drone-icon" style="--drone-color: ${droneColor(droneId)}">
-					<svg class="drone-plane" viewBox="0 0 24 24" width="32" height="32"><path d="${PLANE_PATH}"/></svg>
-					<svg class="drone-lost" viewBox="0 0 12 12" width="14" height="14"><path d="M2 2 L10 10 M10 2 L2 10"/></svg>
-					<span class="drone-label">${label(droneId)}</span>
+			iconSize: [0, 0],
+			iconAnchor: [0, 0],
+			html: `<div class="drone-mark" style="--drone-color: ${droneColor(droneId)}">
+					<div class="drone-symbol"></div>
+					<svg class="drone-plane" viewBox="0 0 24 24"><path d="${PLANE_PATH}"/></svg>
+					<span class="drone-label"></span>
+					<span class="drone-age"></span>
 				</div>`,
 		});
 		// The marker's DOM is updated in place (see updateMarker) instead of calling
@@ -595,16 +917,112 @@
 		entry.marker.on('click', () => selectDrone(droneId));
 	}
 
+	/** symbolKey -> { svg, anchor, width } of a milsymbol symbol, so it is drawn once per look, not per update. */
+	const symbolCache = new Map();
+
+	/** The APP-6 symbol: friendly UAV, frame in the drone's color, gray once the link is lost. */
+	function militarySymbol(color, lost) {
+		const key = `${color}|${lost}`;
+		let symbol = symbolCache.get(key);
+		if (!symbol) {
+			const frame = lost ? Ui.color('--text-3') : color;
+			const ms = new window.ms.Symbol(UAV_SIDC, {
+				size: SYMBOL_SIZE,
+				frameColor: frame,
+				iconColor: frame,
+				fillColor: Ui.color('--bg-1'),
+				fillOpacity: 0.9,
+				outlineColor: Ui.color('--bg-0'),
+				outlineWidth: 2,
+			});
+			symbol = { svg: ms.asSVG(), anchor: ms.getAnchor(), width: ms.getSize().width, key };
+			symbolCache.set(key, symbol);
+		}
+		return symbol;
+	}
+
 	function updateMarker(entry) {
 		const { state, marker } = entry;
 		const element = marker.getElement();
-		if (element) {
-			const status = state.linkStatus.toLowerCase();
-			const ring = hasCriticalAlarm(state.droneId) ? ' has-critical' : '';
-			const selected = state.droneId === selectedDroneId ? ' selected' : '';
-			element.querySelector('.drone-icon').className = `drone-icon status-${status}${ring}${selected}`;
+		if (!element) {
+			return;
+		}
+		const mark = element.querySelector('.drone-mark');
+		const status = state.linkStatus.toLowerCase();
+		const lost = state.linkStatus === 'LOST';
+		const ring = hasCriticalAlarm(state.droneId) ? ' has-critical' : '';
+		const selected = state.droneId === selectedDroneId ? ' selected' : '';
+		mark.className = `drone-mark status-${status}${ring}${selected}`;
+
+		const symbolEl = mark.querySelector('.drone-symbol');
+		const plane = mark.querySelector('.drone-plane');
+		const labelEl = mark.querySelector('.drone-label');
+		const ageEl = mark.querySelector('.drone-age');
+		let labelLeft = 18;
+		if (symbology === 'military' && window.ms) {
+			const symbol = militarySymbol(droneColor(state.droneId), lost);
+			if (entry.symbolKey !== symbol.key) {
+				symbolEl.innerHTML = symbol.svg;
+				symbolEl.style.left = `${-symbol.anchor.x}px`;
+				symbolEl.style.top = `${-symbol.anchor.y}px`;
+				entry.symbolKey = symbol.key;
+			}
+			symbolEl.hidden = false;
+			plane.style.display = 'none';
+			labelLeft = Math.round(symbol.width - symbol.anchor.x) + 4;
+		} else {
+			symbolEl.hidden = true;
+			entry.symbolKey = null;
+			plane.style.display = '';
 			const heading = state.position?.heading;
-			element.querySelector('.drone-plane').style.transform = heading == null ? '' : `rotate(${heading}deg)`;
+			plane.style.transform = heading == null ? '' : `rotate(${heading}deg)`;
+		}
+		labelEl.style.left = `${labelLeft}px`;
+		ageEl.style.left = `${labelLeft}px`;
+		labelEl.textContent = markerLabel(state);
+		ageEl.textContent = isStale(state) ? formatAge(state.ageMs) : '';
+	}
+
+	/** "IHA-2 / 098m / 22": name, altitude above home (m, 3 digits), ground speed (m/s). */
+	function markerLabel(state) {
+		const alt = state.position?.altRel;
+		const speed = state.velocity?.groundSpeed;
+		const altText = alt == null ? '---' : (alt < 0 ? String(Math.round(alt)) : String(Math.round(alt)).padStart(3, '0'));
+		const speedText = speed == null ? '--' : String(Math.round(speed));
+		return `${label(state.droneId)} / ${altText}m / ${speedText}`;
+	}
+
+	/**
+	 * The speed vector: from the drone along its heading, as long as the way flown in VECTOR_SECONDS.
+	 * Not drawn for a LOST drone, without a heading or speed, or below VECTOR_MIN_SPEED_MS.
+	 */
+	function updateVector(entry) {
+		const { state } = entry;
+		const start = positionOf(state);
+		const heading = state.position?.heading;
+		const speed = state.velocity?.groundSpeed;
+		if (!start || state.linkStatus === 'LOST' || heading == null || speed == null || speed < VECTOR_MIN_SPEED_MS) {
+			entry.vector?.remove();
+			entry.vector = null;
+			return;
+		}
+		const distance = speed * VECTOR_SECONDS;
+		const bearing = heading * Math.PI / 180;
+		const end = L.latLng(
+			start.lat + distance * Math.cos(bearing) / M_PER_DEG_LAT,
+			start.lng + distance * Math.sin(bearing) / (M_PER_DEG_LAT * Math.cos(start.lat * Math.PI / 180)));
+		const style = {
+			color: droneColor(state.droneId),
+			weight: 2,
+			opacity: isStale(state) ? 0.9 * 0.45 : 0.9,
+			interactive: false,
+			pane: 'vectors',
+		};
+		if (!entry.vector) {
+			entry.vector = L.polyline([start, end], style).addTo(vectorLayer);
+		} else {
+			entry.vector.setLatLngs([start, end]);
+			entry.vector.setStyle(style);
 		}
 	}
 
@@ -705,6 +1123,10 @@
 		updateCommandControls();
 		renderDroneCard();
 		renderFenceLayer();
+		// Space acknowledges the selected drone's critical alarm first.
+		if (alarms.size > 0) {
+			renderAlarms();
+		}
 	}
 
 	function isOnline(droneId) {
@@ -722,7 +1144,8 @@
 		} else if (entry.state.linkStatus !== 'ONLINE') {
 			const link = LINK_LABELS[entry.state.linkStatus] ?? entry.state.linkStatus;
 			offlineReason = `${link}, komut gönderilemez`;
-			targetText = offlineReason;
+			// The link state is already next to the name.
+			targetText = 'Komut gönderilemez';
 		} else if (isOnGround(entry.state)) {
 			targetText = ON_GROUND_REASON;
 		}
@@ -736,6 +1159,10 @@
 			const pendingReason = pendingCommand !== null ? 'Önce bekleyen komutu gönderin veya vazgeçin' : null;
 			button.title = reason ?? offlineReason ?? pendingReason ?? button.dataset.title ?? '';
 			button.classList.toggle('grounded', reason !== null);
+			// The primary action (DESIGN.md 5): Havalan on the ground, Göreve devam in the air; the rest are ghosts.
+			const primary = button.dataset.command === (entry && isOnGround(entry.state) ? 'TAKEOFF' : 'RESUME_MISSION');
+			button.classList.toggle('primary', primary);
+			button.classList.toggle('ghost', !primary);
 			if (button.dataset.command === 'TAKEOFF') {
 				takeoffAltEl.disabled = button.disabled;
 			}
@@ -844,7 +1271,13 @@
 			askConfirm({ type, droneId, params: { alt } },
 				`${label(droneId)} ${alt} m'ye havalanacak. Onaylıyor musun?`, 'Havalan');
 		} else if (type === 'RTL') {
-			askConfirm({ type, droneId, params: {} }, `${label(droneId)} eve dönsün mü?`);
+			askConfirm({ type, droneId, params: {} }, `${label(droneId)} eve dönecek (RTL). Onaylıyor musun?`, 'Eve dön');
+		} else if (type === 'RESUME_MISSION') {
+			askConfirm({ type, droneId, params: {} },
+				`${label(droneId)} AUTO moda geçip atanmış görevine devam edecek. Onaylıyor musun?`, 'Göreve devam');
+		} else if (type === 'DISARM') {
+			askConfirm({ type, droneId, params: {} },
+				`${label(droneId)} motorları kapatılacak (disarm). Onaylıyor musun?`, 'Motoru kapat');
 		} else if (type === 'LAND') {
 			// The core plans the approach and checks it against the zones; a blocked one comes back as 409.
 			askConfirm({ type, droneId, params: {} }, `${label(droneId)} home noktasına iniş yapsın mı? Önce `
@@ -926,7 +1359,7 @@
 			: { color, weight: 1.5, opacity: 0.7, interactive: false }).addTo(layer);
 		if (preview) {
 			points.slice(0, -1).forEach((point) => L.circleMarker(point, {
-				radius: 4, color, weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false,
+				radius: 4, color, weight: 2, fillColor: Ui.color('--bg-1'), fillOpacity: 1, interactive: false,
 			}).addTo(layer));
 		}
 		return layer.addTo(map);
@@ -1149,16 +1582,20 @@
 		setTimeout(() => element.remove(), duration);
 	}
 
+	/** Status icon of a toast: PENDING gray hollow circle, ACCEPTED green circle, failure red diamond. */
+	const TOAST_KINDS = { pending: 'pending', accepted: 'ok', failed: 'crit' };
+
 	function renderToast(element, cls, title, statusText, detail) {
 		if (!element) {
 			element = document.createElement('div');
-			element.innerHTML = '<div class="toast-head"><span class="toast-title"></span>'
+			element.innerHTML = '<div class="toast-head"><span class="toast-icon"></span><span class="toast-title"></span>'
 				+ '<span class="toast-status"></span></div><div class="toast-detail"></div>';
 			element.title = 'Kapatmak için tıklayın';
 			element.addEventListener('click', () => element.remove());
 			toastContainer.append(element);
 		}
 		element.className = `toast ${cls}`;
+		Ui.setStatusIcon(element.querySelector('.toast-icon'), TOAST_KINDS[cls] ?? 'off', statusText);
 		element.querySelector('.toast-title').textContent = title;
 		element.querySelector('.toast-status').textContent = statusText;
 		const detailEl = element.querySelector('.toast-detail');
@@ -1173,6 +1610,8 @@
 	// compact cards at the top right of the map, the rest as "+N". The top bar's badge counts them.
 
 	const ALARM_STACK_SIZE = 3;
+	/** The alarm Space would acknowledge now, marked in the lists. */
+	let spaceTargetId = null;
 	const alarmListEl = document.querySelector('.alarm-list');
 	const alarmStackEl = document.querySelector('.alarm-stack');
 	const alarmBadgeEl = document.querySelector('.alarm-badge');
@@ -1243,7 +1682,30 @@
 			if (entry.marker) {
 				updateMarker(entry);
 			}
+			updateListItem(entry);
 		});
+	}
+
+	/** CRITICAL, WARNING or null: the drone's highest active alarm, for its list row. */
+	function highestAlarm(droneId) {
+		let highest = null;
+		for (const alarm of alarms.values()) {
+			if (alarm.droneId === droneId) {
+				if (alarm.severity === 'CRITICAL') {
+					return 'CRITICAL';
+				}
+				highest = alarm.severity;
+			}
+		}
+		return highest;
+	}
+
+	/** The alarm Space acknowledges: the selected drone's first unacknowledged critical one, else the list's first. */
+	function spaceTargetAlarm() {
+		const open = [...alarms.values()]
+			.filter((alarm) => alarm.severity === 'CRITICAL' && !alarm.acknowledged)
+			.sort(compareAlarms);
+		return open.find((alarm) => alarm.droneId === selectedDroneId) ?? open[0] ?? null;
 	}
 
 	function hasCriticalAlarm(droneId) {
@@ -1263,6 +1725,7 @@
 
 	function renderAlarms() {
 		const sorted = [...alarms.values()].sort(compareAlarms);
+		spaceTargetId = spaceTargetAlarm()?.id ?? null;
 		if (sorted.length === 0) {
 			alarmListEl.innerHTML = '<li class="empty">Aktif alarm yok</li>';
 		} else {
@@ -1298,13 +1761,20 @@
 	function createAlarmItem(alarm, compact) {
 		const item = document.createElement(compact ? 'div' : 'li');
 		item.className = `alarm-item severity-${alarm.severity.toLowerCase()}${compact ? ' compact' : ''}`;
+		// Only an unacknowledged critical alarm blinks (DESIGN.md 2).
 		item.classList.toggle('blink', alarm.severity === 'CRITICAL' && !alarm.acknowledged);
+		item.classList.toggle('selected-target', alarm.id === spaceTargetId);
 		item.dataset.raisedAt = alarm.raisedAt;
-		item.innerHTML = '<span class="alarm-title" title="İHA\'yı seç ve git"></span><span class="alarm-severity"></span>'
+		item.dataset.alarmId = alarm.id;
+		const severityLabel = ALARM_SEVERITY_LABELS[alarm.severity] ?? alarm.severity;
+		item.innerHTML = `<span class="alarm-title" title="İHA'yı seç ve git">${
+			Ui.statusIcon(Ui.SEVERITY_KINDS[alarm.severity], severityLabel)}<span class="alarm-title-text"></span></span>`
+			+ '<span class="alarm-severity"></span>'
 			+ '<span class="alarm-message"></span><span class="alarm-duration"></span><span class="alarm-action"></span>';
 
 		const title = item.querySelector('.alarm-title');
-		title.textContent = `${label(alarm.droneId)} · ${ALARM_TYPE_LABELS[alarm.type] ?? alarm.type}`;
+		title.querySelector('.alarm-title-text').textContent =
+			`${label(alarm.droneId)} · ${ALARM_TYPE_LABELS[alarm.type] ?? alarm.type}`;
 		title.addEventListener('click', () => {
 			selectDrone(alarm.droneId);
 			focusDrone(alarm.droneId);
@@ -1323,7 +1793,11 @@
 			button.type = 'button';
 			button.className = 'alarm-ack';
 			button.textContent = 'Onayla';
-			button.addEventListener('click', () => acknowledgeAlarm(alarm.id, button));
+			button.disabled = acknowledging.has(alarm.id);
+			if (alarm.id === spaceTargetId) {
+				button.title = 'Onayla (Space)';
+			}
+			button.addEventListener('click', () => acknowledgeAlarm(alarm.id));
 			action.append(button);
 		}
 		return item;
@@ -1338,8 +1812,18 @@
 		document.querySelectorAll('.alarm-item').forEach(updateAlarmDuration);
 	}
 
-	function acknowledgeAlarm(alarmId, button) {
-		button.disabled = true;
+	/** Ids of alarms whose acknowledgement is on its way; their buttons stay disabled meanwhile. */
+	const acknowledging = new Set();
+
+	function acknowledgeAlarm(alarmId) {
+		if (acknowledging.has(alarmId)) {
+			return;
+		}
+		acknowledging.add(alarmId);
+		const buttons = () => document.querySelectorAll(`.alarm-item[data-alarm-id="${alarmId}"] .alarm-ack`);
+		buttons().forEach((b) => {
+			b.disabled = true;
+		});
 		fetch(`/api/alarms/${alarmId}/ack`, { method: 'POST' })
 			.then((response) => {
 				if (!response.ok) {
@@ -1352,8 +1836,12 @@
 			.then((alarm) => handleAlarmEvent({ event: 'ACKNOWLEDGED', alarm }))
 			.catch((error) => {
 				console.error('Alarm onaylanamadı:', error);
-				button.disabled = false;
-			});
+				showToast('failed', 'Alarm', 'Onaylanamadı', error.message, TOAST_FAILED_MS);
+				buttons().forEach((b) => {
+					b.disabled = false;
+				});
+			})
+			.finally(() => acknowledging.delete(alarmId));
 	}
 
 	// --- Trails ------------------------------------------------------------------
@@ -1381,11 +1869,21 @@
 		pruneTrail(entry, now);
 	}
 
+	/** A stale drone's trail is faded like its symbol. */
+	function trailOpacity(entry) {
+		return isStale(entry.state) ? TRAIL_OPACITY * 0.45 : TRAIL_OPACITY;
+	}
+
+	function restyleTrail(entry) {
+		const opacity = trailOpacity(entry);
+		entry.segments.forEach((segment) => segment.line.setStyle({ opacity }));
+	}
+
 	function startSegment(entry, points, now) {
 		const line = L.polyline(points.map((p) => p.latLng), {
 			color: droneColor(entry.state.droneId),
-			weight: 4,
-			opacity: 0.85,
+			weight: 3,
+			opacity: trailOpacity(entry),
 			lineCap: 'round',
 			lineJoin: 'round',
 			interactive: false,
@@ -1437,8 +1935,8 @@
 	}
 
 	function droneColor(droneId) {
-		const index = ((droneId - 1) % TRAIL_PALETTE.length + TRAIL_PALETTE.length) % TRAIL_PALETTE.length;
-		return TRAIL_PALETTE[index];
+		const count = DRONE_COLOR_TOKENS.length;
+		return Ui.color(DRONE_COLOR_TOKENS[((droneId - 1) % count + count) % count]);
 	}
 
 	// --- Helpers -----------------------------------------------------------------
@@ -1491,16 +1989,6 @@
 
 	function round7(value) {
 		return Math.round(value * 1e7) / 1e7;
-	}
-
-	function withUnit(value, unit) {
-		return value == null ? null : `${value} ${unit}`;
-	}
-
-	function escapeHtml(value) {
-		return String(value).replace(/[&<>"']/g, (c) => ({
-			'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-		})[c]);
 	}
 
 	// --- Data --------------------------------------------------------------------

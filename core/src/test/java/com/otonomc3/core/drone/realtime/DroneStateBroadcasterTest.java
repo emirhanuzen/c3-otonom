@@ -17,6 +17,8 @@ import com.otonomc3.core.drone.dto.DroneStateResponseDto;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
 import com.otonomc3.core.drone.service.LinkStatus;
+import com.otonomc3.core.mission.service.MissionProgress;
+import com.otonomc3.core.mission.service.MissionProgressService;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,6 +41,9 @@ class DroneStateBroadcasterTest {
 	@Mock
 	private SimpMessageSendingOperations messagingTemplate;
 
+	@Mock
+	private MissionProgressService missionProgress;
+
 	@Captor
 	private ArgumentCaptor<Object> payloadCaptor;
 
@@ -46,7 +51,7 @@ class DroneStateBroadcasterTest {
 
 	@BeforeEach
 	void setUp() {
-		broadcaster = new DroneStateBroadcaster(service, messagingTemplate);
+		broadcaster = new DroneStateBroadcaster(service, messagingTemplate, missionProgress);
 	}
 
 	@Test
@@ -64,6 +69,23 @@ class DroneStateBroadcasterTest {
 				.containsExactly(
 						tuple(1, LinkStatus.ONLINE, 300L),
 						tuple(2, LinkStatus.STALE, 4000L));
+	}
+
+	@Test
+	void carriesEachDronesMissionProgress() {
+		DroneLiveState first = state(1, LinkStatus.ONLINE, Duration.ofMillis(300));
+		DroneLiveState second = state(2, LinkStatus.ONLINE, Duration.ofMillis(300));
+		when(service.findAll()).thenReturn(List.of(first, second));
+		when(missionProgress.progress(first.message())).thenReturn(java.util.Optional.of(new MissionProgress(0.5, null)));
+		when(missionProgress.progress(second.message())).thenReturn(java.util.Optional.empty());
+
+		broadcaster.broadcast();
+
+		verify(messagingTemplate).convertAndSend(eq("/topic/drones"), payloadCaptor.capture());
+		assertThat(payloadCaptor.getValue()).asInstanceOf(list(DroneStateResponseDto.class))
+				.extracting(DroneStateResponseDto::droneId, DroneStateResponseDto::missionProgress,
+						DroneStateResponseDto::missionLap)
+				.containsExactly(tuple(1, 0.5, null), tuple(2, null, null));
 	}
 
 	@Test

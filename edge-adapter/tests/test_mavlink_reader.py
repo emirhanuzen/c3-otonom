@@ -114,7 +114,7 @@ def test_first_heartbeat_requests_the_stream_and_fence_status():
     reader._handle(link, heartbeat, now=1.0)
 
     names = [name for name, _ in link.conn.mav.sent]
-    assert names == ["request_data_stream", "command_long", "command_long"]
+    assert names == ["request_data_stream", "command_long", "command_long", "command_long"]
     interval = link.conn.mav.sent[1][1]
     assert interval[2] == mavlink.MAV_CMD_SET_MESSAGE_INTERVAL
     assert interval[4] == mavlink.MAVLINK_MSG_ID_FENCE_STATUS
@@ -122,6 +122,9 @@ def test_first_heartbeat_requests_the_stream_and_fence_status():
     home = link.conn.mav.sent[2][1]
     assert (home[2], home[4], home[5]) == (mavlink.MAV_CMD_SET_MESSAGE_INTERVAL,
                                            mavlink.MAVLINK_MSG_ID_HOME_POSITION, 5_000_000)
+    terrain = link.conn.mav.sent[3][1]
+    assert (terrain[2], terrain[4], terrain[5]) == (mavlink.MAV_CMD_SET_MESSAGE_INTERVAL,
+                                                    mavlink.MAVLINK_MSG_ID_TERRAIN_REPORT, 1_000_000)
 
 
 def test_replies_from_other_components_are_ignored():

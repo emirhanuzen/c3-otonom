@@ -14,11 +14,11 @@ Fiziksel İHA kullanılmaz. İHA'ları, gerçek İHA'larda çalışan ArduPilot 
 
 ## Ekran görüntüleri
 
-**ArduPlane SITL: Elazığ Havalimanı üzerinde uçan İHA**
+**Arayüz: Elazığ Havalimanı üzerinde uçan İHA**
 
 ![Web Üzerinde Canlı Akışın Harita Üzerinde Gösterimi](docs/images/otonom-5.png)
 
-![SITL harita ve konsol](docs/images/otonom-1.png)
+![Detaylı UAV Ve Görev Arayüzü](docs/images/otonom-1.png)
 
 **Python ile canlı telemetri okuma**
 

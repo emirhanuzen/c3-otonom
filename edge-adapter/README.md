@@ -119,7 +119,11 @@ Anlık görüntüler önce bellekteki sınırlı bir tampona (outbox) yazılır 
   "velocity": {"groundSpeed": 22.1, "airSpeed": 21.8, "climbRate": 0.3},
   "battery": {"percent": 97, "voltage": 12.58},
   "gps": {"fixType": 3, "satellites": 10},
-  "status": {"mode": "AUTO", "armed": true, "fenceBreached": false, "fenceBreachCount": 0}
+  "status": {"mode": "AUTO", "armed": true, "fenceBreached": false, "fenceBreachCount": 0, "missionSeq": 3},
+  "home": {"lat": 38.6061, "lon": 39.2912, "altMsl": 912.0},
+  "attitude": {"roll": -12.3, "pitch": 3.1},
+  "terrain": {"terrainHeight": 1012.3, "agl": 85.1, "terrainStatus": "OK"},
+  "navigation": {"xtrackError": -12.3, "wpDist": 640.0}
 }
 ```
 
@@ -127,6 +131,9 @@ Anlık görüntüler önce bellekteki sınırlı bir tampona (outbox) yazılır 
 - Henüz gelmemiş ya da otopilotun "bilinmiyor" olarak bildirdiği alanlar `null` olur.
 - `fixType`, MAVLink `GPS_FIX_TYPE` değeridir (0 GPS yok, 1 fix yok, 2 2D, 3 3D, ...).
 - `fenceBreached` / `fenceBreachCount`, otopilotun kendi fence'inin (`FENCE_UPLOAD` ile yüklenen bölgeler) MAVLink `FENCE_STATUS` mesajından gelir; otopilot fence etkin değilken bu mesajı göndermez, o zaman ikisi de `null` olur. Adaptör mesajı ilk heartbeat'te `MAV_CMD_SET_MESSAGE_INTERVAL` ile saniyede bir ister.
+- `attitude` (`roll`, `pitch`, derece), MAVLink `ATTITUDE` mesajından gelir (radyan -> derece); şema sürümü değişmeden geriye uyumlu olarak eklendi. Bilinmiyorsa `null`.
+- `terrain` MAVLink `TERRAIN_REPORT`'tan gelir: `terrainHeight` zeminin MSL yüksekliği, `agl` zeminden yükseklik, `terrainStatus` `OK` / `PENDING` (bloklar yükleniyor, yükseklikler `null`) / `UNAVAILABLE` (rapor yok). `navigation` `NAV_CONTROLLER_OUTPUT`'tan gelir: `xtrackError` çizgiden sapma (m, işaretli), `wpDist` yol noktasına uzaklık (m). İkisi de şema sürümü değişmeden eklendi.
+- Adaptör her İHA'yı ilk duyduğunda `TERRAIN_ENABLE` = 1 ve `TERRAIN_FOLLOW` = 1 ayarlar ve arazi verisi eksik ya da yükleniyorsa uyarı loglar (`terrain_watch.py`).
 - `sessionId`, adaptör her başladığında bir kez üretilen rastgele UUID'dir; adaptör çalıştığı sürece değişmez.
 - `seq` her adaptör oturumunda her İHA için 0'dan başlar ve mesaj üretilirken atanır; tampon taşması ya da unroutable yüzünden kaybolan mesajlar tüketicide `seq` boşluğu olarak görünür.
 

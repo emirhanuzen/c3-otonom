@@ -6,11 +6,15 @@
  *
  * Zones come from GET /api/geofences and /topic/geofences; both carry the full
  * GeoJSON FeatureCollection. Effective zones are translucent polygons colored by
- * kind: PERMANENT (imported from OpenStreetMap) dark red with a lock in the label,
- * TEMPORARY orange with its end time, MISSION purple. Zones that are not effective
- * (passive, not started yet or expired) are gray and dashed. Clicking a zone opens
- * a small panel; TEMPORARY and MISSION zones can be switched active/passive or
+ * kind (tokens of map.css): PERMANENT (imported from OpenStreetMap) dark red with a lock
+ * in the label, TEMPORARY orange and dashed with its end time, MISSION purple. Zones that
+ * are not effective (passive, not started yet or expired) are gray and dashed. Clicking a
+ * zone opens a small panel; TEMPORARY and MISSION zones can be switched active/passive or
  * deleted there (with a confirmation inside the panel), PERMANENT ones cannot.
+ *
+ * The "Bölgeler" drawer lists the zones: clicking a row selects the zone (outlined on the
+ * map, its panel opens when it is in view) without moving the map; the row's target button
+ * fits the map to the zone.
  *
  * "Yasak bölge çiz" starts drawing: every map click adds a corner; a double click
  * or a click on the first corner closes the polygon, and the panel then asks for
@@ -20,18 +24,19 @@
  * A right click on the map shows its coordinate; clicking the box copies it.
  */
 window.OtonomGeofences = (() => {
-	const KIND_COLORS = {
-		PERMANENT: '#8b0000',
-		TEMPORARY: '#e67700',
-		MISSION: '#8e44ad',
+	const Ui = window.OtonomUi;
+	/** Color token per kind. */
+	const KIND_TOKENS = {
+		PERMANENT: '--zone-perm',
+		TEMPORARY: '--zone-temp',
+		MISSION: '--zone-mission',
 	};
 	const KIND_LABELS = {
 		PERMANENT: 'Kalıcı',
 		TEMPORARY: 'Geçici',
 		MISSION: 'Görev',
 	};
-	const INEFFECTIVE_STYLE = { color: '#8a9099', weight: 2, fillColor: '#8a9099', fillOpacity: 0.08, dashArray: '6 6' };
-	const DRAFT_COLOR = '#d1242f';
+	const LOCK_ICON = '<svg class="lock-icon" aria-label="Kalıcı" role="img"><use href="#i-lock"/></svg>';
 	const OSM_ATTRIBUTION = 'Bölge verisi © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> '
 		+ 'katkıda bulunanlar (ODbL)';
 	/** A click this close (px) to the first corner closes the polygon. */
@@ -68,12 +73,21 @@ window.OtonomGeofences = (() => {
 		return Math.round(value * 1e7) / 1e7;
 	}
 
-	function zoneStyle(properties) {
+	function zoneStyle(properties, selected = false) {
+		const weight = selected ? 3.5 : 2;
 		if (!properties.effective) {
-			return INEFFECTIVE_STYLE;
+			const gray = Ui.color('--text-3');
+			return { color: gray, weight, fillColor: gray, fillOpacity: 0.06, dashArray: '6 6' };
 		}
-		const color = KIND_COLORS[properties.kind] ?? KIND_COLORS.TEMPORARY;
-		return { color, weight: 2, fillColor: color, fillOpacity: 0.2, dashArray: null };
+		const color = Ui.color(KIND_TOKENS[properties.kind] ?? KIND_TOKENS.TEMPORARY);
+		return {
+			color,
+			weight,
+			fillColor: color,
+			// DESIGN.md: permanent zones are filled at 18 %.
+			fillOpacity: properties.kind === 'PERMANENT' ? 0.18 : 0.12,
+			dashArray: properties.kind === 'TEMPORARY' ? '8 5' : null,
+		};
 	}
 
 	/** "18:30" today, otherwise "09.11 18:30" (local time). */
@@ -86,14 +100,16 @@ window.OtonomGeofences = (() => {
 		return `${date.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' })} ${time}`;
 	}
 
+	/** The zone's map label as HTML; the name is escaped. */
 	function zoneLabel(properties) {
+		const name = Ui.escapeHtml(properties.name);
 		if (properties.kind === 'PERMANENT') {
-			return `\u{1F512} ${properties.name}`;
+			return `${LOCK_ICON}${name}`;
 		}
 		if (properties.kind === 'TEMPORARY' && properties.validUntil) {
-			return `${properties.name} · bitiş ${formatTime(properties.validUntil)}`;
+			return `${name} · bitiş <span class="mono">${formatTime(properties.validUntil)}</span>`;
 		}
-		return properties.name;
+		return name;
 	}
 
 	/** Why a zone is (not) effective, for its panel. */
@@ -136,6 +152,9 @@ window.OtonomGeofences = (() => {
 
 		/** id -> { feature, polygon } */
 		const zones = new Map();
+		/** The zone selected in the list (outlined), or null. */
+		let selectedZoneId = null;
+		let lastCollection = null;
 		/** Increased by every collection from STOMP; a GET started before one is outdated. */
 		let collectionVersion = 0;
 
@@ -158,12 +177,16 @@ window.OtonomGeofences = (() => {
 		}
 
 		function render(collection) {
+			lastCollection = collection;
 			zoneLayer.clearLayers();
 			zones.clear();
 			(collection?.features ?? []).forEach((feature) => {
 				const polygon = createPolygon(feature);
 				zones.set(feature.properties.id, { feature, polygon });
 			});
+			if (!zones.has(selectedZoneId)) {
+				selectedZoneId = null;
+			}
 			refreshZonePanel();
 			renderZoneList();
 		}
@@ -192,50 +215,85 @@ window.OtonomGeofences = (() => {
 			zoneListEl.replaceChildren(...sorted.map(({ feature }) => {
 				const { id, name, kind, effective } = feature.properties;
 				const item = document.createElement('li');
-				item.className = `zone-item${effective ? '' : ' passive'}`;
+				item.className = `zone-item${effective ? '' : ' passive'}${id === selectedZoneId ? ' selected' : ''}`;
+				item.dataset.zoneId = id;
 				item.tabIndex = 0;
-				item.title = zoneState(feature.properties);
+				item.title = `${zoneState(feature.properties)} · tıklayınca seçilir`;
 				const dot = document.createElement('span');
-				dot.className = 'zone-dot';
-				dot.style.background = effective ? (KIND_COLORS[kind] ?? KIND_COLORS.TEMPORARY) : INEFFECTIVE_STYLE.color;
+				dot.className = `zone-dot kind-${String(kind).toLowerCase()}${effective ? '' : ' passive'}`;
 				const text = document.createElement('span');
 				text.className = 'zone-name';
-				text.textContent = kind === 'PERMANENT' ? `\u{1F512} ${name}` : name;
+				text.innerHTML = `${kind === 'PERMANENT' ? LOCK_ICON : ''}<span></span>`;
+				text.lastElementChild.textContent = name;
 				const meta = document.createElement('span');
 				meta.className = 'zone-meta';
 				meta.textContent = `${KIND_LABELS[kind] ?? kind} · ${effective ? 'Etkin' : 'Pasif'}`;
-				item.append(dot, text, meta);
-				item.addEventListener('click', () => focusZone(id));
+				const goButton = document.createElement('button');
+				goButton.type = 'button';
+				goButton.className = 'row-icon';
+				goButton.title = 'Bölgeye git';
+				goButton.setAttribute('aria-label', `${name}: bölgeye git`);
+				goButton.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-focus"/></svg>';
+				goButton.addEventListener('click', (event) => {
+					event.stopPropagation();
+					fitZone(id);
+				});
+				item.append(dot, text, meta, goButton);
+				item.addEventListener('click', () => selectZone(id));
 				item.addEventListener('keydown', (event) => {
-					if (event.key === 'Enter') {
-						focusZone(id);
+					if (event.key === 'Enter' && event.target === item) {
+						selectZone(id);
 					}
 				});
 				return item;
 			}));
 		}
 
-		/** Fits the map to the zone, clear of the drawer, and opens its panel unless the map is busy. */
-		function focusZone(id) {
+		/**
+		 * Selects the zone: outlined on the map and marked in the list. The map does not move; the
+		 * zone's panel opens (without panning) when the zone's center is in view.
+		 */
+		function selectZone(id) {
 			const zone = zones.get(id);
 			if (!zone) {
 				return;
 			}
-			const bounds = zone.polygon.getBounds();
-			map.fitBounds(bounds, {
+			const previous = zones.get(selectedZoneId);
+			selectedZoneId = id;
+			if (previous) {
+				previous.polygon.setStyle(zoneStyle(previous.feature.properties));
+			}
+			zone.polygon.setStyle(zoneStyle(zone.feature.properties, true));
+			zone.polygon.bringToFront();
+			zoneListEl.querySelectorAll('.zone-item').forEach((item) => {
+				item.classList.toggle('selected', Number(item.dataset.zoneId) === id);
+			});
+			const center = zone.polygon.getBounds().getCenter();
+			if (!drawing && !isMapBusy() && map.getBounds().contains(center)) {
+				openZonePanel(id, center, false);
+			} else {
+				closeZonePanel();
+			}
+		}
+
+		/** "Bölgeye git": fits the map to the zone, clear of the drawer, then selects it. */
+		function fitZone(id) {
+			const zone = zones.get(id);
+			if (!zone) {
+				return;
+			}
+			map.once('moveend', () => selectZone(id));
+			map.fitBounds(zone.polygon.getBounds(), {
 				paddingTopLeft: [obscuredLeftPx() + 40, 40],
 				paddingBottomRight: [40, 40],
 				maxZoom: 15,
 			});
-			if (!drawing && !isMapBusy()) {
-				openZonePanel(id, bounds.getCenter());
-			}
 		}
 
 		function createPolygon(feature) {
 			const { id, kind, effective } = feature.properties;
 			const rings = feature.geometry.coordinates.map((ring) => ring.map(([lon, lat]) => [lat, lon]));
-			const polygon = L.polygon(rings, { ...zoneStyle(feature.properties), pane: 'geofences' })
+			const polygon = L.polygon(rings, { ...zoneStyle(feature.properties, id === selectedZoneId), pane: 'geofences' })
 				.addTo(zoneLayer);
 			polygon.bindTooltip(zoneLabel(feature.properties), {
 				permanent: true,
@@ -258,9 +316,9 @@ window.OtonomGeofences = (() => {
 		/** { id, popup, confirming } of the open zone panel. */
 		let zonePanel = null;
 
-		function openZonePanel(id, latLng) {
+		function openZonePanel(id, latLng, autoPan = true) {
 			closeZonePanel();
-			const popup = L.popup({ className: 'geofence-popup', minWidth: 180, autoPanPadding: [20, 20] })
+			const popup = L.popup({ className: 'geofence-popup', minWidth: 180, autoPan, autoPanPadding: [20, 20] })
 				.setLatLng(latLng);
 			zonePanel = { id, popup, confirming: false, busy: false, error: null };
 			popup.on('remove', () => {
@@ -296,13 +354,15 @@ window.OtonomGeofences = (() => {
 			root.className = 'geofence-panel';
 
 			const title = document.createElement('h3');
-			title.textContent = kind === 'PERMANENT' ? `\u{1F512} ${name}` : name;
+			title.innerHTML = `${kind === 'PERMANENT' ? LOCK_ICON : ''}<span></span>`;
+			title.lastElementChild.textContent = name;
 			const meta = document.createElement('div');
 			meta.className = 'geofence-meta';
 			meta.textContent = `${KIND_LABELS[kind] ?? kind} · ${source === 'OSM' ? 'OpenStreetMap' : 'Operatör'}`;
 			const state = document.createElement('div');
 			state.className = `geofence-state ${effective ? 'active' : 'passive'}`;
-			state.textContent = zoneState(feature.properties);
+			state.innerHTML = Ui.statusIcon(effective ? 'ok' : 'off');
+			state.append(zoneState(feature.properties));
 			root.append(title, meta, state);
 			if (validFrom || validUntil) {
 				const range = document.createElement('div');
@@ -496,8 +556,9 @@ window.OtonomGeofences = (() => {
 			doubleClickZoomWasOn = map.doubleClickZoom.enabled();
 			map.doubleClickZoom.disable();
 			map.getContainer().classList.add('drawing-geofence');
-			draftLine = L.polyline([], { color: DRAFT_COLOR, weight: 2, interactive: false }).addTo(draftLayer);
-			rubberBand = L.polyline([], { color: DRAFT_COLOR, weight: 2, dashArray: '4 6', interactive: false })
+			const draftColor = Ui.color('--accent');
+			draftLine = L.polyline([], { color: draftColor, weight: 2, interactive: false }).addTo(draftLayer);
+			rubberBand = L.polyline([], { color: draftColor, weight: 2, dashArray: '4 6', interactive: false })
 				.addTo(draftLayer);
 			drawButtonEl.textContent = 'Çizimi iptal et';
 			drawButtonEl.classList.add('active');
@@ -584,9 +645,9 @@ window.OtonomGeofences = (() => {
 			const first = corners.length === 1;
 			cornerMarkers.push(L.circleMarker(latLng, {
 				radius: first ? 6 : 4,
-				color: DRAFT_COLOR,
+				color: Ui.color('--accent'),
 				weight: 2,
-				fillColor: '#fff',
+				fillColor: Ui.color('--bg-1'),
 				fillOpacity: 1,
 				interactive: false,
 			}).addTo(draftLayer));
@@ -597,8 +658,9 @@ window.OtonomGeofences = (() => {
 			drawing = 'naming';
 			draftLayer.removeLayer(draftLine);
 			draftLayer.removeLayer(rubberBand);
+			const draftColor = Ui.color('--accent');
 			draftPolygon = L.polygon(corners, {
-				color: DRAFT_COLOR, weight: 2, fillColor: DRAFT_COLOR, fillOpacity: 0.2, dashArray: '4 6', interactive: false,
+				color: draftColor, weight: 2, fillColor: draftColor, fillOpacity: 0.15, dashArray: '4 6', interactive: false,
 			})
 				.addTo(draftLayer);
 			map.getContainer().classList.remove('drawing-geofence');
@@ -718,6 +780,12 @@ window.OtonomGeofences = (() => {
 		return {
 			setCollection,
 			load,
+			/** The theme changed: draw the zones again with its colors. */
+			restyle: () => {
+				if (lastCollection) {
+					render(lastCollection);
+				}
+			},
 			cancelDrawing,
 			isDrawing: () => drawing !== null,
 		};

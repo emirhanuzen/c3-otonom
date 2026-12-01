@@ -6,6 +6,7 @@ import com.otonomc3.core.config.WebSocketConfig;
 import com.otonomc3.core.drone.dto.DroneStateResponseDto;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
+import com.otonomc3.core.mission.service.MissionProgressService;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -16,6 +17,7 @@ import org.springframework.stereotype.Component;
  *
  * <p>The link status is computed again on every read, so ONLINE/STALE/LOST
  * changes reach the clients with the next broadcast, even when no new telemetry arrives.
+ * Each state carries the drone's progress on its assigned mission (MissionProgressService).
  */
 @Component
 public class DroneStateBroadcaster {
@@ -24,10 +26,13 @@ public class DroneStateBroadcaster {
 
 	private final DroneLiveStateService service;
 	private final SimpMessageSendingOperations messagingTemplate;
+	private final MissionProgressService missionProgress;
 
-	public DroneStateBroadcaster(DroneLiveStateService service, SimpMessageSendingOperations messagingTemplate) {
+	public DroneStateBroadcaster(DroneLiveStateService service, SimpMessageSendingOperations messagingTemplate,
+			MissionProgressService missionProgress) {
 		this.service = service;
 		this.messagingTemplate = messagingTemplate;
+		this.missionProgress = missionProgress;
 	}
 
 	@Scheduled(fixedRateString = "${otonom.live.broadcast-interval:200ms}")
@@ -36,7 +41,9 @@ public class DroneStateBroadcaster {
 		if (states.isEmpty()) {
 			return;
 		}
-		messagingTemplate.convertAndSend(TOPIC, states.stream().map(DroneStateResponseDto::from).toList());
+		messagingTemplate.convertAndSend(TOPIC, states.stream()
+				.map(state -> DroneStateResponseDto.from(state, missionProgress.progress(state.message()).orElse(null)))
+				.toList());
 	}
 
 }

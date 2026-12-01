@@ -217,7 +217,7 @@ class MissionServiceTest {
 		List<MissionWaypointDto> fixed = List.of(ARTI.get(0), new MissionWaypointDto(38.615, 39.27, 120.0), ARTI.get(1),
 				ARTI.get(2));
 		MissionValidationDto clear = new MissionValidationDto(true, List.of(), List.of());
-		when(checker.autofix(ARTI, false, MissionService.MAX_WAYPOINTS))
+		when(checker.autofix(ARTI, false, MissionService.MAX_WAYPOINTS, false))
 				.thenReturn(new MissionChecker.Fix(fixed, List.of(1), clear));
 
 		MissionAutofixDto preview = service.autofix(created.id(), false);

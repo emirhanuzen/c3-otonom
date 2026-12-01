@@ -20,6 +20,9 @@ class CommandType(enum.Enum):
     GOTO = "GOTO"                                # params: lat, lon, alt (metres above home)
     # params: waypoints ([[lat, lon, alt], ...], alt in metres above home, the last one is the
     # target); uploaded as the mission (replacing the one on the aircraft) and flown in AUTO.
+    # Optional (ROUTE and MISSION_UPLOAD): altFrame ("RELATIVE", the default: alt above home;
+    # "TERRAIN": alt above the ground, MAV_FRAME_GLOBAL_TERRAIN_ALT_INT), wpRadius (m, WP_RADIUS)
+    # and l1Period (s, NAVL1_PERIOD), set before the upload when given.
     ROUTE = "ROUTE"
     # params: waypoints (as for ROUTE), loop (true: DO_JUMP back to the first waypoint, default false),
     # startSeq (the mission item flown first, 1..len(waypoints), default 1); uploaded as the mission
@@ -59,6 +62,11 @@ FENCE_ACTIONS = ("RTL", "REPORT")
 FENCE_MIN_VERTICES = 3          # per polygon
 FENCE_MAX_TOTAL_VERTICES = 500  # all polygons together: one fence item per vertex
 FENCE_VERSION_MAX_LENGTH = 64
+ALT_FRAMES = ("RELATIVE", "TERRAIN")
+WP_RADIUS_MIN_M = 1
+WP_RADIUS_MAX_M = 500
+L1_PERIOD_MIN_S = 5
+L1_PERIOD_MAX_S = 60
 
 
 @dataclass(frozen=True)
@@ -102,7 +110,10 @@ def validate_params(command_type, params):
             raise InvalidParams(f"lon must be between -180 and 180, was {lon}")
         if alt < 0:
             raise InvalidParams(f"alt must not be negative, was {alt}")
-        return {"lat": lat, "lon": lon, "alt": alt}
+        alt_frame = params.get("altFrame", "RELATIVE")
+        if alt_frame not in ALT_FRAMES:
+            raise InvalidParams(f"altFrame must be one of {', '.join(ALT_FRAMES)}, was {alt_frame!r}")
+        return {"lat": lat, "lon": lon, "alt": alt, "altFrame": alt_frame}
 
     if command_type is CommandType.TAKEOFF:
         alt = _number(params, "alt") if "alt" in params else float(TAKEOFF_DEFAULT_ALT_M)
@@ -182,11 +193,28 @@ def _route(params):
         if alt < 0:
             raise InvalidParams(f"waypoints[{i}] alt must not be negative, was {alt}")
         result.append((lat, lon, alt))
-    return {"waypoints": result}
+    return {"waypoints": result, **_navigation(params)}
+
+
+def _navigation(params):
+    """The optional altFrame, wpRadius and l1Period of ROUTE and MISSION_UPLOAD; absent numbers are left out."""
+    alt_frame = params.get("altFrame", "RELATIVE")
+    if alt_frame not in ALT_FRAMES:
+        raise InvalidParams(f"altFrame must be one of {', '.join(ALT_FRAMES)}, was {alt_frame!r}")
+    result = {"altFrame": alt_frame}
+    limits = (("wpRadius", WP_RADIUS_MIN_M, WP_RADIUS_MAX_M), ("l1Period", L1_PERIOD_MIN_S, L1_PERIOD_MAX_S))
+    for name, low, high in limits:
+        if params.get(name) is not None:
+            value = _number(params, name)
+            if not low <= value <= high:
+                raise InvalidParams(f"{name} must be between {low} and {high}, was {value}")
+            result[name] = value
+    return result
 
 
 def _mission_upload(params):
-    waypoints = _route(params)["waypoints"]
+    route = _route(params)
+    waypoints = route["waypoints"]
     loop = params.get("loop", False)
     if not isinstance(loop, bool):
         raise InvalidParams("loop must be true or false")
@@ -195,7 +223,7 @@ def _mission_upload(params):
     if (isinstance(start_seq, bool) or not isinstance(start_seq, (int, float)) or not math.isfinite(start_seq)
             or start_seq != int(start_seq) or not 1 <= start_seq <= len(waypoints)):
         raise InvalidParams(f"startSeq must be an integer between 1 and {len(waypoints)}, was {start_seq!r}")
-    return {"waypoints": waypoints, "loop": loop, "startSeq": int(start_seq)}
+    return {**route, "loop": loop, "startSeq": int(start_seq)}
 
 
 def _land(params):

@@ -4,7 +4,7 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from edge_adapter.schema import SCHEMA_VERSION, build_snapshot, to_json
-from edge_adapter.telemetry import Battery, DroneTelemetry, Gps, Home, Position, Status, Velocity
+from edge_adapter.telemetry import Attitude, Battery, Navigation, Terrain, DroneTelemetry, Gps, Home, Position, Status, Velocity
 
 TIMESTAMP = datetime(2026, 10, 24, 12, 34, 56, 789123, tzinfo=timezone.utc)
 SESSION_ID = "0b6f1c2e-5d4a-4e8b-9a37-2f1d6c8e4b90"
@@ -35,7 +35,8 @@ def test_top_level_fields():
     assert snap["seq"] == 42
     assert snap["timestamp"] == "2026-10-24T12:34:56.789Z"
     assert set(snap) == {"schemaVersion", "droneId", "sessionId", "seq", "timestamp",
-                         "position", "velocity", "battery", "gps", "status", "home"}
+                         "position", "velocity", "battery", "gps", "status", "home", "attitude",
+                         "terrain", "navigation"}
 
 
 def test_timestamp_is_converted_to_utc():
@@ -91,3 +92,20 @@ def test_home_is_null_until_known_and_rounded_after():
     assert snapshot_of(DroneTelemetry(drone_id=3))["home"] == {"lat": None, "lon": None, "altMsl": None}
     snap = snapshot_of(DroneTelemetry(drone_id=3, home=Home(lat=38.612500012, lon=39.2850000049, alt_msl=1010.556)))
     assert snap["home"] == {"lat": 38.6125, "lon": 39.285, "altMsl": 1010.56}
+
+
+def test_attitude_is_null_until_known_and_rounded_after():
+    assert snapshot_of(DroneTelemetry(drone_id=1))["attitude"] == {"roll": None, "pitch": None}
+    snap = snapshot_of(DroneTelemetry(drone_id=1, attitude=Attitude(roll=-12.345, pitch=3.06)))
+    assert snap["attitude"] == {"roll": -12.3, "pitch": 3.1}
+
+
+def test_terrain_and_navigation_are_null_until_known_and_rounded_after():
+    snap = snapshot_of(DroneTelemetry(drone_id=1))
+    assert snap["terrain"] == {"terrainHeight": None, "agl": None, "terrainStatus": "UNAVAILABLE"}
+    assert snap["navigation"] == {"xtrackError": None, "wpDist": None}
+
+    snap = snapshot_of(DroneTelemetry(drone_id=1, terrain=Terrain(height=1012.345, agl=85.06, status="OK"),
+                                      navigation=Navigation(xtrack_error=-12.34, wp_dist=640.0)))
+    assert snap["terrain"] == {"terrainHeight": 1012.3, "agl": 85.1, "terrainStatus": "OK"}
+    assert snap["navigation"] == {"xtrackError": -12.3, "wpDist": 640.0}

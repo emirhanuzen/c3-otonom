@@ -1,5 +1,6 @@
 package com.otonomc3.core.drone.api;
 
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -15,6 +16,8 @@ import java.util.UUID;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
 import com.otonomc3.core.drone.service.LinkStatus;
+import com.otonomc3.core.mission.service.MissionProgress;
+import com.otonomc3.core.mission.service.MissionProgressService;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,6 +38,9 @@ class DroneControllerTest {
 	@MockitoBean
 	private DroneLiveStateService service;
 
+	@MockitoBean
+	private MissionProgressService missionProgress;
+
 	@Test
 	void returnsAllDrones() throws Exception {
 		when(service.findAll()).thenReturn(List.of(
@@ -49,6 +55,29 @@ class DroneControllerTest {
 				.andExpect(jsonPath("$[1].droneId").value(2))
 				.andExpect(jsonPath("$[1].linkStatus").value("LOST"))
 				.andExpect(jsonPath("$[1].ageMs").value(15000));
+	}
+
+	@Test
+	void carriesAttitudeAndMissionProgress() throws Exception {
+		when(service.find(1)).thenReturn(Optional.of(state(1, LinkStatus.ONLINE, Duration.ofMillis(300))));
+		when(missionProgress.progress(any())).thenReturn(Optional.of(new MissionProgress(0.37, 2)));
+
+		mvc.perform(get("/api/drones/1"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.attitude.roll").value(-12.5))
+				.andExpect(jsonPath("$.attitude.pitch").value(3.0))
+				.andExpect(jsonPath("$.missionProgress").value(0.37))
+				.andExpect(jsonPath("$.missionLap").value(2));
+	}
+
+	@Test
+	void missionProgressIsNullWithoutAssignedMission() throws Exception {
+		when(service.find(1)).thenReturn(Optional.of(state(1, LinkStatus.ONLINE, Duration.ofMillis(300))));
+
+		mvc.perform(get("/api/drones/1"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.missionProgress").isEmpty())
+				.andExpect(jsonPath("$.missionLap").isEmpty());
 	}
 
 	@Test
@@ -100,7 +129,8 @@ class DroneControllerTest {
 				new TelemetryMessageDto.Velocity(12.5, 13.0, 0.5),
 				new TelemetryMessageDto.Battery(76, 15.8),
 				new TelemetryMessageDto.Gps(3, 14),
-				new TelemetryMessageDto.Status("AUTO", true));
+				new TelemetryMessageDto.Status("AUTO", true), null,
+				new TelemetryMessageDto.Attitude(-12.5, 3.0));
 		return new DroneLiveState(message, TS.plusSeconds(1), age, linkStatus);
 	}
 

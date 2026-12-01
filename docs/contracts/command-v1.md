@@ -65,8 +65,24 @@
 - `FENCE_UPLOAD` da geriye uyumlu olarak eklendi; `schemaVersion` 1 kalır. Eski bir adaptör onu `REJECTED` ("unknown command type") ile cevaplar.
 - `ROUTE` da geriye uyumlu olarak eklendi; `schemaVersion` 1 kalır. Eski bir adaptör onu `REJECTED` ("unknown command type") ile cevaplar.
 - `MISSION_UPLOAD` da geriye uyumlu olarak eklendi; `schemaVersion` 1 kalır. Eski bir adaptör onu `REJECTED` ("unknown command type") ile cevaplar.
+- `ROUTE` ve `MISSION_UPLOAD`'a isteğe bağlı `altFrame`, `wpRadius`, `l1Period` parametreleri geriye uyumlu olarak eklendi; `schemaVersion` 1 kalır (bkz. "Uçuş parametreleri ve arazi takibi"). Verilmezlerse davranış eskisidir; eski bir adaptör bilinmeyen anahtarları yok sayar.
 - `LAND` da geriye uyumlu olarak eklendi; `schemaVersion` 1 kalır. Eski bir adaptör onu `REJECTED` ("unknown command type") ile cevaplar.
 - GPS parametresinin adı İHA'ya `PARAM_REQUEST_READ` ile sorulur (ArduPilot 4.6'da `SIM_GPS_DISABLE` yerini `SIM_GPS1_ENABLE`'a bıraktı) ve adaptör çalıştığı sürece İHA başına önbellekte tutulur.
+
+## Uçuş parametreleri ve arazi takibi (`ROUTE`, `MISSION_UPLOAD`)
+
+Her iki komut da şu isteğe bağlı parametreleri alır. Çekirdek bunları `otonom.mission.*` ayarlarından her `ROUTE` / `MISSION_UPLOAD`'a ekler (varsayılan `TERRAIN`, 40, 15).
+
+| Parametre | Tür | Anlamı |
+|---|---|---|
+| `altFrame` | `"RELATIVE"` (varsayılan) veya `"TERRAIN"` | `RELATIVE`: yol noktası `alt`'ı eve göre, öğe frame'i `MAV_FRAME_GLOBAL_RELATIVE_ALT` (eski davranış). `TERRAIN`: `alt` noktanın altındaki zeminden yükseklik, öğe frame'i `MAV_FRAME_GLOBAL_TERRAIN_ALT_INT`; otopilotun arazi verisi gerekir. Yalnızca seyrüsefer öğeleri (`NAV_WAYPOINT`, `NAV_LOITER_UNLIM`) etkilenir; home yer tutucu (`MAV_FRAME_GLOBAL`) ve `DO_JUMP` değişmez |
+| `altFrame` (`GOTO`) | aynı değerler | `GOTO` da aynı çerçeveyi kullanır: `TERRAIN`'de `MAV_CMD_DO_REPOSITION` `COMMAND_INT` frame'i `MAV_FRAME_GLOBAL_TERRAIN_ALT_INT` olur. Seçim nedeni: ArduPlane kaynağında (commit `dc78bc54b8`) `handle_command_int_do_reposition` konumu `location_from_command_t` ile okur; bu çerçeveyi `ABOVE_TERRAIN`'e çevirir ve GUIDED'e geçerken `terrain_alt` konumu mutlak irtifaya dönüştürmeden `set_guided_WP`'ye verir. Bu yüzden tek noktalı `ROUTE`'a gerek yoktur (SITL'de henüz denenmedi) |
+| `wpRadius` | sayı, 1..500 (m) | Yüklemeden önce `PARAM_SET` `WP_RADIUS` |
+| `l1Period` | sayı, 5..60 (s) | Yüklemeden önce `PARAM_SET` `NAVL1_PERIOD` |
+
+- Parametre ayarları yüklemeden önce, sırayla yapılır ve `PARAM_VALUE` ile doğrulanır. Bir parametre 2 saniye içinde cevap vermezse (bu yazılımda yoksa) ya da başka bir değer dönerse komut başarısız olmaz: adım atlanır, loglanır ve detail'de `NAVL1_PERIOD skipped (no answer)` ya da `WP_RADIUS skipped (is 90)` yazar. Başarılı detail örneği: `WP_RADIUS=40, NAVL1_PERIOD=15, mission of 12 waypoint(s) uploaded with altitudes above the terrain, item 1 current, mode AUTO set`.
+- **Arazi takibi kurulumu (adaptör davranışı):** adaptör her İHA'yı ilk duyduğunda bir kez `TERRAIN_ENABLE` = 1 ve `TERRAIN_FOLLOW` = 1 ayarlar (her biri `PARAM_VALUE` ile doğrulanır, 2 sn'de cevap yoksa atlanır). Bu bir komut değildir, sonuç mesajı üretmez; sonuç loglanır (başarısızsa uyarı olarak). Kurulum sürerken o İHA'nın komutları sırada bekler.
+- Adaptör arazi verisinin durumunu (telemetri `terrain.terrainStatus`) değiştikçe loglar: `PENDING` ve 10 saniyedir süren `UNAVAILABLE` uyarıdır.
 
 ## Yasak bölgeleri dolaşan rota (`ROUTE`)
 
@@ -175,6 +191,10 @@ Telemetri anlık görüntüsünün `status` nesnesine, şema sürümü değişme
 | `status.fenceBreachCount` | int veya `null` | `FENCE_STATUS.breach_count` (otopilot açıldığından beri ihlal sayısı) |
 | `home.lat`, `home.lon`, `home.altMsl` | sayı veya `null` | MAVLink `HOME_POSITION` (`latitude`/`longitude` * 10^-7, `altitude` mm -> m, MSL); adaptör ilk heartbeat'te `MAV_CMD_SET_MESSAGE_INTERVAL` ile 5 saniyede bir ister. `home` nesnesi geriye uyumlu olarak eklendi; `LAND`'in hedefidir |
 | `status.missionSeq` | int veya `null` | `MISSION_CURRENT.seq`: otopilotun şu an uçtuğu görev öğesi (0 = home, 1 = ilk nokta); hiç gelmediyse `null`. Aynı şekilde geriye uyumlu olarak eklendi. Çekirdek, İHA atanmış görevini AUTO'da uçarken bunu değiştikçe `drone_mission.last_seq`'e yazar |
+| `terrain.terrainHeight`, `terrain.agl` | sayı veya `null` | MAVLink `TERRAIN_REPORT.terrain_height` (m, MSL: İHA'nın altındaki zemin) ve `current_height` (m, zeminden yükseklik), 1 ondalık. `terrainStatus` `OK` değilse ikisi de `null` |
+| `terrain.terrainStatus` | `"OK"`, `"PENDING"`, `"UNAVAILABLE"` | `OK`: rapor var ve `pending` = 0. `PENDING`: otopilot hâlâ arazi bloklarını bekliyor (`pending` > 0; bu sırada yükseklikler yer tutucu olabileceği için gönderilmez). `UNAVAILABLE`: hiç `TERRAIN_REPORT` gelmedi (arazi kapalı ya da veri yok). Adaptör `TERRAIN_REPORT`'u (136) ilk heartbeat'te `MAV_CMD_SET_MESSAGE_INTERVAL` ile saniyede bir ister |
+| `navigation.xtrackError`, `navigation.wpDist` | sayı veya `null` | MAVLink `NAV_CONTROLLER_OUTPUT.xtrack_error` (m, işaretli: mevcut yol noktasına giden çizgiden sapma) ve `wp_dist` (m). Standart veri akışıyla gelir. `terrain` ve `navigation` nesneleri geriye uyumlu olarak eklendi (şema sürümü 2 kalır) |
+| `attitude.roll`, `attitude.pitch` | sayı veya `null` | MAVLink `ATTITUDE.roll`/`pitch` (radyan -> derece, 1 ondalık; roll sağ kanat aşağıdayken, pitch burun yukarıdayken pozitif). Standart veri akışıyla gelir; hiç gelmediyse ya da NaN ise `null`. `attitude` nesnesi geriye uyumlu olarak eklendi (şema sürümü 2 kalır); arayüzdeki yapay ufuk içindir |
 
 - ArduPilot `FENCE_STATUS`'u yalnızca fence etkinken gönderir; hiç gelmediyse iki alan da `null`'dır. Adaptör ilk heartbeat'te veri akışının yanında `MAV_CMD_SET_MESSAGE_INTERVAL` ile `FENCE_STATUS`'u (162) saniyede bir ister.
 - Çekirdek `fenceBreached = true` için `FENCE_BREACH` (CRITICAL) alarmı açar: "Otopilot yasak bölge koruması devreye girdi".

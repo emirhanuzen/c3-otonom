@@ -1,15 +1,19 @@
 package com.otonomc3.core.mission.service;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.LinkedHashSet;
 import java.util.stream.Collectors;
 
+import com.otonomc3.core.config.MissionProperties;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.mission.dto.MissionLegDto;
 import com.otonomc3.core.mission.dto.MissionValidationDto;
+import com.otonomc3.core.mission.dto.MissionWarningDto;
 import com.otonomc3.core.mission.dto.MissionWaypointDto;
 import com.otonomc3.core.mission.dto.MissionWaypointZoneDto;
 import com.otonomc3.core.route.service.LegCheck;
@@ -24,17 +28,31 @@ import org.springframework.stereotype.Service;
  * Checks missions against the effective no-fly zones with the route planner's obstacles: each
  * zone within otonom.route.corridor-m of a leg, widened by otonom.route.clearance-m
  * ({@link RoutePlanner#checkLeg}). Autofix adds the planner's detours ({@link RoutePlanner#plan})
- * to the blocked legs.
+ * to the blocked legs and, when asked, smooths the sharp corners ({@link MissionGeometry}).
+ *
+ * <p>Turns sharper than otonom.mission.sharp-turn-deg are warnings: they do not block the mission,
+ * but the plane will overshoot them and leave the planned line for a while.
  */
 @Service
 public class MissionChecker {
 
 	private final RoutePlanner planner;
 	private final RouteService routeService;
+	private final MissionProperties properties;
 
-	public MissionChecker(RoutePlanner planner, RouteService routeService) {
+	public MissionChecker(RoutePlanner planner, RouteService routeService, MissionProperties properties) {
 		this.planner = planner;
 		this.routeService = routeService;
+		this.properties = properties;
+	}
+
+	/** "3. noktada keskin dönüş (150°): sapma beklenir" for every turn sharper than sharp-turn-deg. */
+	public List<MissionWarningDto> warnings(List<MissionWaypointDto> waypoints, boolean loop) {
+		return MissionGeometry.sharpTurns(waypoints, loop, properties.sharpTurnDeg()).stream()
+				.map(turn -> new MissionWarningDto(turn.index(), Math.round(turn.degrees() * 10) / 10.0,
+						String.format(Locale.ROOT, "%d. noktada keskin dönüş (%.0f°): sapma beklenir", turn.index() + 1,
+								turn.degrees())))
+				.toList();
 	}
 
 	/**
@@ -66,7 +84,7 @@ public class MissionChecker {
 		List<MissionWaypointZoneDto> zones = inZone.entrySet().stream()
 				.map(entry -> new MissionWaypointZoneDto(entry.getKey(), List.copyOf(entry.getValue())))
 				.toList();
-		return new MissionValidationDto(ok, legs, List.copyOf(inZone.keySet()), zones);
+		return new MissionValidationDto(ok, legs, List.copyOf(inZone.keySet()), zones, warnings(waypoints, loop));
 	}
 
 	private static void addZones(Map<Integer, LinkedHashSet<String>> inZone, int index, List<String> zones) {
@@ -84,6 +102,15 @@ public class MissionChecker {
 	 *                                    or the fixed mission would have more than maxWaypoints
 	 */
 	public Fix autofix(List<MissionWaypointDto> waypoints, boolean loop, int maxWaypoints) {
+		return autofix(waypoints, loop, maxWaypoints, false);
+	}
+
+	/**
+	 * Like {@link #autofix(List, boolean, int)}; with smoothCorners every corner sharper than
+	 * otonom.mission.sharp-turn-deg also gets two points that split the turn, planned with
+	 * otonom.mission.turn-radius-m (after the detours, so their corners are smoothed too).
+	 */
+	public Fix autofix(List<MissionWaypointDto> waypoints, boolean loop, int maxWaypoints, boolean smoothCorners) {
 		MissionValidationDto validation = validate(waypoints, loop, null);
 		if (!validation.waypointsInZone().isEmpty()) {
 			throw new MissionNotFixableException("Yasak bölge içindeki noktalar otomatik düzeltilemez: "
@@ -117,6 +144,12 @@ public class MissionChecker {
 				added.add(fixed.size());
 				fixed.add(new MissionWaypointDto(point.get(0), point.get(1), alt));
 			}
+		}
+		if (smoothCorners) {
+			MissionGeometry.Smoothed smoothed = MissionGeometry.smoothCorners(fixed, loop, properties.sharpTurnDeg(),
+					properties.turnRadiusM(), new HashSet<>(added));
+			fixed = new ArrayList<>(smoothed.waypoints());
+			added = new ArrayList<>(smoothed.added());
 		}
 		if (fixed.size() > maxWaypoints) {
 			throw new MissionNotFixableException("Düzeltilmiş görev " + fixed.size() + " nokta olurdu; en fazla "

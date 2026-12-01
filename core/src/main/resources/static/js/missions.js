@@ -4,11 +4,20 @@
  * Missions on the live map, used by map.js through
  * window.OtonomMissions.attach(map, sectionEl, hooks).
  *
- * The "Görevler" section of the right panel lists the stored missions (GET /api/missions,
- * /topic/missions). Choosing one, "Yeni görev" or "İçe aktar (.waypoints)" opens the editor:
+ * The "Görevler" drawer lists the stored missions (GET /api/missions, /topic/missions). Choosing
+ * one only draws it in the editor: the map keeps its position and zoom; the row's target button
+ * ("Göreve git") fits the map to the mission. Under each mission, every drone it is assigned to
+ * shows its progress ("IHA-2 · 4/12 · %37" and a thin bar), from the core's missionProgress
+ * (by distance) and missionLap of the live drone state.
+ * Choosing a mission, "Yeni görev" or "İçe aktar (.waypoints)" opens the editor:
  * a map click adds a waypoint, a numbered marker is dragged to move it and clicked to change
  * its altitude or delete it. Every change is checked with POST /api/missions/validate: blocked
  * legs are red, clear legs green and dashed, waypoints inside a zone get a red ring.
+ * Turns sharper than otonom.mission.sharp-turn-deg come back as validation warnings: listed under the
+ * summary, their waypoints get an orange ring. With "Köşe yumuşatma" on, "Otomatik düzelt" also adds
+ * two points after each sharp corner (smoothCorners=true).
+ * The altitudes are "yerden" (above the ground) or "kalkışa göre" (above home), as
+ * GET /api/missions/settings (otonom.mission.altitude-frame) says.
  * "Otomatik düzelt" shows the detours of POST /api/missions/autofix and saves them once
  * confirmed; "İHA'ya ata" sends the stored mission to the chosen drone
  * (POST /api/missions/{id}/assign) after a confirmation inside the panel.
@@ -20,20 +29,22 @@
  * Its steps arrive on /topic/missions and show in a toast and in the drone's popup.
  *
  * The mission assigned to each drone is drawn as a thin line in the drone's color, and
- * popupRow(state) gives the "Görev: Artı (3/12)" line of the drone's popup.
+ * progress(state) gives the mission line of the selected drone's card.
  */
 window.OtonomMissions = (() => {
 	const Logic = window.OtonomMissionLogic;
+	const Ui = window.OtonomUi;
 	const DEFAULT_ALT_M = 100;
 	const MIN_ALT_M = 30;
 	const MAX_ALT_M = 500;
 	const MAX_WAYPOINTS = 100;
 	const NAME_MAX_LENGTH = 100;
 	const VALIDATE_DELAY_MS = 300;
-	const BLOCKED_COLOR = '#d1242f';
-	const CLEAR_COLOR = '#1f9d55';
-	const PENDING_COLOR = '#8a9099';
-	const PREVIEW_COLOR = '#e67700';
+	/** Leg colors of the editor, as color tokens: blocked red, clear green, unchecked gray; the autofix preview orange. */
+	const BLOCKED_COLOR = '--crit';
+	const CLEAR_COLOR = '--ok';
+	const PENDING_COLOR = '--text-3';
+	const PREVIEW_COLOR = '--warn';
 	/** TAKEOFF limits of the core (CommandValidator), for the launch question. */
 	const TAKEOFF_MIN_ALT_M = 30;
 	const TAKEOFF_MAX_ALT_M = 300;
@@ -91,6 +102,19 @@ window.OtonomMissions = (() => {
 		return Math.round(value * 1e7) / 1e7;
 	}
 
+	/**
+	 * The parts of a progress line: "4/12", "Tur 2" (looped missions only) and "%37". null parts are left out.
+	 * progress: { seq, count, lap, fraction } of progress().
+	 */
+	function progressParts(progress) {
+		return [
+			progress.seq != null ? `<span class="num">${progress.seq}/${progress.count}</span>`
+				: `<span class="num">–/${progress.count}</span>`,
+			progress.lap != null ? `<span>Tur <span class="num">${progress.lap}</span></span>` : null,
+			progress.fraction != null ? `<span class="num">%${Math.round(progress.fraction * 100)}</span>` : null,
+		].filter(Boolean);
+	}
+
 	/** "1 → 2: Kışla, Orduevi"; the drone's leg is "İHA → 1". */
 	function legText(leg) {
 		const from = leg.from == null ? 'İHA' : String(leg.from + 1);
@@ -106,6 +130,7 @@ window.OtonomMissions = (() => {
 	 * hooks.onCommand(command): the CommandDto of an assignment, for map.js's toasts.
 	 * hooks.selectedDroneId(): the drone selected on the map, or null ("Seçili İHA'nın yanına taşı").
 	 * hooks.onLaunch(launch): every step of a mission launch (MissionLaunchDto), for map.js's toasts.
+	 * hooks.droneState(id): the drone's live state (DroneStateResponseDto) or null, for the progress lines.
 	 * hooks.obscuredRightPx(), hooks.obscuredLeftPx(): how much of the map's right and left edges the
 	 * panels over it cover, kept free when fitting.
 	 */
@@ -135,6 +160,7 @@ window.OtonomMissions = (() => {
 
 		sectionEl.innerHTML = `
 			<ul class="mission-list"><li class="empty">Kayıtlı görev yok</li></ul>
+			<p class="pane-hint">Satıra tıklamak görevi çizer, harita yerinde kalır; hedef ikonu haritayı göreve götürür.</p>
 			<div class="mission-actions">
 				<button type="button" class="mission-new">Yeni görev</button>
 				<button type="button" class="mission-import">İçe aktar (.waypoints)</button>
@@ -148,11 +174,17 @@ window.OtonomMissions = (() => {
 					<span class="switch-track" aria-hidden="true"></span>
 				</label>
 				<div class="mission-summary"></div>
+				<ul class="mission-warnings" hidden></ul>
 				<div class="mission-hint"></div>
 				<div class="mission-move-buttons">
 					<button type="button" class="mission-move">Görevi taşı</button>
 					<button type="button" class="mission-to-drone">Seçili İHA'nın yanına taşı</button>
 				</div>
+				<label class="control-row switch" title="Otomatik düzelt, keskin köşelere dönüş yarıçapına göre iki ara nokta da ekler">
+					<span>Köşe yumuşatma</span>
+					<input type="checkbox" class="mission-smooth" role="switch">
+					<span class="switch-track" aria-hidden="true"></span>
+				</label>
 				<div class="mission-buttons">
 					<button type="button" class="mission-autofix">Otomatik düzelt</button>
 					<button type="button" class="mission-save">Kaydet</button>
@@ -163,7 +195,7 @@ window.OtonomMissions = (() => {
 				<div class="mission-assign">
 					<select class="mission-drone" aria-label="Görevin atanacağı İHA"></select>
 					<button type="button" class="mission-assign-button">İHA'ya ata</button>
-					<button type="button" class="mission-launch-button">Görevi başlat</button>
+					<button type="button" class="mission-launch-button primary">Görevi başlat</button>
 				</div>
 				<div class="mission-reason mission-assign-reason" hidden></div>
 				<div class="mission-confirm" hidden>
@@ -182,6 +214,19 @@ window.OtonomMissions = (() => {
 		const nameEl = sectionEl.querySelector('.mission-name');
 		const loopEl = sectionEl.querySelector('.mission-loop');
 		const summaryEl = sectionEl.querySelector('.mission-summary');
+		const warningsEl = sectionEl.querySelector('.mission-warnings');
+		const smoothEl = sectionEl.querySelector('.mission-smooth');
+		smoothEl.addEventListener('change', () => renderPanel());
+		/** GET /api/missions/settings; until it arrives the altitudes are labeled as above home. */
+		let settings = { altitudeFrame: 'RELATIVE' };
+		request('/api/missions/settings').then((loaded) => {
+			if (loaded) {
+				settings = loaded;
+				renderPanel();
+			}
+		}).catch((error) => console.error('Görev ayarları alınamadı:', error));
+		/** "yerden" or "kalkışa göre": what the waypoint altitudes are measured from. */
+		const altitudeReference = () => (settings.altitudeFrame === 'TERRAIN' ? 'yerden' : 'kalkışa göre');
 		const autofixEl = sectionEl.querySelector('.mission-autofix');
 		const saveEl = sectionEl.querySelector('.mission-save');
 		const deleteEl = sectionEl.querySelector('.mission-delete');
@@ -289,6 +334,7 @@ window.OtonomMissions = (() => {
 			listEl.replaceChildren(...missions.flatMap((mission) => {
 				const item = document.createElement('li');
 				item.classList.toggle('selected', editor?.id === mission.id);
+				item.title = 'Görevi çiz ve düzenle (harita yerinde kalır)';
 				const name = document.createElement('span');
 				name.className = 'name';
 				name.textContent = mission.name;
@@ -296,13 +342,15 @@ window.OtonomMissions = (() => {
 				meta.className = 'meta';
 				meta.textContent = `${mission.waypoints.length} nokta${mission.loop ? ' · döngü' : ''}`;
 				item.append(name, meta);
-				const drones = [...assignments.values()].filter((a) => a.missionId === mission.id);
-				drones.forEach((a) => {
-					const swatch = document.createElement('span');
-					swatch.className = 'swatch';
-					swatch.style.background = hooks.droneColor(a.droneId);
-					swatch.title = `${hooks.droneLabel(a.droneId)}'ye atandı`;
-					item.append(swatch);
+				const goButton = document.createElement('button');
+				goButton.type = 'button';
+				goButton.className = 'row-icon';
+				goButton.title = 'Göreve git';
+				goButton.setAttribute('aria-label', `${mission.name}: göreve git`);
+				goButton.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-focus"/></svg>';
+				goButton.addEventListener('click', (event) => {
+					event.stopPropagation();
+					focusMission(mission);
 				});
 				const launchButton = document.createElement('button');
 				launchButton.type = 'button';
@@ -313,7 +361,10 @@ window.OtonomMissions = (() => {
 					event.stopPropagation();
 					openListLaunch(mission);
 				});
-				item.append(launchButton);
+				item.append(launchButton, goButton);
+				[...assignments.values()].filter((a) => a.missionId === mission.id).forEach((a) => {
+					item.append(progressRow(a.droneId));
+				});
 				item.addEventListener('click', () => {
 					if (editor?.id !== mission.id) {
 						guardDirty(() => openEditor(mission));
@@ -321,6 +372,47 @@ window.OtonomMissions = (() => {
 				});
 				return listLaunch?.missionId === mission.id ? [item, listLaunchRow(mission)] : [item];
 			}));
+			updateProgress();
+		}
+
+		/** One progress line under a listed mission, filled by updateProgress(). */
+		function progressRow(droneId) {
+			const row = document.createElement('div');
+			row.className = 'mission-progress';
+			row.dataset.droneId = droneId;
+			row.innerHTML = '<span class="swatch"></span><span class="text"></span>'
+				+ '<span class="meter progress-meter"><span class="meter-fill"></span></span>';
+			row.style.setProperty('--drone-color', hooks.droneColor(droneId));
+			row.querySelector('.swatch').style.background = hooks.droneColor(droneId);
+			return row;
+		}
+
+		/**
+		 * Refreshes the listed missions' progress lines in place, and the assigned missions' legs when a
+		 * drone reached another one; called by map.js on every drone update.
+		 */
+		function updateProgress() {
+			refreshAssigned();
+			listEl.querySelectorAll('.mission-progress').forEach((row) => {
+				const droneId = Number(row.dataset.droneId);
+				const state = hooks.droneState(droneId) ?? { droneId };
+				const info = progress(state);
+				const parts = info ? (info.launch ? [Ui.escapeHtml(info.launch)] : progressParts(info)) : [];
+				const html = [Ui.escapeHtml(hooks.droneLabel(droneId)), ...parts].join(' · ');
+				const text = row.querySelector('.text');
+				if (text.innerHTML !== html) {
+					text.innerHTML = html;
+				}
+				const meter = row.querySelector('.meter');
+				meter.hidden = info?.fraction == null;
+				meter.firstElementChild.style.width = `${Math.round((info?.fraction ?? 0) * 100)}%`;
+				row.classList.toggle('is-stale', state.linkStatus != null && state.linkStatus !== 'ONLINE');
+			});
+		}
+
+		/** "Göreve git": fits the map to the mission, clear of the drawer. */
+		function focusMission(mission) {
+			fitWaypoints(mission.waypoints);
 		}
 
 		// --- "Başlat" on a listed mission ----------------------------------------------------
@@ -355,14 +447,14 @@ window.OtonomMissions = (() => {
 			if (state.confirming) {
 				text.textContent = launchQuestion(mission, state.droneId);
 				actions.append(
-					smallButton('Evet, başlat', 'confirm-yes', () => launchFromList(mission, state), state.busy),
+					smallButton('Başlat', 'confirm-yes', () => launchFromList(mission, state), state.busy),
 					smallButton('Vazgeç', '', () => {
 						state.confirming = false;
 						renderList();
 					}, state.busy));
 				row.append(text, actions);
 			} else {
-				const start = smallButton('Başlat', 'confirm-yes', () => {
+				const start = smallButton('Başlat', 'primary', () => {
 					state.confirming = true;
 					state.error = null;
 					renderList();
@@ -473,19 +565,68 @@ window.OtonomMissions = (() => {
 			return `${error.message}${parts.length ? `: ${parts.join('; ')}` : ''}. Önce "Otomatik düzelt" kullanın.`;
 		}
 
-		/** Each drone's assigned mission, thin, in the drone's color; not interactive. */
+		/** droneId -> the "seq|lap" its assigned mission was last drawn with, so it is redrawn only when that changes. */
+		const assignedKeys = new Map();
+
+		/** Each drone's assigned mission in the drone's color; not interactive. */
 		function renderAssigned() {
 			assignedLayer.clearLayers();
+			assignedKeys.clear();
+			assignments.forEach((assignment) => drawAssigned(assignment));
+		}
+
+		/** Redraws a drone's assigned mission when the leg it flies changed (from updateProgress). */
+		function refreshAssigned() {
 			assignments.forEach((assignment) => {
-				const mission = missions.find((m) => m.id === assignment.missionId);
-				if (!mission) {
-					return;
+				if (assignedKeys.get(assignment.droneId)?.key !== assignedKey(assignment)) {
+					drawAssigned(assignment);
 				}
-				const points = mission.waypoints.map((p) => L.latLng(p.lat, p.lon));
-				const options = { color: hooks.droneColor(assignment.droneId), weight: 1.5, opacity: 0.8, interactive: false };
-				(mission.loop ? L.polygon(points, { ...options, fill: false }) : L.polyline(points, options))
-					.addTo(assignedLayer);
 			});
+		}
+
+		function assignedKey(assignment) {
+			const state = hooks.droneState(assignment.droneId);
+			return `${state?.status?.missionSeq ?? assignment.lastSeq ?? ''}|${state?.missionLap ?? ''}`;
+		}
+
+		/**
+		 * DESIGN.md 6: the active leg solid, the coming legs dashed, the flown legs faded. Leg i goes from
+		 * waypoint i to i + 1 (a loop's last leg back to the first); the drone flying to item seq is on leg
+		 * seq - 2, or on the closing leg when it flies back to the first waypoint after a lap. Without a
+		 * known item every leg is dashed.
+		 */
+		function drawAssigned(assignment) {
+			assignedKeys.get(assignment.droneId)?.layer.remove();
+			const mission = missions.find((m) => m.id === assignment.missionId);
+			if (!mission) {
+				assignedKeys.delete(assignment.droneId);
+				return;
+			}
+			const state = hooks.droneState(assignment.droneId);
+			const points = mission.waypoints.map((p) => L.latLng(p.lat, p.lon));
+			const n = points.length;
+			const legCount = mission.loop ? n : n - 1;
+			const seq = state?.status?.missionSeq ?? assignment.lastSeq ?? null;
+			let active = null;
+			if (seq != null && seq >= 2 && seq <= n) {
+				active = seq - 2;
+			} else if (seq != null && mission.loop && (seq > n || (seq === 1 && (state?.missionLap ?? 1) > 1))) {
+				active = n - 1;
+			}
+			const color = hooks.droneColor(assignment.droneId);
+			const layer = L.layerGroup().addTo(assignedLayer);
+			for (let i = 0; i < legCount; i++) {
+				let style;
+				if (active === null || i > active) {
+					style = { weight: 1.5, opacity: 0.8, dashArray: '6 4' };
+				} else if (i === active) {
+					style = { weight: 2.5, opacity: 0.95, dashArray: null };
+				} else {
+					style = { weight: 1.5, opacity: 0.3, dashArray: null };
+				}
+				L.polyline([points[i], points[(i + 1) % n]], { ...style, color, interactive: false }).addTo(layer);
+			}
+			assignedKeys.set(assignment.droneId, { key: assignedKey(assignment), layer });
 		}
 
 		/** The drone's launch while it runs or shortly after it failed, or null. */
@@ -496,41 +637,33 @@ window.OtonomMissions = (() => {
 		}
 
 		/**
-		 * ['Görev', 'Artı (3/12)'] for the drone's popup, or null without an assigned mission. While
-		 * a launch runs: ['Görev', 'Şafak Operasyonu - Kalkıyor...'].
+		 * The drone's mission for its card and the list: { name, seq, count, lap, fraction, launch }, or null
+		 * without an assigned mission. While a launch runs (or shortly after it failed) launch is its step's
+		 * text ("Kalkıyor..."). fraction (0..1, by distance) and lap come from the core (missionProgress,
+		 * missionLap) and are null while unknown.
 		 */
-		function popupRow(state) {
+		function progress(state) {
 			const launch = shownLaunch(state.droneId);
-			if (launch) {
-				return ['Görev', `${launch.missionName} - ${launchLabel(launch.status)}`];
-			}
 			const assignment = assignments.get(state.droneId);
+			if (launch) {
+				return { name: launch.missionName, seq: null, count: assignment?.waypointCount ?? 0, lap: null,
+					fraction: null, launch: launchLabel(launch.status) };
+			}
 			if (!assignment) {
 				return null;
 			}
 			const count = assignment.waypointCount;
 			const seq = state.status?.missionSeq;
-			const current = seq != null && seq >= 1 && seq <= count ? seq : assignment.lastSeq;
-			return ['Görev', `${assignment.missionName} (${current ?? '–'}/${count})`];
-		}
-
-		/**
-		 * The same as popupRow, with the progress as a fraction (0-1) for the selected drone's card:
-		 * { text, progress } (progress null while unknown or during a launch), or null.
-		 */
-		function progress(state) {
-			const row = popupRow(state);
-			if (!row) {
-				return null;
-			}
-			const assignment = assignments.get(state.droneId);
-			if (!assignment || shownLaunch(state.droneId)) {
-				return { text: row[1], progress: null };
-			}
-			const count = assignment.waypointCount;
-			const seq = state.status?.missionSeq;
-			const current = seq != null && seq >= 1 && seq <= count ? seq : assignment.lastSeq;
-			return { text: row[1], progress: current != null && count > 0 ? current / count : null };
+			// A looped mission's DO_JUMP (count + 1) is the way back to the first waypoint.
+			const current = seq != null && seq >= 1 && seq <= count + 1 ? Math.min(seq, count) : assignment.lastSeq;
+			return {
+				name: assignment.missionName,
+				seq: current ?? null,
+				count,
+				lap: state.missionLap ?? null,
+				fraction: state.missionProgress ?? null,
+				launch: null,
+			};
 		}
 
 		// --- Editor --------------------------------------------------------------------
@@ -570,17 +703,19 @@ window.OtonomMissions = (() => {
 			renderPanel();
 			renderList();
 			scheduleValidate();
-			if (editor.waypoints.length > 0) {
-				// Only the view moves: no drone is selected, focused or opened.
-				fitMission();
-			} else {
+			// Choosing a mission only draws it: the map keeps its position and zoom ("Göreve git" moves it).
+			if (editor.waypoints.length === 0) {
 				nameEl.focus();
 			}
 		}
 
-		/** Fits the view to the mission (and extra points), clear of the drawer and the panels over the map. */
+		/** Fits the view to the open mission (and extra points), clear of the drawer and the panels over the map. */
 		function fitMission(extra = []) {
-			const bounds = Logic.boundsOf(editor.waypoints, extra);
+			fitWaypoints(editor.waypoints, extra);
+		}
+
+		function fitWaypoints(waypoints, extra = []) {
+			const bounds = Logic.boundsOf(waypoints, extra);
 			if (bounds) {
 				const options = Logic.fitOptions(hooks.obscuredRightPx());
 				const left = hooks.obscuredLeftPx?.() ?? 0;
@@ -656,9 +791,10 @@ window.OtonomMissions = (() => {
 				}
 			});
 			const inZone = new Set(currentValidation()?.waypointsInZone ?? []);
+			const sharp = sharpCorners(currentValidation());
 			markers = editor.waypoints.map((point, index) => {
 				const marker = L.marker([point.lat, point.lon], {
-					icon: pointIcon(index, inZone.has(index)),
+					icon: pointIcon(index, inZone.has(index), sharp.has(index)),
 					draggable: !editor.confirm && !editor.moving,
 					// While moving the whole mission, a press on a waypoint moves all of it (beginMissionDrag).
 					keyboard: false,
@@ -686,12 +822,19 @@ window.OtonomMissions = (() => {
 			});
 		}
 
-		function pointIcon(index, inZone) {
+		/** Waypoint indices with a sharp turn (validation warnings). */
+		function sharpCorners(validation) {
+			return new Set((validation?.warnings ?? []).map((warning) => warning.index));
+		}
+
+		function pointIcon(index, inZone, sharp = false) {
+			// The number is part of the icon's markup; index is a number, nothing to escape.
+			const ring = inZone ? ' in-zone' : (sharp ? ' sharp-turn' : '');
 			return L.divIcon({
 				className: 'mission-point-marker',
 				iconSize: [22, 22],
 				iconAnchor: [11, 11],
-				html: `<span class="mission-point${inZone ? ' in-zone' : ''}">${index + 1}</span>`,
+				html: `<span class="mission-point${ring}" title="${sharp ? 'Keskin dönüş: sapma beklenir' : ''}">${index + 1}</span>`,
 			});
 		}
 
@@ -732,18 +875,19 @@ window.OtonomMissions = (() => {
 			// Without a validation the waypoint rings are unknown too.
 			if (!dragging) {
 				const inZone = new Set(validation?.waypointsInZone ?? []);
-				markers.forEach((marker, index) => marker.setIcon(pointIcon(index, inZone.has(index))));
+				const sharp = sharpCorners(validation);
+				markers.forEach((marker, index) => marker.setIcon(pointIcon(index, inZone.has(index), sharp.has(index))));
 			}
 		}
 
 		function drawLeg(from, to, leg) {
 			let style;
 			if (!leg) {
-				style = { color: PENDING_COLOR, weight: 2, opacity: 0.8, dashArray: '4 6' };
+				style = { color: Ui.color(PENDING_COLOR), weight: 2, opacity: 0.8, dashArray: '4 6' };
 			} else if (leg.blocked) {
-				style = { color: BLOCKED_COLOR, weight: 3.5, opacity: 0.9, dashArray: null };
+				style = { color: Ui.color(BLOCKED_COLOR), weight: 3.5, opacity: 0.9, dashArray: null };
 			} else {
-				style = { color: CLEAR_COLOR, weight: 3, opacity: 0.9, dashArray: '8 6' };
+				style = { color: Ui.color(CLEAR_COLOR), weight: 3, opacity: 0.9, dashArray: '8 6' };
 			}
 			// In "Görevi taşı" mode every leg is a handle that moves the whole mission.
 			const line = L.polyline([from, to], { ...style, interactive: Boolean(leg?.blocked) || editor.moving })
@@ -764,7 +908,7 @@ window.OtonomMissions = (() => {
 			root.className = 'mission-point-panel';
 			root.innerHTML = `
 				<h3>Nokta ${index + 1}</h3>
-				<label>İrtifa
+				<label>İrtifa (${altitudeReference()})
 					<input type="number" min="${MIN_ALT_M}" max="${MAX_ALT_M}" step="1" inputmode="numeric">
 					<span>m</span>
 				</label>
@@ -984,13 +1128,16 @@ window.OtonomMissions = (() => {
 			const validation = currentValidation();
 			let summary;
 			let summaryClass = '';
+			let summaryIcon = 'pending';
 			if (count < 2) {
 				summary = `${count} nokta · en az 2 nokta gerekli`;
+				summaryIcon = 'off';
 			} else if (!validation) {
 				summary = `${count} nokta · doğrulanıyor…`;
 			} else if (validation.ok) {
 				summary = `${count} nokta · yasak bölgelerden uzak`;
 				summaryClass = 'ok';
+				summaryIcon = 'ok';
 			} else {
 				const blocked = validation.legs.filter((leg) => leg.blocked);
 				const parts = [];
@@ -1002,13 +1149,31 @@ window.OtonomMissions = (() => {
 				}
 				summary = `${count} nokta · ${parts.join(' · ')}`;
 				summaryClass = 'blocked';
+				summaryIcon = 'crit';
 			}
-			summaryEl.textContent = summary;
+			summaryEl.innerHTML = Ui.statusIcon(summaryIcon);
+			summaryEl.append(`${summary} · irtifalar ${altitudeReference()}`);
 			summaryEl.className = `mission-summary ${summaryClass}`;
+			const warnings = validation?.warnings ?? [];
+			warningsEl.hidden = warnings.length === 0;
+			warningsEl.replaceChildren(...warnings.map((warning) => {
+				const item = document.createElement('li');
+				item.innerHTML = Ui.statusIcon('warn', 'Uyarı');
+				item.append(warning.message);
+				return item;
+			}));
 
 			const busy = editor.busy || editor.confirm !== null;
-			autofixEl.disabled = busy || !validation || validation.ok;
-			autofixEl.title = validation?.waypointsInZone.length ? 'Bölge içindeki noktalar önce taşınmalı' : '';
+			const smoothable = smoothEl.checked && warnings.length > 0;
+			autofixEl.disabled = busy || !validation || (validation.ok && !smoothable);
+			if (validation?.waypointsInZone.length) {
+				autofixEl.title = 'Bölge içindeki noktalar önce taşınmalı';
+			} else if (validation?.ok && !smoothable) {
+				autofixEl.title = warnings.length > 0 ? 'Keskin köşeler için "Köşe yumuşatma"yı açın'
+					: 'Düzeltilecek bacak ya da köşe yok';
+			} else {
+				autofixEl.title = '';
+			}
 			renderDroneOptions();
 			const droneId = Number(droneEl.value);
 			const reasons = Logic.actionReasons({
@@ -1181,22 +1346,24 @@ window.OtonomMissions = (() => {
 		/** Shows the detours on the map and saves them once confirmed. */
 		function autofix() {
 			run(async () => {
-				const fix = await postJson('/api/missions/autofix', draft());
+				const fix = await postJson(`/api/missions/autofix?smoothCorners=${smoothEl.checked}`, draft());
 				const added = new Set(fix.addedWaypoints);
 				previewLayer.clearLayers();
 				const points = fix.mission.waypoints.map((p) => L.latLng(p.lat, p.lon));
-				const options = { color: PREVIEW_COLOR, weight: 3, opacity: 0.95, dashArray: '2 6', interactive: false };
+				const previewColor = Ui.color(PREVIEW_COLOR);
+				const options = { color: previewColor, weight: 3, opacity: 0.95, dashArray: '2 6', interactive: false };
 				(editor.loop ? L.polygon(points, { ...options, fill: false }) : L.polyline(points, options))
 					.addTo(previewLayer);
 				points.forEach((point, index) => {
 					if (added.has(index)) {
 						L.circleMarker(point, {
-							radius: 5, color: PREVIEW_COLOR, weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false,
+							radius: 5, color: previewColor, weight: 2, fillColor: Ui.color('--bg-1'), fillOpacity: 1,
+							interactive: false,
 						}).addTo(previewLayer);
 					}
 				});
 				if (added.size === 0) {
-					editor.info = 'Düzeltilecek bacak yok';
+					editor.info = smoothEl.checked ? 'Düzeltilecek bacak ya da köşe yok' : 'Düzeltilecek bacak yok';
 					previewLayer.clearLayers();
 					return;
 				}
@@ -1321,6 +1488,8 @@ window.OtonomMissions = (() => {
 				});
 				await load();
 				openEditor(mission);
+				// A new file may lie anywhere: unlike a choice from the list, the import shows it.
+				fitMission();
 				editor.info = `${mission.waypoints.length} nokta içe aktarıldı${mission.loop ? ' (döngü)' : ''}`;
 				renderPanel();
 			} catch (error) {
@@ -1342,8 +1511,9 @@ window.OtonomMissions = (() => {
 		return {
 			load,
 			setChanged,
-			popupRow,
 			progress,
+			progressParts,
+			updateProgress,
 			launchLabel,
 			isEditing: () => editor !== null,
 			/** The drone list or the drones' link changed: refresh the assign list. */

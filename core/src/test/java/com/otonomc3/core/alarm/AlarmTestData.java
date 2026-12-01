@@ -22,7 +22,7 @@ public final class AlarmTestData {
 	/** The default thresholds. */
 	public static AlarmProperties properties() {
 		return new AlarmProperties(Duration.ofSeconds(3), 30, 15, 3, 6, 30.0, Set.of("AUTO", "GUIDED", "RTL"), 10.0,
-				Duration.ofSeconds(30));
+				Duration.ofSeconds(30), 40.0, 80.0, Duration.ofSeconds(5));
 	}
 
 	/** A healthy, ONLINE drone that triggers no rule until changed. */
@@ -47,6 +47,8 @@ public final class AlarmTestData {
 		private Boolean armed = true;
 		private Boolean fenceBreached;
 		private Integer fenceBreachCount;
+		private TelemetryMessageDto.Terrain terrain;
+		private TelemetryMessageDto.Navigation navigation;
 
 		private StateBuilder(int droneId) {
 			this.droneId = droneId;
@@ -106,6 +108,22 @@ public final class AlarmTestData {
 			return this;
 		}
 
+		/** Terrain data OK with this height above the ground. */
+		public StateBuilder agl(Double agl) {
+			this.terrain = new TelemetryMessageDto.Terrain(900.0, agl, TelemetryMessageDto.TERRAIN_OK);
+			return this;
+		}
+
+		public StateBuilder terrain(TelemetryMessageDto.Terrain terrain) {
+			this.terrain = terrain;
+			return this;
+		}
+
+		public StateBuilder xtrackError(Double xtrackError) {
+			this.navigation = new TelemetryMessageDto.Navigation(xtrackError, 500.0);
+			return this;
+		}
+
 		public StateBuilder noStatus() {
 			this.hasStatus = false;
 			return this;
@@ -117,7 +135,8 @@ public final class AlarmTestData {
 					null,
 					hasBattery ? new TelemetryMessageDto.Battery(batteryPercent, 15.8) : null,
 					hasGps ? new TelemetryMessageDto.Gps(fixType, satellites) : null,
-					hasStatus ? new TelemetryMessageDto.Status(mode, armed, fenceBreached, fenceBreachCount) : null);
+					hasStatus ? new TelemetryMessageDto.Status(mode, armed, fenceBreached, fenceBreachCount) : null,
+					null, null, terrain, navigation);
 			return new DroneLiveState(message, T0, age, linkStatus);
 		}
 

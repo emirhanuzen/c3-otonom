@@ -27,6 +27,31 @@ class Velocity:
     climb_rate: float | None = None    # m/s, positive when going up
 
 
+# Terrain data of the autopilot (TERRAIN_REPORT), DroneTelemetry.terrain.status.
+TERRAIN_OK = "OK"                    # the height of the ground under the aircraft is known
+TERRAIN_PENDING = "PENDING"          # the autopilot is still waiting for terrain blocks (pending > 0)
+TERRAIN_UNAVAILABLE = "UNAVAILABLE"  # no TERRAIN_REPORT (terrain disabled or no data at all)
+
+
+@dataclass(frozen=True)
+class Terrain:
+    height: float | None = None    # metres above mean sea level of the ground under the aircraft
+    agl: float | None = None       # metres above that ground (TERRAIN_REPORT.current_height)
+    status: str = TERRAIN_UNAVAILABLE
+
+
+@dataclass(frozen=True)
+class Navigation:
+    xtrack_error: float | None = None  # metres off the line to the current waypoint (NAV_CONTROLLER_OUTPUT)
+    wp_dist: float | None = None       # metres to the current waypoint
+
+
+@dataclass(frozen=True)
+class Attitude:
+    roll: float | None = None      # degrees, positive right wing down
+    pitch: float | None = None     # degrees, positive nose up
+
+
 @dataclass(frozen=True)
 class Battery:
     percent: int | None = None     # remaining charge, 0..100
@@ -65,3 +90,6 @@ class DroneTelemetry:
     gps: Gps = field(default_factory=Gps)
     status: Status = field(default_factory=Status)
     home: Home = field(default_factory=Home)
+    attitude: Attitude = field(default_factory=Attitude)
+    terrain: Terrain = field(default_factory=Terrain)
+    navigation: Navigation = field(default_factory=Navigation)

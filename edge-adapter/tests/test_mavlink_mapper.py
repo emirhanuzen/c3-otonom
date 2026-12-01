@@ -5,7 +5,9 @@ from pymavlink import mavutil
 
 from edge_adapter.mavlink_mapper import to_telemetry
 from edge_adapter.mavlink_reader import DroneState
-from edge_adapter.telemetry import Battery, Gps, Position, Status, Velocity
+import math
+
+from edge_adapter.telemetry import Attitude, Battery, Navigation, Terrain, Gps, Position, Status, Velocity
 
 mavlink = mavutil.mavlink
 
@@ -186,3 +188,56 @@ def test_unknown_satellites_255_is_none():
     telemetry = to_telemetry(1, state_with(gps_raw_int(satellites_visible=255)))
     assert telemetry.gps.satellites is None
     assert telemetry.gps.fix_type == 3
+
+
+def attitude(roll, pitch):
+    return mavlink.MAVLink_attitude_message(
+        time_boot_ms=1000, roll=roll, pitch=pitch, yaw=0.0, rollspeed=0.0, pitchspeed=0.0, yawspeed=0.0)
+
+
+def test_attitude_radians_become_degrees():
+    telemetry = to_telemetry(1, state_with(attitude(math.radians(-12.5), math.radians(4.0))))
+    assert telemetry.attitude.roll == pytest.approx(-12.5)
+    assert telemetry.attitude.pitch == pytest.approx(4.0)
+
+
+def test_without_attitude_roll_and_pitch_are_none():
+    assert to_telemetry(1, DroneState()).attitude == Attitude()
+
+
+def test_nan_attitude_is_none():
+    telemetry = to_telemetry(1, state_with(attitude(float("nan"), 0.1)))
+    assert telemetry.attitude.roll is None
+    assert telemetry.attitude.pitch == pytest.approx(math.degrees(0.1))
+
+
+def terrain_report(terrain_height=1012.5, current_height=85.25, pending=0, loaded=200):
+    return mavlink.MAVLink_terrain_report_message(
+        lat=386063123, lon=392914123, spacing=100, terrain_height=terrain_height,
+        current_height=current_height, pending=pending, loaded=loaded)
+
+
+def test_terrain_report_gives_terrain_height_and_agl():
+    telemetry = to_telemetry(1, state_with(terrain_report()))
+    assert telemetry.terrain == Terrain(height=pytest.approx(1012.5), agl=pytest.approx(85.25), status="OK")
+
+
+def test_terrain_report_with_pending_blocks_is_pending_without_heights():
+    telemetry = to_telemetry(1, state_with(terrain_report(terrain_height=0, current_height=0, pending=12)))
+    assert telemetry.terrain == Terrain(status="PENDING")
+
+
+def test_without_terrain_report_terrain_is_unavailable():
+    assert to_telemetry(1, DroneState()).terrain == Terrain(status="UNAVAILABLE")
+
+
+def test_nav_controller_output_gives_cross_track_error_and_waypoint_distance():
+    msg = mavlink.MAVLink_nav_controller_output_message(
+        nav_roll=-10.0, nav_pitch=2.0, nav_bearing=90, target_bearing=95, wp_dist=640,
+        alt_error=1.5, aspd_error=0.2, xtrack_error=-12.5)
+    telemetry = to_telemetry(1, state_with(msg))
+    assert telemetry.navigation == Navigation(xtrack_error=pytest.approx(-12.5), wp_dist=640.0)
+
+
+def test_without_nav_controller_output_navigation_is_unknown():
+    assert to_telemetry(1, DroneState()).navigation == Navigation()

@@ -13,15 +13,18 @@ import org.springframework.stereotype.Component;
 
 /**
  * LOW_ALTITUDE (WARNING): the drone is airborne, armed, in one of
- * low-altitude-modes and below low-altitude-meters relative altitude. Armed
- * state, mode and altitude must all be known.
+ * low-altitude-modes and below low-altitude-meters. The height is the one above
+ * the ground (telemetry terrain.agl) when the terrain data is OK, otherwise the
+ * one above home (position.altRel); the message says which. Armed state, mode and
+ * a height must all be known.
  *
  * <p>A drone on the ground or taking off is armed, in AUTO and near 0 m, which
  * would otherwise raise the alarm on every take-off. So the rule keeps an
  * airborne flag per drone: it is set once the armed drone reaches
  * low-altitude-meters + airborne-margin and removed when the drone is disarmed.
  * The rule is only checked while the flag is set. The flag is left alone while
- * the link is not ONLINE, so old data neither sets nor clears it.
+ * the link is not ONLINE, so old data neither sets nor clears it. The flag follows
+ * the height above home, as take-off and landing happen at home.
  */
 @Component
 public class LowAltitudeRule implements AlarmRule {
@@ -50,17 +53,20 @@ public class LowAltitudeRule implements AlarmRule {
 
 		updateAirborne(state.droneId(), armed, altRel);
 
+		Double agl = message.terrain() == null ? null : message.terrain().knownAgl();
+		Double height = agl != null ? agl : altRel;
 		if (!Boolean.TRUE.equals(airborne.get(state.droneId()))
-				|| !Boolean.TRUE.equals(armed) || status.mode() == null || altRel == null) {
+				|| !Boolean.TRUE.equals(armed) || status.mode() == null || height == null) {
 			return Optional.empty();
 		}
 		String mode = status.mode().trim().toUpperCase(Locale.ROOT);
-		if (!properties.lowAltitudeModes().contains(mode) || altRel >= properties.lowAltitudeMeters()) {
+		if (!properties.lowAltitudeModes().contains(mode) || height >= properties.lowAltitudeMeters()) {
 			return Optional.empty();
 		}
+		String reference = agl != null ? "yerden" : "kalkışa göre";
 		return Optional.of(new AlarmCondition(AlarmType.LOW_ALTITUDE, AlarmSeverity.WARNING,
-				String.format(Locale.ROOT, "Düşük irtifa: %.1f m, %s modunda (en az %.0f m)",
-						altRel, mode, properties.lowAltitudeMeters())));
+				String.format(Locale.ROOT, "Düşük irtifa: %s %.1f m, %s modunda (en az %.0f m)",
+						reference, height, mode, properties.lowAltitudeMeters())));
 	}
 
 	/** Unknown armed state or altitude leaves the flag as it is. */

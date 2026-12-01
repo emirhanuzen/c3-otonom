@@ -5,6 +5,7 @@ import static com.otonomc3.core.alarm.AlarmTestData.properties;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.otonomc3.core.drone.service.LinkStatus;
+import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -130,6 +131,32 @@ class LowAltitudeRuleTest {
 
 	private void climbTo(int droneId, double altRel) {
 		assertThat(rule.evaluate(drone(droneId).status("AUTO", true).altRel(altRel).build())).isEmpty();
+	}
+
+
+	// --- height above the ground -----------------------------------------------------
+
+	@Test
+	void knownAglIsUsedInsteadOfTheHeightAboveHome() {
+		climbTo(1, 50.0);
+
+		// 120 m above home but only 25 m above a hill.
+		assertThat(rule.evaluate(drone(1).status("AUTO", true).altRel(120.0).agl(25.0).build()))
+				.hasValueSatisfying(condition -> assertThat(condition.message()).contains("yerden 25.0 m"));
+		// 20 m above home over a valley 60 m deep: fine above the ground.
+		assertThat(rule.evaluate(drone(1).status("AUTO", true).altRel(20.0).agl(80.0).build())).isEmpty();
+	}
+
+	@Test
+	void withoutTerrainDataTheHeightAboveHomeCountsAndTheMessageSaysSo() {
+		climbTo(1, 50.0);
+
+		assertThat(rule.evaluate(drone(1).status("AUTO", true).altRel(20.0)
+				.terrain(new TelemetryMessageDto.Terrain(null, null, "PENDING")).build()))
+				.hasValueSatisfying(condition -> assertThat(condition.message()).contains("kalkışa göre 20.0 m"));
+		assertThat(rule.evaluate(drone(1).status("AUTO", true).altRel(20.0)
+				.terrain(new TelemetryMessageDto.Terrain(900.0, 5.0, "UNAVAILABLE")).build()))
+				.hasValueSatisfying(condition -> assertThat(condition.message()).contains("kalkışa göre"));
 	}
 
 }

@@ -2,7 +2,7 @@
 
 /*
  * Shell of the map page (index.html): the top bar's clock, the icon rail and its
- * single drawer, the theme buttons of "Katmanlar" and the Esc/F keys. map.js fills
+ * single drawer, the theme buttons of "Katmanlar" and the Esc/F/G/B/A keys. map.js fills
  * the drawer panes and reacts to the drawer through window.OtonomLayout.
  *
  * Clicking a rail icon opens its drawer next to the rail; clicking it again closes
@@ -118,6 +118,9 @@ window.OtonomLayout = (() => {
 			&& (target.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(target.tagName));
 	}
 
+	/** Drawer keys (DESIGN.md 7): F fleet, G missions, B zones, A alarms. */
+	const DRAWER_KEYS = { f: 'fleet', g: 'missions', b: 'zones', a: 'alarms' };
+
 	// Registered before the other modules' Esc handlers, so a mode is still active when this runs.
 	document.addEventListener('keydown', (event) => {
 		if (event.key === 'Escape') {
@@ -129,9 +132,10 @@ window.OtonomLayout = (() => {
 		if (isTyping(event) || event.ctrlKey || event.metaKey || event.altKey) {
 			return;
 		}
-		if (event.key === 'f' || event.key === 'F') {
+		const drawer = DRAWER_KEYS[event.key.toLocaleLowerCase('en')];
+		if (drawer) {
 			event.preventDefault();
-			toggle('fleet');
+			toggle(drawer);
 		}
 	});
 

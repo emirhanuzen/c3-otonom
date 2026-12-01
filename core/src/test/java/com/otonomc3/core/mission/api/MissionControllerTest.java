@@ -21,6 +21,7 @@ import java.util.UUID;
 import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
+import com.otonomc3.core.config.MissionConfig;
 import com.otonomc3.core.mission.dto.MissionAutofixDto;
 import com.otonomc3.core.mission.dto.MissionDto;
 import com.otonomc3.core.mission.dto.MissionLaunchDto;
@@ -40,10 +41,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(MissionController.class)
+@Import(MissionConfig.class)
 class MissionControllerTest {
 
 	private static final Instant T0 = Instant.parse("2026-11-09T12:00:00Z");
@@ -146,7 +149,7 @@ class MissionControllerTest {
 	void autofixPreviewAndSave() throws Exception {
 		MissionAutofixDto fix = new MissionAutofixDto(MISSION, List.of(1),
 				new MissionValidationDto(true, List.of(), List.of()), true);
-		when(service.autofix(3, true)).thenReturn(fix);
+		when(service.autofix(3, true, false)).thenReturn(fix);
 
 		mvc.perform(post("/api/missions/3/autofix").param("save", "true"))
 				.andExpect(status().isOk())
@@ -154,12 +157,14 @@ class MissionControllerTest {
 				.andExpect(jsonPath("$.addedWaypoints[0]").value(1))
 				.andExpect(jsonPath("$.mission.id").value(3));
 		mvc.perform(post("/api/missions/3/autofix")).andExpect(status().isOk());
-		verify(service).autofix(3, false);
+		verify(service).autofix(3, false, false);
+		mvc.perform(post("/api/missions/3/autofix").param("smoothCorners", "true")).andExpect(status().isOk());
+		verify(service).autofix(3, false, true);
 	}
 
 	@Test
 	void autofixOfAWaypointInAZoneIs409() throws Exception {
-		when(service.autofix(3, false)).thenThrow(new MissionNotFixableException(
+		when(service.autofix(3, false, false)).thenThrow(new MissionNotFixableException(
 				"Yasak bölge içindeki noktalar otomatik düzeltilemez: 2", List.of(1)));
 
 		mvc.perform(post("/api/missions/3/autofix"))
@@ -231,6 +236,17 @@ class MissionControllerTest {
 				.andExpect(status().isCreated())
 				.andExpect(header().string("Location", "/api/missions/3"));
 		verify(service).importQgc(eq(text), eq("Ay"));
+	}
+
+
+	@Test
+	void settingsTellHowMissionsAreFlown() throws Exception {
+		mvc.perform(get("/api/missions/settings"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.altitudeFrame").value("TERRAIN"))
+				.andExpect(jsonPath("$.wpRadiusM").value(40.0))
+				.andExpect(jsonPath("$.l1Period").value(15.0))
+				.andExpect(jsonPath("$.sharpTurnDeg").value(120.0));
 	}
 
 }

@@ -145,11 +145,17 @@ public class MissionService {
 	 * @throws MissionNotFixableException when a waypoint is inside a zone or a leg cannot be fixed
 	 */
 	public MissionAutofixDto autofix(long id, boolean save) {
+		return autofix(id, save, false);
+	}
+
+	/** @param smoothCorners also smooth the sharp corners (MissionChecker.autofix) */
+	public MissionAutofixDto autofix(long id, boolean save, boolean smoothCorners) {
 		MissionEntity entity = entity(id);
-		MissionChecker.Fix fix = checker.autofix(codec.read(entity.getWaypoints()), entity.isLoop(), MAX_WAYPOINTS);
+		MissionChecker.Fix fix = checker.autofix(codec.read(entity.getWaypoints()), entity.isLoop(), MAX_WAYPOINTS,
+				smoothCorners);
 		if (save && !fix.added().isEmpty()) {
 			MissionDto saved = save(entity, entity.getName(), fix.waypoints(), entity.isLoop(), now());
-			log.info("Mission {} fixed: {} detour waypoint(s) added", id, fix.added().size());
+			log.info("Mission {} fixed: {} waypoint(s) added", id, fix.added().size());
 			return new MissionAutofixDto(saved, fix.added(), fix.validation(), true);
 		}
 		MissionDto preview = new MissionDto(entity.getId(), entity.getName(), fix.waypoints(), entity.isLoop(),
@@ -159,8 +165,13 @@ public class MissionService {
 
 	/** A preview of {@link #autofix} for a mission that is not stored. */
 	public MissionAutofixDto autofixDraft(MissionRequestDto draft) {
+		return autofixDraft(draft, false);
+	}
+
+	/** @param smoothCorners also smooth the sharp corners */
+	public MissionAutofixDto autofixDraft(MissionRequestDto draft, boolean smoothCorners) {
 		boolean loop = Boolean.TRUE.equals(draft.loop());
-		MissionChecker.Fix fix = checker.autofix(checkWaypoints(draft.waypoints()), loop, MAX_WAYPOINTS);
+		MissionChecker.Fix fix = checker.autofix(checkWaypoints(draft.waypoints()), loop, MAX_WAYPOINTS, smoothCorners);
 		return new MissionAutofixDto(new MissionDto(null, draft.name(), fix.waypoints(), loop, null, null),
 				fix.added(), fix.validation(), false);
 	}

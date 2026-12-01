@@ -5,6 +5,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -19,6 +20,7 @@ import com.otonomc3.core.command.messaging.CommandPublisher;
 import com.otonomc3.core.command.persistence.CommandEntity;
 import com.otonomc3.core.command.persistence.CommandRepository;
 import com.otonomc3.core.config.CommandProperties;
+import com.otonomc3.core.config.MissionProperties;
 import com.otonomc3.core.config.SimProperties;
 import com.otonomc3.core.config.WebSocketConfig;
 import com.otonomc3.core.drone.service.DroneLiveState;
@@ -81,12 +83,14 @@ public class CommandService {
 	private final Clock clock;
 	private final Duration resultTimeout;
 	private final boolean simEnabled;
+	private final MissionProperties missionProperties;
 
 	public CommandService(CommandRepository repository, CommandPublisher publisher,
 			DroneLiveStateService liveStateService, GeofenceChecker geofenceChecker, RouteService routeService,
 			DroneMissionService droneMissionService, LandingService landingService,
 			SimpMessageSendingOperations messagingTemplate, ApplicationEventPublisher eventPublisher,
-			JsonMapper jsonMapper, Clock clock, CommandProperties properties, SimProperties simProperties) {
+			JsonMapper jsonMapper, Clock clock, CommandProperties properties, SimProperties simProperties,
+			MissionProperties missionProperties) {
 		this.repository = repository;
 		this.publisher = publisher;
 		this.liveStateService = liveStateService;
@@ -100,6 +104,7 @@ public class CommandService {
 		this.clock = clock;
 		this.resultTimeout = properties.resultTimeout();
 		this.simEnabled = simProperties.enabled();
+		this.missionProperties = missionProperties;
 	}
 
 	/**
@@ -167,6 +172,10 @@ public class CommandService {
 			}
 		}
 
+		if (type == CommandType.ROUTE || type == CommandType.MISSION_UPLOAD) {
+			params = withNavigation(params);
+		}
+
 		CommandEntity entity = new CommandEntity();
 		entity.setId(UUID.randomUUID());
 		entity.setDroneId(droneId);
@@ -187,6 +196,19 @@ public class CommandService {
 		}
 		log.info("Command {} drone={} type={} published", entity.getId(), droneId, type);
 		return pending;
+	}
+
+	/**
+	 * The params of a ROUTE or MISSION_UPLOAD with how the edge adapter flies them (otonom.mission.*):
+	 * altFrame (TERRAIN: the altitudes are above the ground; RELATIVE: above home), wpRadius (WP_RADIUS)
+	 * and l1Period (NAVL1_PERIOD). An adapter older than these params ignores them.
+	 */
+	private Map<String, Object> withNavigation(Map<String, Object> params) {
+		Map<String, Object> result = new LinkedHashMap<>(params);
+		result.put("altFrame", missionProperties.altitudeFrame().name());
+		result.put("wpRadius", missionProperties.wpRadiusM());
+		result.put("l1Period", missionProperties.l1Period());
+		return result;
 	}
 
 	private static List<List<Double>> withAltitude(RoutePlan route, double alt) {

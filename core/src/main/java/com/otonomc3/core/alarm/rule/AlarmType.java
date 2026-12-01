@@ -22,6 +22,12 @@ public enum AlarmType {
 	GEOFENCE_PREDICTED,
 
 	/** The autopilot reports a breach of its onboard fence (telemetry status.fenceBreached); its fence action runs. */
-	FENCE_BREACH
+	FENCE_BREACH,
+
+	/** An airborne drone is closer to the ground under it (telemetry terrain.agl) than the terrain clearance. */
+	TERRAIN_CLEARANCE,
+
+	/** In AUTO, the drone has been off its line to the current waypoint (navigation.xtrackError) for a while. */
+	ROUTE_DEVIATION
 
 }
