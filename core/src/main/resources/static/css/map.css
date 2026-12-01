@@ -1,32 +1,798 @@
-:root {
-	--online: #1f9d55;
-	--stale: #8a9099;
-	--lost: #d64532;
-	--critical: #d1242f;
-	--critical-bg: #fde4e4;
-	--warning: #e67700;
+/*
+ * Map page (index.html) and the shared look of the test page (test.html).
+ * Colors are tokens on :root: dark by default, light with data-theme="light" on
+ * <html> (theme.js). Spacing follows an 8 px grid; corners are 8-12 px.
+ * Link status and alarm severity share three colors: online green, stale/warning
+ * orange, lost/critical red.
+ */
+
+/* --- Tokens ------------------------------------------------------------------------- */
+
+:root,
+:root[data-theme="dark"] {
+	color-scheme: dark;
+	--bg: #0b0f14;
+	--surface: rgba(17, 22, 29, 0.9);
+	--surface-solid: #121821;
+	--surface-2: #19202b;
+	--surface-hover: #212a37;
+	--border: rgba(255, 255, 255, 0.08);
+	--border-strong: rgba(255, 255, 255, 0.16);
+	--text: #e6edf3;
+	--muted: #8d99a8;
+	--accent: #4c8dff;
+	--accent-hover: #6aa1ff;
+	--accent-soft: rgba(76, 141, 255, 0.16);
+	--on-accent: #fff;
+	--online: #2fbf71;
+	--stale: #f29b38;
+	--lost: #f0544c;
+	--neutral: #6b7686;
+	--online-soft: rgba(47, 191, 113, 0.16);
+	--stale-soft: rgba(242, 155, 56, 0.16);
+	--lost-soft: rgba(240, 84, 76, 0.18);
+	--shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+	--shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.3);
+	--label-bg: rgba(18, 24, 33, 0.85);
+	--fence-line: #e6edf3;
+	--point-ring: #e6edf3;
+	--point-bg: #121821;
+	--scrollbar: rgba(255, 255, 255, 0.14);
+}
+
+:root[data-theme="light"] {
+	color-scheme: light;
+	--bg: #eef1f5;
+	--surface: rgba(255, 255, 255, 0.92);
+	--surface-solid: #fff;
+	--surface-2: #f3f5f8;
+	--surface-hover: #e8edf3;
+	--border: rgba(15, 23, 42, 0.1);
+	--border-strong: rgba(15, 23, 42, 0.2);
+	--text: #16202c;
+	--muted: #5b6878;
 	--accent: #1f6feb;
-	--accepted-bg: #e6f4ea;
-	--failed-bg: #fdecea;
-	--pending-bg: #f1f3f5;
-	--panel-bg: rgba(255, 255, 255, 0.95);
-	--text: #1f2328;
-	--muted: #59636e;
+	--accent-hover: #1a5fd0;
+	--accent-soft: rgba(31, 111, 235, 0.12);
+	--on-accent: #fff;
+	--online: #1f9d55;
+	--stale: #d97706;
+	--lost: #d1242f;
+	--neutral: #8a94a3;
+	--online-soft: rgba(31, 157, 85, 0.12);
+	--stale-soft: rgba(217, 119, 6, 0.13);
+	--lost-soft: rgba(209, 36, 47, 0.12);
+	--shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+	--shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.1);
+	--label-bg: rgba(255, 255, 255, 0.88);
+	--fence-line: #1f2933;
+	--point-ring: #1f2933;
+	--point-bg: #fff;
+	--scrollbar: rgba(15, 23, 42, 0.2);
+}
+
+:root {
+	/* Aliases used by the modules: alarm severities have the link status colors. */
+	--critical: var(--lost);
+	--critical-bg: var(--lost-soft);
+	--warning: var(--stale);
+	--warning-bg: var(--stale-soft);
+	--accepted-bg: var(--online-soft);
+	--failed-bg: var(--lost-soft);
+	--pending-bg: var(--surface-2);
+	--panel-bg: var(--surface);
+
+	--topbar-h: 48px;
+	--rail-w: 56px;
+	--drawer-w: 340px;
+	--gap: 8px;
+	--radius: 8px;
+	--radius-lg: 12px;
+	--font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	--mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+/* --- Base ---------------------------------------------------------------------------- */
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
 }
 
 html,
-body,
-#map {
+body {
 	height: 100%;
 	margin: 0;
 }
 
 body {
-	font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+	background: var(--bg);
+	color: var(--text);
+	font-family: var(--font);
+	font-size: 13px;
+	line-height: 1.4;
+	-webkit-font-smoothing: antialiased;
+}
+
+[hidden] {
+	display: none !important;
+}
+
+.icon {
+	flex: none;
+	width: 18px;
+	height: 18px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.7;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
+* {
+	scrollbar-width: thin;
+	scrollbar-color: var(--scrollbar) transparent;
+}
+
+:focus-visible {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+/* --- Controls (buttons, fields) ----------------------------------------------------- */
+
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 6px;
+	min-height: 32px;
+	padding: 4px 12px;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius);
+	background: var(--surface-2);
+	color: var(--text);
+	font: inherit;
+	font-size: 12px;
+	font-weight: 500;
+	cursor: pointer;
+	transition: background 0.12s, border-color 0.12s;
+}
+
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button:hover:not(:disabled) {
+	background: var(--surface-hover);
+}
+
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button:disabled {
+	cursor: not-allowed;
+	opacity: 0.45;
+}
+
+:where(.drawer, .drone-card, .leaflet-popup, .test-page) :is(input[type="text"], input[type="number"],
+	input[type="datetime-local"], select) {
+	min-height: 32px;
+	padding: 4px 8px;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius);
+	background: var(--surface-2);
+	color: var(--text);
+	font: inherit;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+:where(.drawer, .drone-card, .leaflet-popup) :is(input, select):focus {
+	border-color: var(--accent);
+	outline: none;
+	box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+:where(.drawer, .drone-card, .leaflet-popup) input:invalid {
+	border-color: var(--critical);
+}
+
+.button.primary,
+.confirm-actions .confirm-yes,
+.mission-controls .confirm-yes {
+	border-color: var(--accent);
+	background: var(--accent);
+	color: var(--on-accent);
+	font-weight: 600;
+}
+
+.button.primary:hover:not(:disabled),
+.confirm-actions .confirm-yes:hover:not(:disabled),
+.mission-controls .confirm-yes:hover:not(:disabled) {
+	background: var(--accent-hover);
+}
+
+.icon-button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	padding: 0;
+	border: none;
+	border-radius: var(--radius);
+	background: transparent;
+	color: var(--muted);
+	cursor: pointer;
+}
+
+:where(.drawer, .drone-card) .icon-button {
+	min-height: 0;
+	padding: 0;
+	border: none;
+	background: transparent;
+}
+
+.icon-button:hover,
+:where(.drawer, .drone-card) .icon-button:hover:not(:disabled) {
+	background: var(--surface-hover);
 	color: var(--text);
 }
 
-/* --- Drone marker ------------------------------------------------------------ */
+/* On/off switch: the checkbox stays in place for keyboard and screen readers, but is invisible. */
+.control-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-height: 32px;
+	margin: 0;
+	font-size: 13px;
+	cursor: pointer;
+}
+
+.switch {
+	position: relative;
+}
+
+.switch input {
+	position: absolute;
+	right: 0;
+	width: 34px;
+	height: 20px;
+	margin: 0;
+	opacity: 0;
+	cursor: pointer;
+}
+
+.switch-track {
+	position: relative;
+	flex: none;
+	width: 34px;
+	height: 20px;
+	border-radius: 10px;
+	background: var(--border-strong);
+	transition: background 0.15s;
+	pointer-events: none;
+}
+
+.switch-track::after {
+	content: "";
+	position: absolute;
+	top: 3px;
+	left: 3px;
+	width: 14px;
+	height: 14px;
+	border-radius: 50%;
+	background: #fff;
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+	transition: transform 0.15s;
+}
+
+.switch input:checked + .switch-track {
+	background: var(--accent);
+}
+
+.switch input:checked + .switch-track::after {
+	transform: translateX(14px);
+}
+
+.switch input:focus-visible + .switch-track {
+	outline: 2px solid var(--accent);
+	outline-offset: 2px;
+}
+
+.segmented {
+	display: grid;
+	grid-auto-columns: 1fr;
+	grid-auto-flow: column;
+	gap: 4px;
+	padding: 4px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface-2);
+}
+
+.drawer .segmented button {
+	min-height: 28px;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--muted);
+}
+
+.drawer .segmented button[aria-checked="true"] {
+	background: var(--surface-solid);
+	color: var(--text);
+	box-shadow: var(--shadow-sm);
+}
+
+/* Status dots: link status and connection. */
+.dot {
+	flex: none;
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	background: var(--neutral);
+}
+
+.status-online .dot,
+.connection.connected .dot { background: var(--online); }
+.status-stale .dot { background: var(--stale); }
+.status-lost .dot,
+.connection.disconnected .dot { background: var(--lost); }
+.connection.connecting .dot { background: var(--stale); }
+
+/* --- Top bar ----------------------------------------------------------------------------- */
+
+.topbar {
+	position: fixed;
+	inset: 0 0 auto 0;
+	z-index: 1100;
+	display: grid;
+	grid-template-columns: 1fr auto 1fr;
+	align-items: center;
+	gap: 16px;
+	height: var(--topbar-h);
+	padding: 0 16px;
+	border-bottom: 1px solid var(--border);
+	background: var(--surface-solid);
+}
+
+.brand {
+	font-size: 14px;
+	font-weight: 700;
+	letter-spacing: 0.12em;
+}
+
+.clock {
+	display: flex;
+	gap: 16px;
+	font-variant-numeric: tabular-nums;
+}
+
+.clock-item {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 6px;
+	font-size: 14px;
+	font-weight: 600;
+}
+
+.clock-zone {
+	color: var(--muted);
+	font-size: 11px;
+	font-weight: 500;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+}
+
+.topbar-status {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 16px;
+	min-width: 0;
+}
+
+.connection {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	color: var(--muted);
+	font-size: 12px;
+	white-space: nowrap;
+}
+
+.connection .text {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.sim-tag {
+	padding: 2px 8px;
+	border: 1px solid var(--stale);
+	border-radius: 6px;
+	background: var(--stale-soft);
+	color: var(--stale);
+	font-size: 11px;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+}
+
+.alarm-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 32px;
+	padding: 0 12px;
+	border: 1px solid var(--border);
+	border-radius: 16px;
+	background: var(--surface-2);
+	color: var(--muted);
+	font: inherit;
+	font-size: 13px;
+	font-weight: 700;
+	font-variant-numeric: tabular-nums;
+	cursor: pointer;
+}
+
+.alarm-badge:hover { background: var(--surface-hover); }
+.alarm-badge.active { border-color: var(--accent); }
+.alarm-badge.has-warning { border-color: var(--warning); background: var(--warning-bg); color: var(--warning); }
+.alarm-badge.has-critical { border-color: var(--critical); background: var(--critical); color: #fff; }
+
+/* --- Icon rail ----------------------------------------------------------------------------- */
+
+.rail {
+	position: fixed;
+	top: var(--topbar-h);
+	bottom: 0;
+	left: 0;
+	z-index: 1100;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 4px;
+	width: var(--rail-w);
+	padding: 8px 0;
+	border-right: 1px solid var(--border);
+	background: var(--surface-solid);
+}
+
+.rail-button {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 2px;
+	width: 48px;
+	height: 48px;
+	padding: 0;
+	border: none;
+	border-radius: var(--radius);
+	background: transparent;
+	color: var(--muted);
+	font: inherit;
+	font-size: 9px;
+	font-weight: 500;
+	text-decoration: none;
+	cursor: pointer;
+}
+
+.rail-button .icon {
+	width: 20px;
+	height: 20px;
+}
+
+.rail-button:hover {
+	background: var(--surface-hover);
+	color: var(--text);
+}
+
+.rail-button.active {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+
+.rail-button.active::before {
+	content: "";
+	position: absolute;
+	left: -4px;
+	top: 12px;
+	bottom: 12px;
+	width: 3px;
+	border-radius: 2px;
+	background: var(--accent);
+}
+
+.rail-test {
+	margin-top: auto;
+}
+
+.rail-badge {
+	position: absolute;
+	top: 4px;
+	right: 4px;
+	min-width: 16px;
+	padding: 0 4px;
+	border-radius: 8px;
+	background: var(--neutral);
+	color: #fff;
+	font-size: 10px;
+	font-weight: 700;
+	line-height: 16px;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+}
+
+.rail-badge.has-warning { background: var(--warning); }
+.rail-badge.has-critical { background: var(--critical); }
+
+/* --- Map --------------------------------------------------------------------------------- */
+
+#map {
+	position: fixed;
+	top: var(--topbar-h);
+	right: 0;
+	bottom: 0;
+	left: var(--rail-w);
+	z-index: 0;
+	background: var(--bg);
+}
+
+.leaflet-container {
+	background: var(--bg);
+	font-family: var(--font);
+}
+
+/* Dark theme base map: OpenStreetMap tiles inverted to a dark, low-saturation map. */
+.dark-tiles {
+	filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.85) saturate(0.35);
+}
+
+/* Leaflet's own controls follow the theme; the zoom buttons move aside for the open drawer. */
+.leaflet-bar,
+.leaflet-touch .leaflet-bar {
+	overflow: hidden;
+	border: 1px solid var(--border) !important;
+	border-radius: var(--radius) !important;
+	box-shadow: var(--shadow-sm) !important;
+}
+
+.leaflet-bar a,
+.leaflet-touch .leaflet-bar a {
+	border-bottom-color: var(--border);
+	background: var(--surface-solid);
+	color: var(--text);
+}
+
+.leaflet-bar a:hover {
+	background: var(--surface-hover);
+	color: var(--text);
+}
+
+.leaflet-bar a.leaflet-disabled {
+	background: var(--surface-2);
+	color: var(--muted);
+}
+
+.leaflet-top.leaflet-left {
+	transition: transform 0.18s ease;
+}
+
+body.drawer-open .leaflet-top.leaflet-left {
+	transform: translateX(calc(var(--drawer-w) + var(--gap)));
+}
+
+.leaflet-control-attribution {
+	background: var(--surface) !important;
+	color: var(--muted);
+	font-size: 10px;
+}
+
+.leaflet-control-attribution a {
+	color: var(--accent);
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+	background: var(--surface-solid);
+	color: var(--text);
+	box-shadow: var(--shadow);
+}
+
+.leaflet-popup-content-wrapper {
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+}
+
+.leaflet-popup-content {
+	margin: 12px 16px;
+	font-size: 13px;
+	line-height: 1.4;
+}
+
+.leaflet-container a.leaflet-popup-close-button {
+	color: var(--muted);
+}
+
+/* --- Drawer -------------------------------------------------------------------------------- */
+
+.drawer {
+	position: fixed;
+	top: calc(var(--topbar-h) + var(--gap));
+	bottom: var(--gap);
+	left: calc(var(--rail-w) + var(--gap));
+	z-index: 1050;
+	display: flex;
+	flex-direction: column;
+	width: var(--drawer-w);
+	max-width: calc(100vw - var(--rail-w) - 2 * var(--gap));
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	background: var(--surface);
+	box-shadow: var(--shadow);
+	backdrop-filter: blur(12px);
+	animation: drawer-in 0.16s ease-out;
+}
+
+@keyframes drawer-in {
+	from { opacity: 0; transform: translateX(-8px); }
+}
+
+.drawer-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 8px 8px 16px;
+	border-bottom: 1px solid var(--border);
+}
+
+.drawer-title {
+	margin: 0;
+	font-size: 15px;
+	font-weight: 600;
+}
+
+.drawer-body {
+	flex: 1;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 16px;
+}
+
+.pane-hint {
+	margin: 16px 0 0;
+	color: var(--muted);
+	font-size: 11px;
+}
+
+.pane-group + .pane-group {
+	margin-top: 16px;
+	padding-top: 16px;
+	border-top: 1px solid var(--border);
+}
+
+.pane-group-title {
+	margin: 0 0 8px;
+	color: var(--muted);
+	font-size: 11px;
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+.drawer .trail-clear {
+	width: 100%;
+	margin-top: 8px;
+}
+
+/* Generic lists of the drawers. */
+.drawer ul {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+
+.drawer li.empty {
+	padding: 16px 0;
+	color: var(--muted);
+	text-align: center;
+}
+
+/* --- Fleet drawer ------------------------------------------------------------------------------ */
+
+.fleet-summary {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 16px;
+	margin-bottom: 8px;
+	color: var(--muted);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.fleet-summary:empty {
+	display: none;
+}
+
+.summary-item {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.drone-list {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.drone-list li[data-drone-id] {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 8px 12px;
+	border: 1px solid transparent;
+	border-radius: var(--radius);
+	cursor: pointer;
+}
+
+.drone-list li[data-drone-id]:hover {
+	background: var(--surface-hover);
+}
+
+.drone-list li.selected {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+}
+
+.drone-list li.no-position {
+	cursor: default;
+	opacity: 0.6;
+}
+
+/* The drone's own color (plane icon and trail). */
+.drone-list .swatch {
+	flex: none;
+	width: 4px;
+	height: 28px;
+	border-radius: 2px;
+}
+
+.drone-main {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.drone-list .name {
+	font-weight: 600;
+}
+
+.drone-meta {
+	overflow: hidden;
+	color: var(--muted);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.drone-list .link {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+	color: var(--muted);
+	font-size: 12px;
+}
+
+.drone-list .status-online .link-text { color: var(--online); }
+.drone-list .status-stale .link-text { color: var(--stale); }
+.drone-list .status-lost .link-text { color: var(--lost); }
+
+/* --- Drone marker ------------------------------------------------------------------------------ */
 
 /* Replaces Leaflet's default white box around divIcons. */
 .drone-marker {
@@ -44,11 +810,12 @@ body {
 .drone-plane {
 	display: block;
 	transform-origin: 50% 50%;
+	filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.5));
 }
 
 /* The fill is the drone's own color (--drone-color, set per marker), same as its trail. */
 .drone-plane path {
-	fill: var(--drone-color, var(--stale));
+	fill: var(--drone-color, var(--neutral));
 	stroke: #fff;
 	stroke-width: 1;
 	stroke-linejoin: round;
@@ -73,7 +840,6 @@ body {
 	stroke: var(--lost);
 	stroke-width: 2.5;
 	stroke-linecap: round;
-	/* White outline so the cross stays visible on any map background. */
 	paint-order: stroke;
 	filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
 }
@@ -82,7 +848,7 @@ body {
 	display: block;
 }
 
-/* Dashed ring around the drone selected for commands. */
+/* Dashed ring around the selected drone. */
 .drone-icon.selected::after {
 	content: "";
 	position: absolute;
@@ -99,328 +865,329 @@ body {
 	inset: -6px;
 	border: 3px solid var(--critical);
 	border-radius: 50%;
-	box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85), 0 0 8px rgba(209, 36, 47, 0.6);
+	box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.6), 0 0 10px var(--critical);
 	pointer-events: none;
 }
 
 .drone-label {
 	position: absolute;
 	left: 34px;
-	top: 7px;
-	padding: 1px 5px;
-	border-radius: 3px;
-	background: rgba(255, 255, 255, 0.85);
-	font-size: 12px;
-	font-weight: 600;
-	white-space: nowrap;
-	pointer-events: none;
-}
-
-/* --- Popup ------------------------------------------------------------------- */
-
-.drone-popup h3 {
-	margin: 0 0 6px;
-	font-size: 14px;
-}
-
-.drone-popup table {
-	border-collapse: collapse;
-	font-size: 12px;
-}
-
-.drone-popup th {
-	padding: 1px 10px 1px 0;
-	color: var(--muted);
-	font-weight: normal;
-	text-align: left;
-	white-space: nowrap;
-}
-
-.drone-popup td {
-	padding: 1px 0;
-	font-variant-numeric: tabular-nums;
-}
-
-/* --- Panel ------------------------------------------------------------------- */
-
-/* At most 320 px wide; taller than the screen, it scrolls inside (the map does not get its wheel). */
-.drone-panel {
-	box-sizing: border-box;
-	min-width: 190px;
-	max-width: 320px;
-	max-height: calc(100vh - 24px);
-	overflow-y: auto;
-	overscroll-behavior: contain;
-	padding: 8px 10px;
+	top: 6px;
+	padding: 2px 6px;
+	border: 1px solid var(--border);
 	border-radius: 6px;
-	background: var(--panel-bg);
-	box-shadow: 0 1px 5px rgba(0, 0, 0, 0.3);
-	font-size: 13px;
-}
-
-.connection {
-	display: flex;
-	flex: 1;
-	align-items: center;
-	gap: 6px;
-	font-size: 12px;
-}
-
-.connection .dot,
-.drone-list .dot {
-	flex: none;
-	width: 9px;
-	height: 9px;
-	border-radius: 50%;
-	background: var(--stale);
-}
-
-.connection.connected .dot { background: var(--online); }
-.connection.disconnected .dot { background: var(--lost); }
-
-.drone-panel h2 {
-	margin: 0 0 4px;
-	font-size: 13px;
-}
-
-.drone-list {
-	margin: 0;
-	padding: 0;
-	list-style: none;
-}
-
-.drone-list li {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	padding: 3px 4px;
-	border-radius: 4px;
-	cursor: pointer;
-}
-
-.drone-list li:hover {
-	background: #eef1f4;
-}
-
-.drone-list li.selected {
-	background: #e3edfd;
-	box-shadow: inset 3px 0 0 var(--accent);
-}
-
-.drone-list li.no-position {
-	cursor: default;
-	opacity: 0.6;
-}
-
-.drone-list .name {
+	background: var(--label-bg);
+	color: var(--text);
+	font-size: 11px;
 	font-weight: 600;
-}
-
-.drone-list .link {
-	margin-left: auto;
-	color: var(--muted);
-	font-size: 12px;
-}
-
-.drone-list li.status-online .dot { background: var(--online); }
-.drone-list li.status-stale .dot { background: var(--stale); }
-.drone-list li.status-lost .dot { background: var(--lost); }
-
-.drone-list .empty {
-	color: var(--muted);
-	cursor: default;
-}
-
-.drone-list .empty:hover {
-	background: none;
-}
-
-/* Trail color of the drone, next to its name. */
-.drone-list .swatch {
-	flex: none;
-	width: 14px;
-	height: 4px;
-	border-radius: 2px;
-}
-
-/* --- Trail controls ------------------------------------------------------------ */
-
-.trail-controls,
-.fence-controls {
-	margin-top: 8px;
-	padding-top: 6px;
-	border-top: 1px solid #e3e6ea;
-}
-
-.control-row {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	gap: 8px;
-	margin: 4px 0;
-	font-size: 12px;
-	cursor: pointer;
-}
-
-.control-row select {
-	font: inherit;
-	padding: 1px 4px;
-}
-
-/* On/off switch: the checkbox stays in place for keyboard and screen readers, but is invisible. */
-.switch {
-	position: relative;
-}
-
-.switch input {
-	position: absolute;
-	right: 0;
-	width: 30px;
-	height: 16px;
-	margin: 0;
-	opacity: 0;
-	cursor: pointer;
-}
-
-.switch-track {
-	position: relative;
-	flex: none;
-	width: 30px;
-	height: 16px;
-	border-radius: 8px;
-	background: var(--stale);
-	transition: background 0.15s;
+	white-space: nowrap;
 	pointer-events: none;
 }
 
-.switch-track::after {
-	content: "";
-	position: absolute;
-	top: 2px;
-	left: 2px;
+/* --- Selected drone card ----------------------------------------------------------------------- */
+
+.drone-card {
+	position: fixed;
+	bottom: 16px;
+	left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
+	z-index: 1040;
+	width: min(720px, calc(100vw - var(--rail-w) - 32px));
+	padding: 12px 16px 16px;
+	border: 1px solid var(--border);
+	border-top: 3px solid var(--drone-color, var(--accent));
+	border-radius: var(--radius-lg);
+	background: var(--surface);
+	box-shadow: var(--shadow);
+	backdrop-filter: blur(12px);
+	transform: translateX(-50%);
+	animation: card-in 0.16s ease-out;
+}
+
+@keyframes card-in {
+	from { opacity: 0; transform: translate(-50%, 8px); }
+}
+
+/* With the drawer open, the card stays centered in the free part of the map when there is room. */
+@media (min-width: 1280px) {
+	body.drawer-open .drone-card {
+		left: calc(var(--rail-w) + var(--drawer-w) + var(--gap) + (100vw - var(--rail-w) - var(--drawer-w) - var(--gap)) / 2);
+		width: min(720px, calc(100vw - var(--rail-w) - var(--drawer-w) - var(--gap) - 32px));
+	}
+}
+
+.card-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.card-swatch {
+	flex: none;
 	width: 12px;
 	height: 12px;
 	border-radius: 50%;
-	background: #fff;
-	transition: transform 0.15s;
+	background: var(--drone-color, var(--accent));
 }
 
-.switch input:checked + .switch-track {
-	background: var(--online);
-}
-
-.switch input:checked + .switch-track::after {
-	transform: translateX(14px);
-}
-
-.switch input:focus-visible + .switch-track {
-	outline: 2px solid #1f6feb;
-	outline-offset: 2px;
-}
-
-.trail-clear {
-	width: 100%;
-	margin-top: 4px;
-	padding: 4px 8px;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	background: #fff;
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-}
-
-.trail-clear:hover {
-	background: #eef1f4;
-}
-
-/* --- Alarm panel ----------------------------------------------------------------- */
-
-.alarm-panel {
-	display: flex;
-	flex-direction: column;
-	width: 300px;
-	max-width: calc(100vw - 32px);
-	max-height: 40vh;
-	border-radius: 6px;
-	background: var(--panel-bg);
-	box-shadow: 0 1px 5px rgba(0, 0, 0, 0.3);
-	font-size: 13px;
-}
-
-.alarm-header {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	padding: 6px 8px 6px 10px;
-}
-
-.alarm-header h2 {
-	flex: 1;
+.card-name {
 	margin: 0;
-	font-size: 13px;
+	font-size: 15px;
+	font-weight: 700;
 }
 
-.alarm-count {
-	min-width: 18px;
-	padding: 0 5px;
-	border-radius: 9px;
-	background: var(--stale);
-	color: #fff;
+.pill {
+	display: inline-flex;
+	align-items: center;
+	padding: 2px 8px;
+	border-radius: 10px;
+	background: var(--surface-2);
+	color: var(--muted);
 	font-size: 11px;
 	font-weight: 600;
-	line-height: 18px;
-	text-align: center;
 }
 
-.alarm-count.has-warning { background: var(--warning); }
-.alarm-count.has-critical { background: var(--critical); }
+.pill.status-online { background: var(--online-soft); color: var(--online); }
+.pill.status-stale { background: var(--stale-soft); color: var(--stale); }
+.pill.status-lost { background: var(--lost-soft); color: var(--lost); }
 
-.alarm-toggle {
-	width: 24px;
-	height: 22px;
-	padding: 0;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	background: #fff;
-	font: inherit;
-	font-weight: 600;
-	line-height: 1;
-	cursor: pointer;
+.drone-card .command-target {
+	overflow: hidden;
+	color: var(--muted);
+	font-size: 12px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
-.alarm-toggle:hover {
-	background: #eef1f4;
+.card-close {
+	margin-left: auto;
 }
 
-.alarm-list {
-	overflow-y: auto;
+/* Two rows: six short values, then GPS, onboard fences and the mission two columns each. */
+.card-metrics {
+	display: grid;
+	grid-template-columns: repeat(6, minmax(0, 1fr));
+	gap: 8px 12px;
+	margin: 8px 0 12px;
+}
+
+.metric {
+	min-width: 0;
+}
+
+.metric.wide {
+	grid-column: span 2;
+}
+
+.metric dt {
+	color: var(--muted);
+	font-size: 11px;
+}
+
+.metric dd {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
 	margin: 0;
-	padding: 0 6px 6px;
-	border-top: 1px solid #e3e6ea;
-	list-style: none;
+	overflow: hidden;
+	font-size: 13px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
-.alarm-panel.collapsed .alarm-list {
+.metric dd > span:first-child {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.critical-text {
+	color: var(--critical);
+}
+
+.meter {
+	display: block;
+	height: 4px;
+	overflow: hidden;
+	border-radius: 2px;
+	background: var(--surface-hover);
+}
+
+.meter-fill {
+	display: block;
+	height: 100%;
+	border-radius: 2px;
+	background: var(--accent);
+	transition: width 0.3s;
+}
+
+.meter.level-ok .meter-fill { background: var(--online); }
+.meter.level-warning .meter-fill { background: var(--warning); }
+.meter.level-critical .meter-fill { background: var(--critical); }
+
+.command-hint {
+	margin-bottom: 8px;
+	padding: 8px 12px;
+	border-radius: var(--radius);
+	background: var(--accent-soft);
+	color: var(--text);
+	font-size: 12px;
+}
+
+.command-confirm,
+.mission-confirm,
+.mission-list li.mission-launch-row {
+	margin-bottom: 8px;
+	padding: 8px 12px;
+	border: 1px solid var(--accent);
+	border-radius: var(--radius);
+	background: var(--accent-soft);
+	font-size: 12px;
+}
+
+.confirm-actions {
+	display: flex;
+	gap: 8px;
+	margin-top: 8px;
+}
+
+/* All commands in one row: icon and short text. */
+.command-bar {
+	display: flex;
+	gap: 4px;
+}
+
+.drone-card .cmd {
+	flex: 1 1 auto;
+	gap: 4px;
+	min-width: 0;
+	min-height: 36px;
+	padding: 4px 6px;
+	white-space: nowrap;
+}
+
+.drone-card .cmd span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.drone-card .cmd .icon {
+	width: 16px;
+	height: 16px;
+}
+
+.takeoff-group {
+	display: flex;
+	flex: none;
+}
+
+.drone-card .takeoff-group .cmd {
+	flex: none;
+}
+
+.drone-card .takeoff-button {
+	border-color: var(--accent);
+	border-top-right-radius: 0;
+	border-bottom-right-radius: 0;
+	background: var(--accent);
+	color: var(--on-accent);
+	font-weight: 600;
+}
+
+.drone-card .takeoff-button:hover:not(:disabled) {
+	background: var(--accent-hover);
+}
+
+.takeoff-alt {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 0 8px 0 0;
+	border: 1px solid var(--border-strong);
+	border-left: none;
+	border-radius: 0 var(--radius) var(--radius) 0;
+	background: var(--surface-2);
+	color: var(--muted);
+	font-size: 12px;
+}
+
+/* No spinner buttons: they would take the room of the digits. */
+.drone-card .takeoff-alt input {
+	appearance: textfield;
+	-moz-appearance: textfield;
+	width: 3.4em;
+	min-height: 34px;
+	padding: 0 4px 0 8px;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	text-align: right;
+}
+
+.drone-card .takeoff-alt input::-webkit-inner-spin-button,
+.drone-card .takeoff-alt input::-webkit-outer-spin-button {
+	margin: 0;
+	-webkit-appearance: none;
+}
+
+.drone-card .takeoff-alt input:disabled {
+	opacity: 0.45;
+}
+
+.drone-card .land-button:not(:disabled) {
+	border-color: var(--accent);
+	color: var(--accent);
+}
+
+.drone-card .danger-button:not(:disabled) {
+	border-color: var(--critical);
+	color: var(--critical);
+}
+
+/* --- Alarms -------------------------------------------------------------------------------------- */
+
+.alarm-stack {
+	position: fixed;
+	top: calc(var(--topbar-h) + 12px);
+	right: 12px;
+	z-index: 1040;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 8px;
+	width: 320px;
+	max-width: calc(100vw - var(--rail-w) - 24px);
+}
+
+/* The drawer shows the whole list; the stack would only repeat its top. */
+body.alarms-open .alarm-stack {
 	display: none;
 }
 
-.alarm-list .empty {
-	padding: 6px 4px 0;
-	color: var(--muted);
+.alarm-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
 }
 
 .alarm-item {
 	display: grid;
 	grid-template-columns: 1fr auto;
 	align-items: center;
-	gap: 2px 8px;
-	margin-top: 6px;
-	padding: 5px 6px 5px 8px;
-	border-left: 4px solid var(--stale);
-	border-radius: 4px;
-	background: #fff;
-	box-shadow: 0 0 0 1px #e3e6ea inset;
+	gap: 4px 8px;
+	width: 100%;
+	padding: 8px 12px;
+	border: 1px solid var(--border);
+	border-left: 4px solid var(--neutral);
+	border-radius: var(--radius);
+	background: var(--surface-2);
+}
+
+.alarm-item.compact {
+	background: var(--surface);
+	box-shadow: var(--shadow-sm);
+	backdrop-filter: blur(12px);
 }
 
 .alarm-item.severity-critical { border-left-color: var(--critical); }
@@ -436,21 +1203,24 @@ body {
 }
 
 .alarm-title {
+	overflow: hidden;
 	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	cursor: pointer;
 }
 
 .alarm-title:hover {
-	text-decoration: underline;
+	color: var(--accent);
 }
 
 .alarm-severity {
-	padding: 0 6px;
-	border-radius: 3px;
+	padding: 0 8px;
+	border-radius: 6px;
 	color: #fff;
 	font-size: 11px;
 	font-weight: 600;
-	line-height: 17px;
+	line-height: 18px;
 }
 
 .severity-critical .alarm-severity { background: var(--critical); }
@@ -462,29 +1232,26 @@ body {
 	font-size: 12px;
 }
 
+.alarm-item.compact .alarm-message {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 .alarm-duration {
 	color: var(--muted);
 	font-size: 12px;
 	font-variant-numeric: tabular-nums;
 }
 
-.alarm-ack {
-	padding: 2px 8px;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	background: #fff;
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
+.alarm-action {
+	justify-self: end;
 }
 
-.alarm-ack:hover:not(:disabled) {
-	background: #eef1f4;
-}
-
-.alarm-ack:disabled {
-	cursor: default;
-	opacity: 0.6;
+:where(.drawer, .alarm-stack) .alarm-ack {
+	min-height: 24px;
+	padding: 0 8px;
+	font-size: 11px;
 }
 
 .alarm-acked {
@@ -492,162 +1259,82 @@ body {
 	font-size: 12px;
 }
 
-/* --- Commands ------------------------------------------------------------------ */
-
-.command-controls {
-	margin-top: 8px;
-	padding-top: 6px;
-	border-top: 1px solid #e3e6ea;
+.alarm-stack .alarm-more {
+	min-height: 28px;
+	border-radius: 14px;
+	background: var(--surface);
+	box-shadow: var(--shadow-sm);
+	font-weight: 600;
 }
 
-.command-controls [hidden] {
-	display: none;
-}
+/* --- Toasts ---------------------------------------------------------------------------------------- */
 
-.command-target {
-	margin-bottom: 6px;
-	color: var(--muted);
-	font-size: 12px;
-}
-
-.command-buttons {
-	display: grid;
-	grid-template-columns: 1fr 1fr;
-	gap: 4px;
-}
-
-.command-buttons button,
-.confirm-actions button {
-	padding: 4px 6px;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	background: #fff;
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-}
-
-.command-buttons button:hover:not(:disabled),
-.confirm-actions button:hover:not(:disabled) {
-	background: #eef1f4;
-}
-
-.command-buttons button:disabled,
-.confirm-actions button:disabled {
-	cursor: default;
-	opacity: 0.5;
-}
-
-.command-hint {
-	margin-top: 6px;
-	padding: 4px 6px;
-	border-radius: 4px;
-	background: #e3edfd;
-	font-size: 12px;
-}
-
-.command-confirm {
-	margin-top: 6px;
-	padding: 6px;
-	border: 1px solid var(--accent);
-	border-radius: 4px;
-	background: #f5f9ff;
-	font-size: 12px;
-}
-
-.confirm-actions {
-	display: flex;
-	gap: 4px;
-	margin-top: 6px;
-}
-
-.confirm-actions .confirm-yes {
-	border-color: var(--accent);
-	background: var(--accent);
-	color: #fff;
-}
-
-.confirm-actions .confirm-yes:hover:not(:disabled) {
-	background: #1a5fd0;
-}
-
-/* Refused in the drone's current state (on the ground, already flying...); the button's title says why. */
-.command-controls button.grounded:disabled {
-	cursor: not-allowed;
-}
-
-/* Takeoff altitude, the takeoff button and disarm, below the flight commands. */
-.command-ground {
+.toasts {
+	position: fixed;
+	right: 12px;
+	bottom: 32px;
+	z-index: 1060;
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
-	margin-top: 6px;
+	gap: 8px;
+	width: 320px;
+	max-width: calc(100vw - var(--rail-w) - 24px);
+	pointer-events: none;
 }
 
-.takeoff-alt {
+/* Above the selected drone's card when there is no room beside it. */
+@media (max-width: 1599px) {
+	body.has-card .toasts {
+		bottom: 200px;
+	}
+}
+
+.toast {
+	padding: 8px 12px;
+	border: 1px solid var(--border);
+	border-left: 4px solid var(--neutral);
+	border-radius: var(--radius);
+	background: var(--surface-solid);
+	box-shadow: var(--shadow);
+	font-size: 13px;
+	cursor: pointer;
+	pointer-events: auto;
+}
+
+.toast.accepted { border-left-color: var(--online); }
+.toast.failed { border-left-color: var(--critical); }
+
+.toast-head {
 	display: flex;
-	align-items: center;
-	gap: 4px;
-	font-size: 12px;
+	justify-content: space-between;
+	gap: 8px;
+}
+
+.toast-title {
+	font-weight: 600;
+}
+
+.toast-status {
 	color: var(--muted);
 	white-space: nowrap;
 }
 
-.takeoff-alt-label {
-	flex: 1;
-}
+.toast.accepted .toast-status { color: var(--online); }
+.toast.failed .toast-status { color: var(--critical); }
 
-.takeoff-alt input {
-	width: 3.6em;
-	padding: 3px 4px;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	font: inherit;
+.toast-detail {
+	margin-top: 4px;
+	color: var(--muted);
 	font-size: 12px;
+	white-space: pre-line;
+	overflow-wrap: anywhere;
 }
 
-.takeoff-alt input:invalid {
-	border-color: var(--critical);
-}
+/* --- Map modes and markers ------------------------------------------------------------------------------ */
 
-.takeoff-alt input:disabled {
-	opacity: 0.5;
-}
-
-.command-ground button {
-	padding: 4px 6px;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	background: #fff;
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-}
-
-.command-ground button:hover:not(:disabled) {
-	background: #eef1f4;
-}
-
-.command-ground button:disabled {
-	cursor: default;
-	opacity: 0.5;
-}
-
-/* The primary action of the ground section. */
-.command-ground .takeoff-button {
-	padding: 6px;
-	border-color: var(--accent);
-	background: var(--accent);
-	color: #fff;
-	font-weight: 600;
-}
-
-.command-ground .takeoff-button:hover:not(:disabled) {
-	background: #1a5fd0;
-}
-
-/* The map waits for a GOTO point. */
-.leaflet-container.picking-target {
+.leaflet-container.picking-target,
+.leaflet-container.drawing-geofence,
+.leaflet-container.editing-mission {
 	cursor: crosshair;
 }
 
@@ -667,97 +1354,18 @@ body {
 	box-shadow: 0 0 0 1px #fff;
 }
 
-/* --- Toasts --------------------------------------------------------------------- */
-
-.toasts {
-	position: fixed;
-	left: 12px;
-	bottom: 24px;
-	z-index: 1000;
-	display: flex;
-	flex-direction: column;
-	gap: 6px;
-	width: 300px;
-	max-width: calc(100vw - 24px);
-	pointer-events: none;
-}
-
-.toast {
-	padding: 6px 10px;
-	border-left: 4px solid var(--stale);
-	border-radius: 4px;
-	background: var(--pending-bg);
-	box-shadow: 0 1px 5px rgba(0, 0, 0, 0.25);
-	font-size: 13px;
-	cursor: pointer;
-	pointer-events: auto;
-}
-
-.toast.accepted {
-	border-left-color: var(--online);
-	background: var(--accepted-bg);
-}
-
-.toast.failed {
-	border-left-color: var(--critical);
-	background: var(--failed-bg);
-}
-
-.toast-head {
-	display: flex;
-	justify-content: space-between;
-	gap: 8px;
-}
-
-.toast-title {
-	font-weight: 600;
-}
-
-.toast-status {
-	white-space: nowrap;
-}
-
-.toast.accepted .toast-status { color: var(--online); }
-.toast.failed .toast-status { color: var(--critical); }
-
-.toast-detail {
-	margin-top: 2px;
-	color: var(--muted);
-	font-size: 12px;
-	/* The whole detail stays readable: one line per part, long words wrapped. */
-	white-space: pre-line;
-	overflow-wrap: anywhere;
-}
-
-/* --- Test page link ---------------------------------------------------------------- */
-
-.test-page-link {
-	display: block;
-	padding: 4px 8px;
-	border-radius: 4px;
-	background: var(--panel-bg);
-	box-shadow: 0 1px 5px rgba(0, 0, 0, 0.3);
-	color: var(--accent);
-	font-size: 13px;
-	font-weight: 600;
-	text-decoration: none;
-}
-
-.test-page-link:hover {
-	text-decoration: underline;
-}
-
-/* --- No-fly zones (geofences.js) ---------------------------------------------------- */
+/* --- No-fly zones (geofences.js) ---------------------------------------------------------------------- */
 
 /* Zone name in the middle of its polygon. */
 .leaflet-tooltip.geofence-label {
-	padding: 1px 6px;
+	padding: 2px 6px;
 	border: none;
-	border-radius: 3px;
-	background: rgba(255, 255, 255, 0.8);
+	border-radius: 6px;
+	background: var(--label-bg);
 	box-shadow: none;
 	color: var(--critical);
-	font-size: 12px;
+	font-family: var(--font);
+	font-size: 11px;
 	font-weight: 600;
 	white-space: nowrap;
 }
@@ -766,114 +1374,169 @@ body {
 	display: none;
 }
 
-.leaflet-tooltip.geofence-label.passive {
-	color: var(--muted);
-	font-weight: normal;
-}
+.leaflet-tooltip.geofence-label.kind-permanent { color: #c0392b; }
+.leaflet-tooltip.geofence-label.kind-temporary { color: var(--warning); }
+.leaflet-tooltip.geofence-label.kind-mission { color: #a066c8; }
+.leaflet-tooltip.geofence-label.passive { color: var(--muted); font-weight: 500; }
+
+:root[data-theme="light"] .leaflet-tooltip.geofence-label.kind-permanent { color: #8b0000; }
+:root[data-theme="light"] .leaflet-tooltip.geofence-label.kind-mission { color: #8e44ad; }
 
 .geofence-control {
-	width: 240px;
-	padding: 6px;
-	border-radius: 6px;
-	background: var(--panel-bg);
-	box-shadow: 0 1px 5px rgba(0, 0, 0, 0.3);
-	font-size: 12px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
 }
 
-.geofence-control [hidden] {
-	display: none;
-}
-
-.geofence-control button,
-.geofence-panel button {
-	padding: 4px 8px;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	background: #fff;
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-}
-
-.geofence-control button:hover:not(:disabled),
-.geofence-panel button:hover:not(:disabled) {
-	background: #eef1f4;
-}
-
-.geofence-control button:disabled,
-.geofence-panel button:disabled {
-	cursor: default;
-	opacity: 0.5;
-}
-
-.geofence-draw {
+.drawer .geofence-draw {
 	width: 100%;
+	min-height: 36px;
+	border-color: var(--critical);
+	color: var(--critical);
 	font-weight: 600;
 }
 
-.geofence-draw.active {
-	border-color: var(--critical);
-	color: var(--critical);
+.drawer .geofence-draw.active {
+	background: var(--critical);
+	color: #fff;
+}
+
+.drawer .geofence-draw.active:hover:not(:disabled) {
+	background: var(--critical);
 }
 
 .geofence-hint {
-	margin-top: 6px;
-	padding: 4px 6px;
-	border-radius: 4px;
+	padding: 8px 12px;
+	border-radius: var(--radius);
 	background: var(--critical-bg);
+	font-size: 12px;
 }
 
 .geofence-form {
-	margin-top: 6px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface-2);
 }
 
 .geofence-form label {
 	display: flex;
 	flex-direction: column;
-	gap: 2px;
+	gap: 4px;
 	color: var(--muted);
+	font-size: 12px;
 }
 
-.geofence-name {
-	padding: 3px 5px;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	font: inherit;
-	color: var(--text);
+.geofence-name-row {
+	display: grid;
+	grid-template-columns: 1fr auto;
+	gap: 8px;
+}
+
+.geofence-name-row input {
+	min-width: 0;
 }
 
 .geofence-form-actions,
 .geofence-actions {
 	display: flex;
 	flex-wrap: wrap;
-	gap: 4px;
-	margin-top: 6px;
+	gap: 8px;
 }
 
-.geofence-control .geofence-save {
+.geofence-actions {
+	margin-top: 8px;
+}
+
+.drawer .geofence-save,
+.leaflet-popup .danger {
 	border-color: var(--critical);
 	background: var(--critical);
 	color: #fff;
+	font-weight: 600;
 }
 
-.geofence-control .geofence-save:hover:not(:disabled) {
-	background: #b21f28;
+.drawer .geofence-save:hover:not(:disabled),
+.leaflet-popup .danger:hover:not(:disabled) {
+	background: var(--critical);
+	filter: brightness(1.1);
+}
+
+.leaflet-popup .danger-outline,
+.mission-controls .mission-delete {
+	border-color: var(--critical);
+	color: var(--critical);
 }
 
 .geofence-error {
-	margin-top: 6px;
 	color: var(--critical);
 	font-size: 12px;
 }
 
-/* The map waits for zone corners. */
-.leaflet-container.drawing-geofence {
-	cursor: crosshair;
+.zone-summary {
+	margin-top: 8px;
+	color: var(--muted);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+
+.zone-summary:empty {
+	display: none;
+}
+
+.zone-list {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.zone-item {
+	display: grid;
+	grid-template-columns: auto 1fr auto;
+	align-items: center;
+	gap: 8px;
+	padding: 8px;
+	border-radius: var(--radius);
+	cursor: pointer;
+}
+
+.zone-item:hover {
+	background: var(--surface-hover);
+}
+
+.zone-item.passive {
+	color: var(--muted);
+}
+
+.zone-dot {
+	width: 10px;
+	height: 10px;
+	border-radius: 3px;
+}
+
+.zone-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.zone-meta {
+	color: var(--muted);
+	font-size: 11px;
+	white-space: nowrap;
 }
 
 .geofence-panel h3 {
 	margin: 0 0 4px;
 	font-size: 14px;
+}
+
+.geofence-meta {
+	color: var(--muted);
+	font-size: 12px;
 }
 
 .geofence-state {
@@ -889,66 +1552,18 @@ body {
 	font-weight: 600;
 }
 
-.geofence-panel .danger {
-	border-color: var(--critical);
-	background: var(--critical);
-	color: #fff;
-}
-
-.geofence-panel .danger:hover:not(:disabled) {
-	background: #b21f28;
-}
-
-.geofence-panel .danger-outline {
-	border-color: var(--critical);
-	color: var(--critical);
-}
-
-/* Zone label color by kind; .passive (not effective) is gray, see above. */
-.leaflet-tooltip.geofence-label.kind-permanent { color: #8b0000; }
-.leaflet-tooltip.geofence-label.kind-temporary { color: #b35c00; }
-.leaflet-tooltip.geofence-label.kind-mission { color: #8e44ad; }
-.leaflet-tooltip.geofence-label.passive { color: var(--muted); }
-
-.geofence-form > label {
-	margin-top: 4px;
-}
-
-.geofence-form input,
-.geofence-form select {
-	padding: 3px 5px;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	font: inherit;
-	color: var(--text);
-}
-
-.geofence-name-row {
-	display: grid;
-	grid-template-columns: 1fr auto;
-	gap: 6px;
-}
-
-.geofence-name-row input {
-	min-width: 0;
-}
-
-.geofence-meta {
-	color: var(--muted);
-	font-size: 12px;
-}
-
-/* --- Coordinate box (right click) ------------------------------------------------ */
+/* --- Coordinate box (right click) --------------------------------------------------------------- */
 
 .coordinate-popup .leaflet-popup-content {
 	margin: 4px;
 }
 
-.coordinate-box {
+.leaflet-popup .coordinate-box {
 	display: flex;
 	align-items: baseline;
 	gap: 8px;
-	padding: 2px 4px;
+	min-height: 0;
+	padding: 4px 8px;
 	border: none;
 	background: none;
 	font: inherit;
@@ -957,7 +1572,7 @@ body {
 }
 
 .coordinate-text {
-	font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+	font-family: var(--mono);
 	font-variant-numeric: tabular-nums;
 }
 
@@ -965,46 +1580,39 @@ body {
 	color: var(--accent);
 }
 
-/* --- Missions (missions.js) ----------------------------------------------------- */
-
-.mission-controls {
-	margin-top: 8px;
-	padding-top: 6px;
-	border-top: 1px solid #e3e6ea;
-}
-
-.mission-controls [hidden] {
-	display: none;
-}
+/* --- Missions (missions.js) ------------------------------------------------------------------------- */
 
 .mission-list {
-	margin: 0 0 6px;
-	padding: 0;
-	list-style: none;
-	max-height: 140px;
-	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin-bottom: 8px !important;
 }
 
-.mission-list li {
+.mission-list li:not(.mission-launch-row):not(.empty) {
 	display: flex;
 	align-items: center;
-	gap: 6px;
-	padding: 3px 4px;
-	border-radius: 4px;
+	gap: 8px;
+	min-height: 40px;
+	padding: 4px 8px;
+	border: 1px solid transparent;
+	border-radius: var(--radius);
 	cursor: pointer;
 }
 
-.mission-list li:hover {
-	background: #eef1f4;
+.mission-list li:not(.mission-launch-row):not(.empty):hover {
+	background: var(--surface-hover);
 }
 
 .mission-list li.selected {
-	background: #e3edfd;
+	border-color: var(--accent) !important;
+	background: var(--accent-soft);
 }
 
 .mission-list .name {
 	flex: 1;
 	overflow: hidden;
+	font-weight: 500;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
@@ -1012,6 +1620,7 @@ body {
 .mission-list .meta {
 	color: var(--muted);
 	font-size: 11px;
+	white-space: nowrap;
 }
 
 .mission-list .swatch {
@@ -1021,13 +1630,32 @@ body {
 	border-radius: 50%;
 }
 
-.mission-list .empty {
-	color: var(--muted);
+.mission-controls .mission-item-launch {
+	flex: none;
+	min-height: 26px;
+	padding: 0 8px;
+	font-size: 11px;
+}
+
+.mission-list li.mission-launch-row {
+	display: block;
 	cursor: default;
 }
 
-.mission-list .empty:hover {
-	background: none;
+.mission-launch-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+
+.mission-launch-actions select {
+	flex: 1;
+	min-width: 0;
+}
+
+.mission-launch-text {
+	margin-bottom: 8px;
+	font-size: 12px;
 }
 
 .mission-actions,
@@ -1036,69 +1664,45 @@ body {
 .mission-assign {
 	display: grid;
 	grid-template-columns: 1fr 1fr;
-	gap: 4px;
-	margin-top: 4px;
+	gap: 8px;
+	margin-top: 8px;
 }
 
-.mission-controls button,
-.mission-point-panel button {
-	padding: 4px 6px;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	background: #fff;
-	font: inherit;
-	font-size: 12px;
-	cursor: pointer;
-}
-
-.mission-controls button:hover:not(:disabled),
-.mission-point-panel button:hover:not(:disabled) {
-	background: #eef1f4;
-}
-
-.mission-controls button:disabled {
-	cursor: default;
-	opacity: 0.5;
+.mission-assign select {
+	grid-column: 1 / -1;
+	min-width: 0;
 }
 
 .mission-editor {
-	margin-top: 6px;
-	padding: 6px;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	background: #fafbfc;
+	margin-top: 16px;
+	padding: 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface-2);
+}
+
+.mission-editor .control-row {
+	margin-top: 4px;
 }
 
 .mission-name {
-	box-sizing: border-box;
 	width: 100%;
-	padding: 3px 6px;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	font: inherit;
-	font-size: 12px;
 }
 
 .mission-summary {
-	margin: 4px 0;
-	font-size: 12px;
+	margin: 8px 0;
 	color: var(--muted);
+	font-size: 12px;
 }
 
 .mission-summary.ok { color: var(--online); }
 .mission-summary.blocked { color: var(--critical); }
 
 .mission-hint {
-	padding: 4px 6px;
-	border-radius: 4px;
-	background: #e3edfd;
+	padding: 8px 12px;
+	border-radius: var(--radius);
+	background: var(--accent-soft);
 	font-size: 11px;
-}
-
-.mission-assign select {
-	font: inherit;
-	font-size: 12px;
-	min-width: 0;
 }
 
 .mission-controls .mission-save,
@@ -1106,47 +1710,55 @@ body {
 	font-weight: 600;
 }
 
-.mission-controls .mission-delete,
-.mission-point-panel .danger-outline {
-	border-color: var(--critical);
-	color: var(--critical);
+.mission-controls .mission-launch-button {
+	grid-column: 1 / -1;
+	border-color: var(--online);
+	background: var(--online);
+	color: #fff;
+	font-weight: 600;
+}
+
+.mission-controls .mission-launch-button:hover:not(:disabled) {
+	background: var(--online);
+	filter: brightness(1.1);
+}
+
+.mission-controls .mission-move.active {
+	border-color: var(--accent);
+	background: var(--accent);
+	color: var(--on-accent);
+}
+
+.mission-controls .suggested {
+	margin-top: 8px;
+	border-color: var(--warning);
+	box-shadow: 0 0 0 2px var(--warning-bg);
+	font-weight: 600;
 }
 
 .mission-confirm {
-	margin-top: 6px;
-	padding: 6px;
-	border: 1px solid var(--accent);
-	border-radius: 4px;
-	background: #f5f9ff;
-	font-size: 12px;
+	margin-top: 8px;
 }
 
-.mission-confirm .confirm-yes {
-	border-color: var(--accent);
-	background: var(--accent);
-	color: #fff;
-}
-
-.mission-confirm .confirm-yes:hover:not(:disabled) {
-	background: #1a5fcc;
+.mission-reason {
+	margin-top: 4px;
+	color: var(--muted);
+	font-size: 11px;
+	line-height: 1.3;
 }
 
 .mission-error,
 .mission-point-error {
-	margin-top: 6px;
+	margin-top: 8px;
 	color: var(--critical);
 	font-size: 12px;
 	white-space: pre-line;
 }
 
 .mission-info {
-	margin-top: 6px;
+	margin-top: 8px;
 	color: var(--online);
 	font-size: 12px;
-}
-
-.leaflet-container.editing-mission {
-	cursor: crosshair;
 }
 
 /* Numbered waypoint; .in-zone adds the red ring of a waypoint inside a no-fly zone. */
@@ -1159,13 +1771,12 @@ body {
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	box-sizing: border-box;
 	width: 22px;
 	height: 22px;
-	border: 2px solid #1f2933;
+	border: 2px solid var(--point-ring);
 	border-radius: 50%;
-	background: #fff;
-	color: #1f2933;
+	background: var(--point-bg);
+	color: var(--point-ring);
 	font-size: 11px;
 	font-weight: 700;
 	cursor: grab;
@@ -1177,32 +1788,25 @@ body {
 }
 
 .mission-point-panel h3 {
-	margin: 0 0 6px;
+	margin: 0 0 8px;
 	font-size: 13px;
 }
 
 .mission-point-panel label {
 	display: flex;
 	align-items: center;
-	gap: 6px;
+	gap: 8px;
 	font-size: 12px;
 }
 
 .mission-point-panel input {
-	width: 64px;
-	font: inherit;
+	width: 72px;
 }
 
 .mission-point-actions {
 	display: flex;
-	gap: 4px;
-	margin-top: 6px;
-}
-
-.mission-controls .mission-move.active {
-	border-color: var(--accent);
-	background: var(--accent);
-	color: #fff;
+	gap: 8px;
+	margin-top: 8px;
 }
 
 /* Moving a mission: only the mission is a handle; the empty map keeps Leaflet's pan cursor. */
@@ -1210,201 +1814,47 @@ body {
 	cursor: grab;
 }
 
-.leaflet-container.moving-mission .mission-point {
-	cursor: move;
-}
-
-/* --- Panel sections (accordion) and the minimized strip ----------------------------- */
-
-.panel-top {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	padding-bottom: 6px;
-	margin-bottom: 2px;
-	border-bottom: 1px solid #e3e6ea;
-}
-
-.panel-minimize {
-	flex: none;
-	width: 24px;
-	height: 22px;
-	padding: 0;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	background: #fff;
-	font: inherit;
-	font-size: 15px;
-	line-height: 1;
-	cursor: pointer;
-}
-
-.panel-minimize:hover {
-	background: #eef1f4;
-}
-
-.panel-section {
-	margin-top: 6px;
-	padding-top: 4px;
-	border-top: 1px solid #e3e6ea;
-}
-
-.panel-section:first-of-type {
-	border-top: none;
-}
-
-.section-header {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	width: 100%;
-	margin: 0 0 4px;
-	padding: 2px 0;
-	border: none;
-	background: none;
-	color: inherit;
-	font: inherit;
-	font-size: 13px;
-	font-weight: 700;
-	text-align: left;
-	cursor: pointer;
-}
-
-.section-header:hover .section-title {
-	color: var(--accent);
-}
-
-.section-header:focus-visible {
-	outline: 2px solid var(--accent);
-	outline-offset: 1px;
-}
-
-.section-chevron::before {
-	content: "";
-	display: inline-block;
-	width: 6px;
-	height: 6px;
-	border-right: 2px solid var(--muted);
-	border-bottom: 2px solid var(--muted);
-	transform: rotate(45deg);
-	transition: transform 0.15s;
-}
-
-.panel-section.collapsed .section-chevron::before {
-	transform: rotate(-45deg);
-}
-
-.panel-section.collapsed .section-header {
-	margin-bottom: 0;
-}
-
-.panel-section.collapsed .section-body {
-	display: none;
-}
-
-/* Minimized: a narrow strip at the right edge with only the button that opens it again. */
-.drone-panel.minimized {
-	min-width: 0;
-	width: 36px;
-	padding: 6px;
-	overflow: hidden;
-}
-
-.drone-panel.minimized .panel-top {
-	padding: 0;
-	margin: 0;
-	border: none;
-}
-
-.drone-panel.minimized .connection,
-.drone-panel.minimized .panel-section {
-	display: none;
-}
-
-/* --- Mission launch ----------------------------------------------------------------- */
-
-.mission-assign select {
-	grid-column: 1 / -1;
-}
-
-.mission-controls .mission-launch-button {
-	grid-column: 1 / -1;
-	border-color: var(--online);
-	background: var(--online);
-	color: #fff;
-	font-weight: 600;
-}
-
-.mission-controls .mission-launch-button:hover:not(:disabled) {
-	background: #198049;
-}
-
-.mission-list .mission-item-launch {
-	flex: none;
-	padding: 1px 6px;
-	font-size: 11px;
-}
-
-.mission-list li.mission-launch-row {
-	display: block;
-	margin: 0 0 4px;
-	padding: 6px;
-	border: 1px solid var(--accent);
-	border-radius: 4px;
-	background: #f5f9ff;
-	cursor: default;
-}
-
-.mission-list li.mission-launch-row:hover {
-	background: #f5f9ff;
-}
-
-.mission-launch-actions {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 4px;
-}
-
-.mission-launch-actions select {
-	flex: 1;
-	min-width: 0;
-	font: inherit;
-	font-size: 12px;
-}
-
-.mission-launch-text {
-	margin-bottom: 6px;
-	font-size: 12px;
-}
-
-.mission-controls .confirm-yes {
-	border-color: var(--accent);
-	background: var(--accent);
-	color: #fff;
-}
-
-.mission-controls .suggested {
-	margin-top: 4px;
-	border-color: var(--warning);
-	box-shadow: 0 0 0 2px rgba(230, 119, 0, 0.35);
-	font-weight: 600;
-}
-
-/* --- Disabled mission buttons say why; landing ----------------------------------------- */
-
-.mission-reason {
-	margin-top: 3px;
-	color: var(--muted);
-	font-size: 11px;
-	line-height: 1.3;
-}
-
+.leaflet-container.moving-mission .mission-point,
 .leaflet-container.moving-mission .leaflet-interactive {
 	cursor: move;
 }
 
-.command-buttons .land-button:not(:disabled) {
-	border-color: var(--accent);
-	color: var(--accent);
-	font-weight: 600;
+/* --- Narrow screens ------------------------------------------------------------------------------------ */
+
+@media (max-width: 720px) {
+	.topbar {
+		grid-template-columns: auto 1fr;
+		gap: 8px;
+		padding: 0 8px;
+	}
+
+	.clock {
+		display: none;
+	}
+
+	.connection .text {
+		display: none;
+	}
+
+	.drawer {
+		right: var(--gap);
+		width: auto;
+	}
+
+	.drone-card {
+		max-height: 60vh;
+		overflow-y: auto;
+	}
+
+	.card-metrics {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+
+	.metric.wide {
+		grid-column: span 3;
+	}
+
+	.command-bar {
+		flex-wrap: wrap;
+	}
 }

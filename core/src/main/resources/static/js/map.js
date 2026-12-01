@@ -5,11 +5,18 @@
  * the /topic/drones broadcasts over STOMP (/ws). Each broadcast carries the
  * full state of every drone, including its link status.
  *
- * The alarm panel loads the active alarms from GET /api/alarms and then follows
- * the change events on /topic/alarms.
+ * The page's shell (top bar, icon rail, the single drawer, theme, Esc/F keys) is
+ * layout.js; this file fills the drawers: "Filo" (drone list), "Alarmlar",
+ * "Katmanlar" (trails, onboard fences), and hands "Görevler" and "Bölgeler" to
+ * missions.js and geofences.js.
  *
- * Clicking a drone (icon or list) selects it for the command buttons of the
- * panel. Command results arrive on /topic/commands and are shown as toasts.
+ * Alarms are loaded from GET /api/alarms and then follow the change events on
+ * /topic/alarms: the full list is in the drawer, the first ones are stacked at the
+ * top right of the map and the top bar counts them.
+ *
+ * Clicking a drone (icon, list, alarm or keys 1-9) selects it: a card at the bottom
+ * of the map shows its values and command buttons. Command results arrive on
+ * /topic/commands and are shown as toasts.
  * "Noktaya git" asks POST /api/drones/{id}/route/preview for the route around the
  * no-fly zones first and shows it dashed; the core may send the GOTO as a ROUTE. The
  * route then stays on the map, thin, until the drone reaches the target or gets
@@ -21,12 +28,15 @@
  *
  * The zones uploaded to each autopilot (onboard fences) come from
  * GET /api/drones/{id}/fence and /topic/fence: their state is a line of the drone's
- * popup, and the "Otopilot sınırlarını göster" switch draws the selected drone's
+ * card, and the "Otopilot sınırlarını göster" switch draws the selected drone's
  * simplified polygons.
  *
- * Missions are listed, edited, checked and assigned by missions.js in the panel's
- * "Görevler" section; this file forwards /topic/missions to it, draws nothing of them
- * itself and adds the assigned mission's line to the drone's popup.
+ * Missions are listed, edited, checked and assigned by missions.js in the "Görevler"
+ * drawer; this file forwards /topic/missions to it, draws nothing of them itself and
+ * shows the assigned mission and its progress on the drone's card.
+ *
+ * The base map follows the theme: OpenStreetMap, darkened by a CSS filter in the dark theme
+ * (CARTO Dark Matter needs an API key).
  */
 (() => {
 	const CENTER = [38.6069, 39.2914]; // Elazığ Airport
@@ -35,7 +45,7 @@
 
 	// --- Trail settings ------------------------------------------------------------
 
-	/** How long a position stays on the trail by default; the panel can change it. */
+	/** How long a position stays on the trail by default; the "Katmanlar" drawer can change it. */
 	const DEFAULT_TRAIL_DURATION_MS = 10 * 60 * 1000;
 	/** A new position closer than this to the trail's last point is not added (e.g. a plane waiting on the ground). */
 	const TRAIL_MIN_DISTANCE_M = 5;
@@ -48,7 +58,7 @@
 	 * brought to the front, so where trails cross, the most recent pass is on top.
 	 */
 	const TRAIL_SEGMENT_MS = 10 * 1000;
-	/** Choices of the panel; Infinity means unlimited. */
+	/** Choices of the "Katmanlar" drawer; Infinity means unlimited. */
 	const TRAIL_DURATIONS = [
 		{ label: '1 dk', ms: 60 * 1000 },
 		{ label: '10 dk', ms: 10 * 60 * 1000 },
@@ -82,17 +92,47 @@
 	/** The API's maximum; there are normally far fewer active alarms. */
 	const ALARM_FETCH_LIMIT = 500;
 	const ALARM_DURATION_REFRESH_MS = 1000;
-	const ALARM_PANEL_COLLAPSED_KEY = 'otonom.alarmPanel.collapsed';
+	/** otonom.alarm.battery-warning-percent / -critical-percent, for the color of the card's battery bar. */
+	const BATTERY_WARNING_PERCENT = 30;
+	const BATTERY_CRITICAL_PERCENT = 15;
+	/** MAVLink GPS_FIX_TYPE. */
+	const GPS_FIX_LABELS = ['GPS yok', 'Fix yok', '2D', '3D', 'DGPS', 'RTK float', 'RTK fixed', 'Statik', 'PPP'];
 
 	// Airplane pointing north, so rotating by heading turns it clockwise from north.
 	const PLANE_PATH = 'M12 1.5 L13.6 8.5 L22 13 L22 15.2 L13.6 12.6 L13.1 18.3 L16 20.4 L16 22 '
 		+ 'L12 20.9 L8 22 L8 20.4 L10.9 18.3 L10.4 12.6 L2 15.2 L2 13 L10.4 8.5 Z';
 
 	const map = L.map('map').setView(CENTER, ZOOM);
-	L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-		maxZoom: 19,
-		attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> katkıda bulunanlar',
-	}).addTo(map);
+
+	const OSM_COPYRIGHT = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> katkıda bulunanlar';
+	/**
+	 * Base map per theme (theme.js). CARTO Dark Matter needs an API key now (without one every
+	 * tile carries an "API KEY REQUIRED" watermark), so the dark theme darkens the OpenStreetMap
+	 * tiles with a CSS filter instead (.dark-tiles in map.css).
+	 */
+	const BASE_LAYERS = {
+		light: () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+			maxZoom: 19,
+			attribution: OSM_COPYRIGHT,
+		}),
+		dark: () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+			maxZoom: 19,
+			className: 'dark-tiles',
+			attribution: OSM_COPYRIGHT,
+		}),
+	};
+	let baseLayer = null;
+
+	function showBaseLayer(theme) {
+		baseLayer?.remove();
+		baseLayer = (BASE_LAYERS[theme] ?? BASE_LAYERS.dark)().addTo(map);
+		baseLayer.bringToBack();
+	}
+	showBaseLayer(window.OtonomTheme.get());
+	window.OtonomTheme.onChange((theme) => {
+		showBaseLayer(theme);
+		renderFenceLayer();
+	});
 
 	/**
 	 * droneId -> { state, marker, segments, listItem }. segments are the trail's
@@ -107,13 +147,15 @@
 	 */
 	const trailLayer = L.layerGroup().addTo(map);
 
-	/** Set right after the panel is added (missions.js renders into one of its sections). */
+	/** Set once the drawers are set up (missions.js renders into the "Görevler" drawer). */
 	let missions = null;
 
 	const geofences = window.OtonomGeofences.attach(map, {
 		// A click on a zone picks the GOTO target, or adds a mission waypoint, instead of opening the zone's panel.
 		isMapBusy: () => pickingTarget || Boolean(missions?.isEditing()),
 		onDrawStart: () => cancelPendingCommand(),
+		controlEl: document.querySelector('.zone-body'),
+		obscuredLeftPx: () => window.OtonomLayout.coveredLeftPx(map.getContainer()),
 	});
 	let trailDurationMs = DEFAULT_TRAIL_DURATION_MS;
 
@@ -123,7 +165,12 @@
 	const fenceStatuses = new Map();
 	/** The selected drone's onboard polygons; thin, dashed and dark, so they read apart from the zones. */
 	const fenceLayer = L.layerGroup();
-	const FENCE_STYLE = { color: '#1f2933', weight: 1.5, opacity: 0.9, dashArray: '4 4', fill: false };
+	const FENCE_STYLE = { weight: 1.5, opacity: 0.9, dashArray: '4 4', fill: false };
+	/** The line color follows the theme (--fence-line of map.css): dark on the light map, light on the dark one. */
+	const fenceStyle = () => ({
+		...FENCE_STYLE,
+		color: getComputedStyle(document.documentElement).getPropertyValue('--fence-line').trim() || '#1f2933',
+	});
 	let fenceVisible = false;
 
 	/** alarmId -> alarm (AlarmDto); active alarms only. */
@@ -179,8 +226,8 @@
 	const ARRIVAL_RADIUS_M = 100;
 	/** droneId -> { marker, line, commandId } of the drone's last GOTO target and its route. */
 	const gotoTargets = new Map();
-	// Elements of the panel's command section, set by setupCommandControls() while
-	// the panel is built, which happens before the Commands section below runs.
+	// Elements of the selected drone card's command bar, set by setupCommandControls() while
+	// the card is built, which happens before the Commands section below runs.
 	let commandTargetEl;
 	let commandButtons = [];
 	let commandHintEl;
@@ -190,167 +237,215 @@
 	let confirmTextEl;
 	let confirmYesEl;
 
-	// --- Panel -------------------------------------------------------------------
+	// --- Page layout (layout.js): drawers, layers, selected drone card ----------------------
 
-	/** Section name -> open, as the operator left it; kept in localStorage. */
-	const PANEL_SECTIONS_KEY = 'otonom.panel.sections';
-	const PANEL_MINIMIZED_KEY = 'otonom.panel.minimized';
-	let sectionsOpen = readStoredJson(PANEL_SECTIONS_KEY) ?? {};
+	const Layout = window.OtonomLayout;
+	const connectionEl = document.querySelector('.topbar .connection');
+	const listEl = document.querySelector('.drone-list');
+	const fleetSummaryEl = document.querySelector('.fleet-summary');
+	const cardEl = document.querySelector('.drone-card');
+	/** Elements of the selected drone's card, set by setupDroneCard(). */
+	const card = {};
 
-	function sectionHeader(title) {
-		return `<button type="button" class="section-header" aria-expanded="true">
-				<span class="section-title">${title}</span><span class="section-chevron" aria-hidden="true"></span>
-			</button>`;
-	}
+	setupLayerControls();
+	setupDroneCard();
 
-	/** Storage may be unavailable (private mode, blocked site data); the panel works without it. */
-	function readStored(key) {
-		try {
-			return localStorage.getItem(key);
-		} catch {
-			return null;
-		}
-	}
-
-	function readStoredJson(key) {
-		try {
-			const value = JSON.parse(readStored(key) ?? 'null');
-			return value && typeof value === 'object' ? value : null;
-		} catch {
-			return null;
-		}
-	}
-
-	function writeStored(key, value) {
-		try {
-			localStorage.setItem(key, value);
-		} catch {
-			// See readStored.
-		}
-	}
-
-	const panel = L.control({ position: 'topright' });
-	let connectionEl;
-	let listEl;
-
-	panel.onAdd = () => {
-		const container = L.DomUtil.create('div', 'drone-panel');
-		const durationOptions = TRAIL_DURATIONS
+	/** "Katmanlar" drawer: trails and onboard fences (the theme buttons belong to layout.js). */
+	function setupLayerControls() {
+		const durationEl = document.querySelector('.trail-duration');
+		durationEl.innerHTML = TRAIL_DURATIONS
 			.map((d) => `<option value="${d.ms}"${d.ms === DEFAULT_TRAIL_DURATION_MS ? ' selected' : ''}>${d.label}</option>`)
 			.join('');
-		container.innerHTML = `
-			<div class="panel-top">
-				<div class="connection"><span class="dot"></span><span class="text"></span></div>
-				<button type="button" class="panel-minimize" aria-expanded="true"></button>
-			</div>
-			<section class="panel-section" data-section="drones">
-				${sectionHeader("İHA'lar")}
-				<div class="section-body">
-					<ul class="drone-list"><li class="empty">Henüz İHA yok</li></ul>
-				</div>
-			</section>
-			<section class="panel-section command-controls" data-section="commands">
-				${sectionHeader('Komutlar')}
-				<div class="section-body">
-				<div class="command-target"></div>
-				<div class="command-buttons">
-					<button type="button" data-command="RTL">Eve dön</button>
-					<button type="button" data-command="RESUME_MISSION">Göreve devam</button>
-					<button type="button" data-command="LOITER">Bekle</button>
-					<button type="button" data-command="GOTO">Noktaya git</button>
-					<button type="button" class="land-button" data-command="LAND">İniş yap</button>
-				</div>
-				<div class="command-ground">
-					<label class="takeoff-alt" title="Kalkış irtifası, eve göre (${TAKEOFF_MIN_ALT_M}-${TAKEOFF_MAX_ALT_M} m)">
-						<span class="takeoff-alt-label">Kalkış irtifası</span>
-						<input type="number" min="${TAKEOFF_MIN_ALT_M}" max="${TAKEOFF_MAX_ALT_M}" step="1"
-							value="${TAKEOFF_DEFAULT_ALT_M}" inputmode="numeric">
-						<span>m</span>
-					</label>
-					<button type="button" class="takeoff-button" data-command="TAKEOFF">Havalan (${TAKEOFF_DEFAULT_ALT_M} m)</button>
-					<button type="button" data-command="DISARM">Motoru kapat</button>
-				</div>
-				<div class="command-hint" hidden>Hedef için haritaya tıklayın · ESC: iptal</div>
-				<div class="command-confirm" hidden>
-					<div class="text"></div>
-					<div class="confirm-actions">
-						<button type="button" class="confirm-yes">Gönder</button>
-						<button type="button" class="confirm-no">Vazgeç</button>
-					</div>
-				</div>
-				</div>
-			</section>
-			<section class="panel-section mission-controls" data-section="missions">
-				${sectionHeader('Görevler')}
-				<div class="section-body mission-body"></div>
-			</section>
-			<section class="panel-section trail-controls" data-section="trails">
-				${sectionHeader('İzler')}
-				<div class="section-body">
-				<label class="control-row">
-					<span>İz süresi</span>
-					<select class="trail-duration">${durationOptions}</select>
-				</label>
-				<label class="control-row switch">
-					<span>İzleri göster</span>
-					<input type="checkbox" class="trail-visible" role="switch" checked>
-					<span class="switch-track" aria-hidden="true"></span>
-				</label>
-				<button type="button" class="trail-clear">İzleri temizle</button>
-				</div>
-			</section>
-			<section class="panel-section fence-controls" data-section="fence">
-				${sectionHeader('Otopilot')}
-				<div class="section-body">
-				<label class="control-row switch" title="Seçili İHA'nın otopilotuna yüklenen sadeleştirilmiş yasak bölgeler">
-					<span>Otopilot sınırlarını göster</span>
-					<input type="checkbox" class="fence-visible" role="switch">
-					<span class="switch-track" aria-hidden="true"></span>
-				</label>
-				</div>
-			</section>`;
-		L.DomEvent.disableClickPropagation(container);
-		L.DomEvent.disableScrollPropagation(container);
-		// disableClickPropagation lets a click reach the map and only marks the panel; the map then
-		// looks for that mark on the clicked element's ancestors. A list re-rendered by the click
-		// (the mission list) has detached the element by then, and the click would become a map
-		// click (a stray mission waypoint). So clicks stop at the panel.
-		L.DomEvent.on(container, 'click', L.DomEvent.stopPropagation);
-		connectionEl = container.querySelector('.connection');
-		listEl = container.querySelector('.drone-list');
-
-		container.querySelector('.trail-duration').addEventListener('change', (event) => {
+		durationEl.addEventListener('change', (event) => {
 			trailDurationMs = Number(event.target.value);
 			pruneAllTrails();
 		});
-		container.querySelector('.trail-visible').addEventListener('change', (event) => {
+		document.querySelector('.trail-visible').addEventListener('change', (event) => {
 			if (event.target.checked) {
 				map.addLayer(trailLayer);
 			} else {
 				map.removeLayer(trailLayer);
 			}
 		});
-		container.querySelector('.trail-clear').addEventListener('click', clearAllTrails);
-		container.querySelector('.fence-visible').addEventListener('change', (event) => {
+		document.querySelector('.trail-clear').addEventListener('click', clearAllTrails);
+		document.querySelector('.fence-visible').addEventListener('change', (event) => {
 			fenceVisible = event.target.checked;
 			renderFenceLayer();
 		});
-		setupCommandControls(container);
-		setupPanelSections(container);
-		return container;
-	};
-	panel.addTo(map);
+	}
+
+	function icon(name) {
+		return `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+	}
+
+	/** One command button of the card: icon and short text; the full name is the tooltip while it is enabled. */
+	function commandButton(type, iconName, text, title, cls = '') {
+		return `<button type="button" class="cmd ${cls}" data-command="${type}" data-title="${title}">`
+			+ `${icon(iconName)}<span>${text}</span></button>`;
+	}
+
+	/** The card floating at the bottom of the map: the selected drone's values and its commands. */
+	function setupDroneCard() {
+		cardEl.innerHTML = `
+			<div class="card-head">
+				<span class="card-swatch" title="İz rengi"></span>
+				<h2 class="card-name"></h2>
+				<span class="pill card-link"></span>
+				<span class="command-target" hidden></span>
+				<button type="button" class="icon-button card-close" title="Seçimi kaldır" aria-label="Seçimi kaldır">
+					${icon('close')}
+				</button>
+			</div>
+			<dl class="card-metrics">
+				<div class="metric"><dt>Mod</dt><dd data-field="mode"></dd></div>
+				<div class="metric"><dt>Arm</dt><dd data-field="armed"></dd></div>
+				<div class="metric"><dt>İrtifa</dt><dd data-field="alt"></dd></div>
+				<div class="metric"><dt>Hız</dt><dd data-field="speed"></dd></div>
+				<div class="metric"><dt>Batarya</dt><dd><span data-field="battery"></span>
+					<span class="meter battery-meter"><span class="meter-fill"></span></span></dd></div>
+				<div class="metric"><dt>Bağlantı</dt><dd data-field="link"></dd></div>
+				<div class="metric wide"><dt>GPS</dt><dd data-field="gps"></dd></div>
+				<div class="metric wide"><dt>Otopilot bölgeleri</dt><dd data-field="fence"></dd></div>
+				<div class="metric wide"><dt>Aktif görev</dt><dd><span data-field="mission"></span>
+					<span class="meter mission-meter" hidden><span class="meter-fill"></span></span></dd></div>
+			</dl>
+			<div class="command-hint" hidden>Hedef için haritaya tıklayın · Esc: iptal</div>
+			<div class="command-confirm" hidden>
+				<div class="text"></div>
+				<div class="confirm-actions">
+					<button type="button" class="button primary confirm-yes">Gönder</button>
+					<button type="button" class="button confirm-no">Vazgeç</button>
+				</div>
+			</div>
+			<div class="command-bar">
+				<div class="takeoff-group">
+					${commandButton('TAKEOFF', 'takeoff', 'Havalan', 'Havalan', 'takeoff-button')}
+					<label class="takeoff-alt" title="Kalkış irtifası, eve göre (${TAKEOFF_MIN_ALT_M}-${TAKEOFF_MAX_ALT_M} m)">
+						<input type="number" min="${TAKEOFF_MIN_ALT_M}" max="${TAKEOFF_MAX_ALT_M}" step="1"
+							value="${TAKEOFF_DEFAULT_ALT_M}" inputmode="numeric" aria-label="Kalkış irtifası">
+						<span>m</span>
+					</label>
+				</div>
+				${commandButton('RESUME_MISSION', 'play', 'Görev', 'Göreve devam')}
+				${commandButton('LOITER', 'pause', 'Bekle', 'Bekle')}
+				${commandButton('GOTO', 'target', 'Noktaya git', 'Noktaya git')}
+				${commandButton('RTL', 'home', 'Eve dön', 'Eve dön')}
+				${commandButton('LAND', 'land', 'İniş', 'İniş yap', 'land-button')}
+				${commandButton('DISARM', 'power', 'Motoru kapat', 'Motoru kapat', 'danger-button')}
+			</div>`;
+		card.name = cardEl.querySelector('.card-name');
+		card.swatch = cardEl.querySelector('.card-swatch');
+		card.link = cardEl.querySelector('.card-link');
+		card.fields = Object.fromEntries([...cardEl.querySelectorAll('[data-field]')]
+			.map((element) => [element.dataset.field, element]));
+		card.batteryMeter = cardEl.querySelector('.battery-meter');
+		card.missionMeter = cardEl.querySelector('.mission-meter');
+		cardEl.querySelector('.card-close').addEventListener('click', () => selectDrone(null));
+		setupCommandControls(cardEl);
+	}
+
+	/** The selected drone's card; hidden while no drone is selected. */
+	function renderDroneCard() {
+		const entry = drones.get(selectedDroneId);
+		cardEl.hidden = !entry;
+		document.body.classList.toggle('has-card', Boolean(entry));
+		if (!entry) {
+			return;
+		}
+		const { state } = entry;
+		const status = state.linkStatus.toLowerCase();
+		cardEl.style.setProperty('--drone-color', droneColor(state.droneId));
+		card.name.textContent = label(state.droneId);
+		card.link.className = `pill card-link status-${status}`;
+		card.link.textContent = LINK_LABELS[state.linkStatus] ?? state.linkStatus;
+
+		const armed = state.status?.armed;
+		const percent = state.battery?.percent;
+		const fence = fenceStatuses.get(state.droneId);
+		const mission = missions.progress(state);
+		setField('mode', state.status?.mode);
+		setField('armed', armed == null ? null : (armed ? 'Evet' : 'Hayır'));
+		setField('alt', withUnit(formatNumber(state.position?.altRel, 1), 'm'));
+		setField('speed', withUnit(formatNumber(state.velocity?.groundSpeed, 1), 'm/s'));
+		setField('battery', percent == null ? null : `%${percent}`);
+		setField('gps', gpsText(state.gps));
+		setField('link', `${formatNumber(state.ageMs / 1000, 1)} sn önce`);
+		setField('fence', fenceText(fence));
+		setField('mission', mission?.text ?? 'Yok');
+		card.fields.fence.classList.toggle('critical-text', fence?.status === 'FAILED');
+
+		card.batteryMeter.hidden = percent == null;
+		card.batteryMeter.className = `meter battery-meter ${batteryLevel(percent)}`;
+		card.batteryMeter.firstElementChild.style.width = `${Math.max(0, Math.min(100, percent ?? 0))}%`;
+		const progress = mission?.progress;
+		card.missionMeter.hidden = progress == null;
+		card.missionMeter.firstElementChild.style.width = `${Math.round((progress ?? 0) * 100)}%`;
+	}
+
+	/** The value, also as the tooltip, since a long one is cut off. */
+	function setField(name, value) {
+		card.fields[name].textContent = value ?? '—';
+		card.fields[name].title = value ?? '';
+	}
+
+	/** The alarm engine's thresholds (otonom.alarm.battery-*-percent), for the color of the battery bar. */
+	function batteryLevel(percent) {
+		if (percent == null) {
+			return '';
+		}
+		if (percent <= BATTERY_CRITICAL_PERCENT) {
+			return 'level-critical';
+		}
+		return percent <= BATTERY_WARNING_PERCENT ? 'level-warning' : 'level-ok';
+	}
+
+	/** "3D · 12 uydu". */
+	function gpsText(gps) {
+		if (gps?.fixType == null && gps?.satellites == null) {
+			return null;
+		}
+		const fix = gps.fixType == null ? '—' : (GPS_FIX_LABELS[gps.fixType] ?? String(gps.fixType));
+		return `${fix} · ${gps.satellites ?? '—'} uydu`;
+	}
+
+	function updateFleetSummary() {
+		const counts = { ONLINE: 0, STALE: 0, LOST: 0 };
+		drones.forEach((entry) => {
+			counts[entry.state.linkStatus] = (counts[entry.state.linkStatus] ?? 0) + 1;
+		});
+		fleetSummaryEl.innerHTML = drones.size === 0 ? '' : [
+			['online', counts.ONLINE, 'çevrimiçi'],
+			['stale', counts.STALE, 'gecikmeli'],
+			['lost', counts.LOST, 'kayıp'],
+		].map(([cls, n, text]) => `<span class="summary-item status-${cls}"><span class="dot"></span>${n} ${text}</span>`)
+			.join('');
+	}
+
+	// --- Keys ----------------------------------------------------------------------------
+
+	// 1-9 select the drones in list order (by number) and fly to them.
+	document.addEventListener('keydown', (event) => {
+		if (Layout.isTyping(event) || event.ctrlKey || event.metaKey || event.altKey || !/^[1-9]$/.test(event.key)) {
+			return;
+		}
+		const droneId = [...drones.keys()].sort((a, b) => a - b)[Number(event.key) - 1];
+		if (droneId != null) {
+			selectDrone(droneId);
+			focusDrone(droneId);
+		}
+	});
 
 	// Attached before the GOTO click handler below is registered, so a click that picks a GOTO
 	// target (pickingTarget still true) never also adds a mission waypoint.
-	missions = window.OtonomMissions.attach(map, panel.getContainer().querySelector('.mission-body'), {
+	missions = window.OtonomMissions.attach(map, document.querySelector('.mission-body'), {
 		isMapBusy: () => pickingTarget || geofences.isDrawing(),
 		onEditStart: () => {
 			cancelPendingCommand();
 			geofences.cancelDrawing();
-			enterMissionEditLayout();
+			// The editor lives in the "Görevler" drawer.
+			Layout.open('missions');
 		},
-		onEditEnd: () => leaveMissionEditLayout(),
+		onEditEnd: () => {},
 		drones: () => [...drones.values()].map((entry) => ({
 			droneId: entry.state.droneId,
 			label: label(entry.state.droneId),
@@ -362,75 +457,18 @@
 		dronePosition: (droneId) => positionOf(drones.get(droneId)?.state ?? {}),
 		onCommand: (command) => handleCommandEvent(command),
 		selectedDroneId: () => selectedDroneId,
-		onLaunch: (launch) => showLaunchToast(launch),
-		obscuredRightPx: () => {
-			const box = panel.getContainer().getBoundingClientRect();
-			return Math.max(0, map.getContainer().getBoundingClientRect().right - box.left);
+		onLaunch: (launch) => {
+			showLaunchToast(launch);
+			if (launch.droneId === selectedDroneId) {
+				renderDroneCard();
+			}
 		},
+		obscuredRightPx: () => 0,
+		obscuredLeftPx: () => Layout.coveredLeftPx(map.getContainer()),
 	});
 
-	// --- Panel sections (accordion) and minimizing ------------------------------------------
-
-	/** Closed while a mission is edited, so only the mission editor stays open; reopened as they were afterwards. */
-	const SECTIONS_CLOSED_WHILE_EDITING = ['commands', 'trails', 'fence'];
-	let missionEditLayout = false;
-
-	function setupPanelSections(container) {
-		container.querySelectorAll('.panel-section').forEach((section) => {
-			const name = section.dataset.section;
-			section.querySelector('.section-header').addEventListener('click', () => {
-				const open = section.classList.contains('collapsed');
-				showSection(name, open, container);
-				sectionsOpen = { ...sectionsOpen, [name]: open };
-				writeStored(PANEL_SECTIONS_KEY, JSON.stringify(sectionsOpen));
-			});
-			showSection(name, sectionsOpen[name] ?? true, container);
-		});
-		const minimizeEl = container.querySelector('.panel-minimize');
-		minimizeEl.addEventListener('click', () => {
-			const minimized = !container.classList.contains('minimized');
-			setPanelMinimized(container, minimized);
-			writeStored(PANEL_MINIMIZED_KEY, minimized ? '1' : '0');
-		});
-		setPanelMinimized(container, readStored(PANEL_MINIMIZED_KEY) === '1');
-	}
-
-	/** Minimized, the panel is a narrow strip at the right edge with only the button to open it again. */
-	function setPanelMinimized(container, minimized) {
-		const minimizeEl = container.querySelector('.panel-minimize');
-		container.classList.toggle('minimized', minimized);
-		minimizeEl.textContent = minimized ? '‹' : '›';
-		minimizeEl.title = minimized ? 'Paneli aç' : 'Paneli küçült';
-		minimizeEl.setAttribute('aria-expanded', String(!minimized));
-	}
-
-	/** Opens or closes one section without remembering it. */
-	function showSection(name, open, container = panel.getContainer()) {
-		const section = container.querySelector(`.panel-section[data-section="${name}"]`);
-		section.classList.toggle('collapsed', !open);
-		section.querySelector('.section-header').setAttribute('aria-expanded', String(open));
-	}
-
-	/** While a mission is edited: only the mission editor (and the drone list) stays open. */
-	function enterMissionEditLayout() {
-		if (missionEditLayout) {
-			return;
-		}
-		missionEditLayout = true;
-		SECTIONS_CLOSED_WHILE_EDITING.forEach((name) => showSection(name, false));
-		showSection('missions', true);
-		setPanelMinimized(panel.getContainer(), false);
-	}
-
-	/** Back to the sections (and the minimized state) as the operator left them. */
-	function leaveMissionEditLayout() {
-		if (!missionEditLayout) {
-			return;
-		}
-		missionEditLayout = false;
-		[...SECTIONS_CLOSED_WHILE_EDITING, 'missions'].forEach((name) => showSection(name, sectionsOpen[name] ?? true));
-		setPanelMinimized(panel.getContainer(), readStored(PANEL_MINIMIZED_KEY) === '1');
-	}
+	// Esc ends a map mode first (its own handler does that); only then does it close the drawer.
+	Layout.setEscapeGuard(() => pendingCommand !== null || pickingTarget || geofences.isDrawing() || missions.isEditing());
 
 	const CONNECTION_TEXTS = {
 		connecting: 'Sunucuya bağlanıyor…',
@@ -446,13 +484,21 @@
 	function createListItem(droneId) {
 		const item = document.createElement('li');
 		item.dataset.droneId = droneId;
-		item.innerHTML = '<span class="dot"></span><span class="name"></span>'
-			+ '<span class="swatch" title="İz rengi"></span><span class="link"></span>';
+		item.tabIndex = 0;
+		item.innerHTML = '<span class="swatch" title="İz rengi"></span>'
+			+ '<span class="drone-main"><span class="name"></span><span class="drone-meta"></span></span>'
+			+ '<span class="link"><span class="dot"></span><span class="link-text"></span></span>';
 		item.querySelector('.name').textContent = label(droneId);
 		item.querySelector('.swatch').style.background = droneColor(droneId);
-		item.addEventListener('click', () => {
+		const choose = () => {
 			selectDrone(droneId);
 			focusDrone(droneId);
+		};
+		item.addEventListener('click', choose);
+		item.addEventListener('keydown', (event) => {
+			if (event.key === 'Enter') {
+				choose();
+			}
 		});
 
 		listEl.querySelector('.empty')?.remove();
@@ -467,7 +513,13 @@
 		listItem.className = `status-${state.linkStatus.toLowerCase()}`;
 		listItem.classList.toggle('no-position', !entry.marker);
 		listItem.classList.toggle('selected', state.droneId === selectedDroneId);
-		listItem.querySelector('.link').textContent = LINK_LABELS[state.linkStatus] ?? state.linkStatus;
+		listItem.querySelector('.link-text').textContent = LINK_LABELS[state.linkStatus] ?? state.linkStatus;
+		const percent = state.battery?.percent;
+		listItem.querySelector('.drone-meta').textContent = [
+			state.status?.mode ?? '—',
+			withUnit(formatNumber(state.position?.altRel, 0), 'm') ?? '— m',
+			percent == null ? '%—' : `%${percent}`,
+		].join(' · ');
 	}
 
 	function focusDrone(droneId) {
@@ -476,7 +528,6 @@
 			return;
 		}
 		map.flyTo(entry.marker.getLatLng(), Math.max(map.getZoom(), ZOOM));
-		entry.marker.openPopup();
 	}
 
 	// --- Drones ------------------------------------------------------------------
@@ -509,8 +560,10 @@
 			updateMarker(entry);
 		}
 		updateListItem(entry);
+		updateFleetSummary();
 		if (state.droneId === selectedDroneId) {
 			updateCommandControls();
+			renderDroneCard();
 		}
 		if (landingDrones.has(state.droneId) && state.status?.armed === false) {
 			landingDrones.delete(state.droneId);
@@ -529,7 +582,6 @@
 			className: 'drone-marker',
 			iconSize: [32, 32],
 			iconAnchor: [16, 16],
-			popupAnchor: [0, -14],
 			html: `<div class="drone-icon" style="--drone-color: ${droneColor(droneId)}">
 					<svg class="drone-plane" viewBox="0 0 24 24" width="32" height="32"><path d="${PLANE_PATH}"/></svg>
 					<svg class="drone-lost" viewBox="0 0 12 12" width="14" height="14"><path d="M2 2 L10 10 M10 2 L2 10"/></svg>
@@ -538,9 +590,8 @@
 		});
 		// The marker's DOM is updated in place (see updateMarker) instead of calling
 		// setIcon, which would rebuild it several times a second and swallow clicks.
-		entry.marker = L.marker(latLng, { icon }).addTo(map);
-		// A function, so popup.update() re-renders it with the latest state.
-		entry.marker.bindPopup(() => popupHtml(drones.get(droneId).state));
+		entry.marker = L.marker(latLng, { icon, title: label(droneId) }).addTo(map);
+		// Its values are on the card of the selected drone.
 		entry.marker.on('click', () => selectDrone(droneId));
 	}
 
@@ -555,31 +606,6 @@
 			const heading = state.position?.heading;
 			element.querySelector('.drone-plane').style.transform = heading == null ? '' : `rotate(${heading}deg)`;
 		}
-		if (marker.isPopupOpen()) {
-			marker.getPopup().update();
-		}
-	}
-
-	function popupHtml(state) {
-		const rows = [
-			['Bağlantı', LINK_LABELS[state.linkStatus] ?? state.linkStatus],
-			['Son mesaj', `${formatNumber(state.ageMs / 1000, 1)} sn önce`],
-			['Mod', state.status?.mode],
-			['Arm durumu', state.status?.armed == null ? null : (state.status.armed ? 'Evet' : 'Hayır')],
-			['Göreli irtifa', withUnit(formatNumber(state.position?.altRel, 1), 'm')],
-			['Yer hızı', withUnit(formatNumber(state.velocity?.groundSpeed, 1), 'm/s')],
-			['Batarya', state.battery?.percent == null ? null : `%${state.battery.percent}`],
-			['Uydu sayısı', state.gps?.satellites],
-			['Otopilot bölgeleri', fenceText(fenceStatuses.get(state.droneId))],
-		];
-		const mission = missions.popupRow(state);
-		if (mission) {
-			rows.push(mission);
-		}
-		const body = rows
-			.map(([name, value]) => `<tr><th>${name}</th><td>${escapeHtml(value ?? '—')}</td></tr>`)
-			.join('');
-		return `<div class="drone-popup"><h3>${label(state.droneId)}</h3><table>${body}</table></div>`;
 	}
 
 	// --- Onboard fences -------------------------------------------------------------
@@ -615,11 +641,8 @@
 
 	function handleFenceStatus(fence) {
 		fenceStatuses.set(fence.droneId, fence);
-		const entry = drones.get(fence.droneId);
-		if (entry?.marker?.isPopupOpen()) {
-			entry.marker.getPopup().update();
-		}
 		if (fence.droneId === selectedDroneId) {
+			renderDroneCard();
 			renderFenceLayer();
 		}
 	}
@@ -633,7 +656,7 @@
 			return;
 		}
 		// Not interactive: a click goes through to the map (GOTO target) or the zone below.
-		L.geoJSON(polygons, { style: FENCE_STYLE, interactive: false }).addTo(fenceLayer);
+		L.geoJSON(polygons, { style: fenceStyle(), interactive: false }).addTo(fenceLayer);
 		fenceLayer.addTo(map);
 	}
 
@@ -641,7 +664,7 @@
 
 	function setupCommandControls(container) {
 		commandTargetEl = container.querySelector('.command-target');
-		commandButtons = [...container.querySelectorAll('.command-controls button[data-command]')];
+		commandButtons = [...container.querySelectorAll('button[data-command]')];
 		commandHintEl = container.querySelector('.command-hint');
 		takeoffAltEl = container.querySelector('.takeoff-alt input');
 		takeoffButtonEl = container.querySelector('.takeoff-button');
@@ -680,6 +703,7 @@
 			}
 		});
 		updateCommandControls();
+		renderDroneCard();
 		renderFenceLayer();
 	}
 
@@ -690,22 +714,27 @@
 	/** Buttons work only for a selected, ONLINE drone and while no confirm box or point pick is open. */
 	function updateCommandControls() {
 		const entry = drones.get(selectedDroneId);
+		// Why the card's buttons are off as a whole, next to the drone's name; empty when they work.
+		let offlineReason = null;
+		let targetText = '';
 		if (!entry) {
-			commandTargetEl.textContent = 'İHA seçilmedi (haritada veya listede bir İHA\'ya tıklayın)';
-		} else if (entry.state.linkStatus === 'ONLINE') {
-			commandTargetEl.textContent = isOnGround(entry.state)
-				? `${label(selectedDroneId)} · ${ON_GROUND_REASON}`
-				: label(selectedDroneId);
-		} else {
+			offlineReason = 'İHA seçilmedi';
+		} else if (entry.state.linkStatus !== 'ONLINE') {
 			const link = LINK_LABELS[entry.state.linkStatus] ?? entry.state.linkStatus;
-			commandTargetEl.textContent = `${label(selectedDroneId)} · ${link}, komut gönderilemez`;
+			offlineReason = `${link}, komut gönderilemez`;
+			targetText = offlineReason;
+		} else if (isOnGround(entry.state)) {
+			targetText = ON_GROUND_REASON;
 		}
+		commandTargetEl.textContent = targetText;
+		commandTargetEl.hidden = targetText === '';
 		const online = isOnline(selectedDroneId);
 		commandButtons.forEach((button) => {
 			const reason = online ? blockReason(selectedDroneId, button.dataset.command) : null;
 			button.disabled = !online || pendingCommand !== null || reason !== null;
-			// Shown on hover; the on-ground reason is also in the target line above the buttons.
-			button.title = reason ?? '';
+			// A disabled button says why on hover; an enabled one gives its full name.
+			const pendingReason = pendingCommand !== null ? 'Önce bekleyen komutu gönderin veya vazgeçin' : null;
+			button.title = reason ?? offlineReason ?? pendingReason ?? button.dataset.title ?? '';
 			button.classList.toggle('grounded', reason !== null);
 			if (button.dataset.command === 'TAKEOFF') {
 				takeoffAltEl.disabled = button.disabled;
@@ -784,10 +813,15 @@
 		return Math.round(alt);
 	}
 
-	/** Keeps the altitude in the takeoff button's label in step with the box. */
+	/** Keeps the altitude in the takeoff button's tooltip in step with the box next to it. */
 	function updateTakeoffButtonLabel() {
 		const alt = takeoffAltitude();
-		takeoffButtonEl.textContent = alt === null ? 'Havalan' : `Havalan (${alt} m)`;
+		takeoffButtonEl.dataset.title = alt === null
+			? `Havalan (irtifa ${TAKEOFF_MIN_ALT_M}-${TAKEOFF_MAX_ALT_M} m olmalı)`
+			: `Havalan (${alt} m)`;
+		if (!takeoffButtonEl.disabled) {
+			takeoffButtonEl.title = takeoffButtonEl.dataset.title;
+		}
 	}
 
 	function onCommandButton(type) {
@@ -1133,72 +1167,23 @@
 		return element;
 	}
 
-	// --- Simulation ------------------------------------------------------------------
-
-	function addTestPageLink() {
-		const control = L.control({ position: 'topleft' });
-		control.onAdd = () => {
-			const link = L.DomUtil.create('a', 'test-page-link');
-			link.href = 'test.html';
-			link.textContent = 'Test sayfası';
-			link.title = 'Simülasyon arızalarını tetikleme sayfası';
-			return link;
-		};
-		control.addTo(map);
-	}
-
 	// --- Alarms ------------------------------------------------------------------
+	//
+	// The full list is in the "Alarmlar" drawer; the first ALARM_STACK_SIZE are also stacked as
+	// compact cards at the top right of the map, the rest as "+N". The top bar's badge counts them.
 
-	const alarmPanel = L.control({ position: 'bottomright' });
-	let alarmPanelEl;
-	let alarmListEl;
-	let alarmCountEl;
-	let alarmToggleEl;
+	const ALARM_STACK_SIZE = 3;
+	const alarmListEl = document.querySelector('.alarm-list');
+	const alarmStackEl = document.querySelector('.alarm-stack');
+	const alarmBadgeEl = document.querySelector('.alarm-badge');
+	const alarmBadgeCountEl = alarmBadgeEl.querySelector('.alarm-badge-count');
+	const railAlarmBadgeEl = document.querySelector('.rail-button[data-drawer="alarms"] .rail-badge');
 	/** Events received while the alarm list is loading; applied after it so none is lost. */
 	let pendingAlarmEvents = null;
 	let alarmLoadId = 0;
 
-	alarmPanel.onAdd = () => {
-		alarmPanelEl = L.DomUtil.create('div', 'alarm-panel');
-		alarmPanelEl.innerHTML = `
-			<div class="alarm-header">
-				<h2>Alarmlar</h2>
-				<span class="alarm-count" hidden></span>
-				<button type="button" class="alarm-toggle" aria-expanded="true"></button>
-			</div>
-			<ul class="alarm-list"><li class="empty">Aktif alarm yok</li></ul>`;
-		L.DomEvent.disableClickPropagation(alarmPanelEl);
-		L.DomEvent.disableScrollPropagation(alarmPanelEl);
-		alarmListEl = alarmPanelEl.querySelector('.alarm-list');
-		alarmCountEl = alarmPanelEl.querySelector('.alarm-count');
-		alarmToggleEl = alarmPanelEl.querySelector('.alarm-toggle');
-		alarmToggleEl.addEventListener('click', () => {
-			setAlarmPanelCollapsed(!alarmPanelEl.classList.contains('collapsed'));
-		});
-		setAlarmPanelCollapsed(readAlarmPanelCollapsed());
-		return alarmPanelEl;
-	};
-	alarmPanel.addTo(map);
-
-	function setAlarmPanelCollapsed(collapsed) {
-		alarmPanelEl.classList.toggle('collapsed', collapsed);
-		alarmToggleEl.textContent = collapsed ? '+' : '−';
-		alarmToggleEl.title = collapsed ? 'Genişlet' : 'Küçült';
-		alarmToggleEl.setAttribute('aria-expanded', String(!collapsed));
-		try {
-			localStorage.setItem(ALARM_PANEL_COLLAPSED_KEY, collapsed ? '1' : '0');
-		} catch {
-			// Storage may be unavailable (private mode, blocked site data); the panel works without it.
-		}
-	}
-
-	function readAlarmPanelCollapsed() {
-		try {
-			return localStorage.getItem(ALARM_PANEL_COLLAPSED_KEY) === '1';
-		} catch {
-			return false;
-		}
-	}
+	// The stack repeats the drawer's top; hidden while the drawer shows the whole list.
+	Layout.onChange((drawer) => document.body.classList.toggle('alarms-open', drawer === 'alarms'));
 
 	/**
 	 * Replaces the alarm list with the server's active alarms. Events arriving in
@@ -1281,29 +1266,53 @@
 		if (sorted.length === 0) {
 			alarmListEl.innerHTML = '<li class="empty">Aktif alarm yok</li>';
 		} else {
-			alarmListEl.replaceChildren(...sorted.map(createAlarmItem));
+			alarmListEl.replaceChildren(...sorted.map((alarm) => createAlarmItem(alarm, false)));
 		}
 
-		alarmCountEl.hidden = sorted.length === 0;
-		alarmCountEl.textContent = sorted.length;
+		const stacked = sorted.slice(0, ALARM_STACK_SIZE).map((alarm) => createAlarmItem(alarm, true));
+		const rest = sorted.length - stacked.length;
+		if (rest > 0) {
+			const more = document.createElement('button');
+			more.type = 'button';
+			more.className = 'alarm-more';
+			more.textContent = `+${rest} alarm daha`;
+			more.title = 'Tüm alarmlar';
+			more.addEventListener('click', () => Layout.open('alarms'));
+			stacked.push(more);
+		}
+		alarmStackEl.replaceChildren(...stacked);
+		alarmStackEl.hidden = sorted.length === 0;
+
 		const hasCritical = sorted.some((alarm) => alarm.severity === 'CRITICAL');
-		alarmCountEl.classList.toggle('has-critical', hasCritical);
-		alarmCountEl.classList.toggle('has-warning', !hasCritical && sorted.length > 0);
+		[alarmBadgeEl, railAlarmBadgeEl].forEach((element) => {
+			element.classList.toggle('has-critical', hasCritical);
+			element.classList.toggle('has-warning', !hasCritical && sorted.length > 0);
+		});
+		alarmBadgeCountEl.textContent = sorted.length;
+		alarmBadgeEl.title = sorted.length === 0 ? 'Aktif alarm yok' : `${sorted.length} aktif alarm`;
+		railAlarmBadgeEl.hidden = sorted.length === 0;
+		railAlarmBadgeEl.textContent = sorted.length;
 	}
 
-	function createAlarmItem(alarm) {
-		const item = document.createElement('li');
-		item.className = `alarm-item severity-${alarm.severity.toLowerCase()}`;
+	/** One alarm of the drawer, or (compact) of the stack at the top right. */
+	function createAlarmItem(alarm, compact) {
+		const item = document.createElement(compact ? 'div' : 'li');
+		item.className = `alarm-item severity-${alarm.severity.toLowerCase()}${compact ? ' compact' : ''}`;
 		item.classList.toggle('blink', alarm.severity === 'CRITICAL' && !alarm.acknowledged);
 		item.dataset.raisedAt = alarm.raisedAt;
-		item.innerHTML = '<span class="alarm-title" title="İHA\'ya git"></span><span class="alarm-severity"></span>'
+		item.innerHTML = '<span class="alarm-title" title="İHA\'yı seç ve git"></span><span class="alarm-severity"></span>'
 			+ '<span class="alarm-message"></span><span class="alarm-duration"></span><span class="alarm-action"></span>';
 
 		const title = item.querySelector('.alarm-title');
 		title.textContent = `${label(alarm.droneId)} · ${ALARM_TYPE_LABELS[alarm.type] ?? alarm.type}`;
-		title.addEventListener('click', () => focusDrone(alarm.droneId));
+		title.addEventListener('click', () => {
+			selectDrone(alarm.droneId);
+			focusDrone(alarm.droneId);
+		});
 		item.querySelector('.alarm-severity').textContent = ALARM_SEVERITY_LABELS[alarm.severity] ?? alarm.severity;
-		item.querySelector('.alarm-message').textContent = alarm.message;
+		const message = item.querySelector('.alarm-message');
+		message.textContent = alarm.message;
+		message.title = alarm.message;
 		updateAlarmDuration(item);
 
 		const action = item.querySelector('.alarm-action');
@@ -1326,7 +1335,7 @@
 	}
 
 	function updateAlarmDurations() {
-		alarmListEl.querySelectorAll('.alarm-item').forEach(updateAlarmDuration);
+		document.querySelectorAll('.alarm-item').forEach(updateAlarmDuration);
 	}
 
 	function acknowledgeAlarm(alarmId, button) {
@@ -1506,7 +1515,7 @@
 		.then((response) => (response.ok ? response.json() : null))
 		.then((status) => {
 			if (status?.enabled) {
-				addTestPageLink();
+				Layout.setSimulation(true);
 			}
 		})
 		.catch((error) => console.error('Simülasyon durumu alınamadı:', error));

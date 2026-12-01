@@ -1,61 +1,73 @@
 /*
- * Test page (test.html). Colors and the connection indicator come from map.css,
- * which is loaded first.
+ * Test page (test.html). Tokens (colors, font, radii), the connection indicator,
+ * the SİMÜLASYON tag and the base look of buttons and fields come from map.css,
+ * which is loaded first; the theme is the map's (theme.js).
  */
 
 body.test-page {
 	height: auto;
 	min-height: 100%;
-	background: #f6f8fa;
 	font-size: 14px;
 }
 
 .test-header {
+	position: sticky;
+	top: 0;
+	z-index: 10;
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
 	gap: 8px 16px;
-	padding: 12px 16px;
-	border-bottom: 1px solid #e3e6ea;
-	background: #fff;
+	min-height: var(--topbar-h);
+	padding: 8px 16px;
+	border-bottom: 1px solid var(--border);
+	background: var(--surface-solid);
 }
 
 .test-header h1 {
 	margin: 0;
-	margin-right: auto;
-	font-size: 18px;
+	color: var(--muted);
+	font-size: 14px;
+	font-weight: 500;
 }
 
-/* map.css gives the indicator a bottom border for the panel; not needed here. */
-.test-header .connection {
-	margin: 0;
-	padding: 0;
-	border: none;
+/* The connection and the back link go to the right. */
+.test-header .sim-tag {
+	margin-right: auto;
 }
 
 .back-link {
-	color: var(--accent);
+	display: inline-flex;
+	align-items: center;
+	min-height: 32px;
+	padding: 0 12px;
+	border: 1px solid var(--border-strong);
+	border-radius: var(--radius);
+	background: var(--surface-2);
+	color: var(--text);
+	font-size: 12px;
 	font-weight: 600;
 	text-decoration: none;
 }
 
 .back-link:hover {
-	text-decoration: underline;
+	background: var(--surface-hover);
 }
 
 main {
 	max-width: 1200px;
 	margin: 0 auto;
-	padding: 16px;
+	padding: 24px 16px;
 }
 
 section + section {
-	margin-top: 24px;
+	margin-top: 32px;
 }
 
 h2 {
-	margin: 0 0 4px;
+	margin: 0 0 8px;
 	font-size: 15px;
+	font-weight: 600;
 }
 
 .hint {
@@ -73,9 +85,10 @@ h2 {
 
 .table-wrap {
 	overflow-x: auto;
-	border: 1px solid #e3e6ea;
-	border-radius: 6px;
-	background: #fff;
+	border: 1px solid var(--border);
+	border-radius: var(--radius-lg);
+	background: var(--surface-solid);
+	box-shadow: var(--shadow-sm);
 }
 
 table {
@@ -85,18 +98,20 @@ table {
 
 th,
 td {
-	padding: 6px 10px;
-	border-bottom: 1px solid #eef1f4;
+	padding: 8px 12px;
+	border-bottom: 1px solid var(--border);
 	text-align: left;
 	vertical-align: middle;
 	white-space: nowrap;
 }
 
 thead th {
-	background: #f6f8fa;
+	background: var(--surface-2);
 	color: var(--muted);
-	font-size: 12px;
+	font-size: 11px;
 	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
 }
 
 tbody tr:last-child th,
@@ -109,6 +124,10 @@ tbody tr:last-child td {
 	font-variant-numeric: tabular-nums;
 }
 
+td {
+	font-variant-numeric: tabular-nums;
+}
+
 tr.empty td {
 	color: var(--muted);
 }
@@ -117,15 +136,10 @@ tr.empty td {
 
 .fleet-table .dot {
 	display: inline-block;
-	width: 9px;
-	height: 9px;
-	border-radius: 50%;
-	background: var(--stale);
+	margin-right: 6px;
 	vertical-align: middle;
 }
 
-.fleet-table tr.status-online .dot { background: var(--online); }
-.fleet-table tr.status-lost .dot { background: var(--lost); }
 .fleet-table tr.status-stale td,
 .fleet-table tr.status-lost td { color: var(--muted); }
 
@@ -133,40 +147,22 @@ tr.empty td {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 4px;
+	gap: 6px;
 }
 
-.faults button,
-.faults select {
-	padding: 3px 8px;
-	border: 1px solid #c9ced4;
-	border-radius: 4px;
-	background: #fff;
-	color: var(--text);
-	font: inherit;
+.test-page .faults button,
+.test-page .faults select {
+	min-height: 28px;
+	padding: 2px 10px;
 	font-size: 12px;
-}
-
-.faults button {
-	cursor: pointer;
-}
-
-.faults button:hover:not(:disabled) {
-	background: #eef1f4;
-}
-
-.faults button:disabled,
-.faults select:disabled {
-	cursor: default;
-	opacity: 0.5;
 }
 
 .faults .link-drop {
 	display: inline-flex;
-	gap: 2px;
+	gap: 4px;
 }
 
-.faults .reset {
+.test-page .faults .reset {
 	border-color: var(--accent);
 	color: var(--accent);
 }
@@ -184,21 +180,27 @@ tr.empty td {
 
 .status-badge {
 	display: inline-block;
-	padding: 0 6px;
-	border-radius: 3px;
-	background: var(--pending-bg);
+	padding: 0 8px;
+	border-radius: 6px;
+	background: var(--surface-2);
 	color: var(--muted);
 	font-size: 12px;
 	font-weight: 600;
-	line-height: 18px;
+	line-height: 20px;
 }
 
 .command-accepted .status-badge {
-	background: var(--accepted-bg);
+	background: var(--online-soft);
 	color: var(--online);
 }
 
 .command-failed .status-badge {
-	background: var(--failed-bg);
+	background: var(--lost-soft);
 	color: var(--critical);
+}
+
+@media (max-width: 720px) {
+	.test-header h1 {
+		display: none;
+	}
 }

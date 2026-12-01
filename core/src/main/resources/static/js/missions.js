@@ -106,7 +106,8 @@ window.OtonomMissions = (() => {
 	 * hooks.onCommand(command): the CommandDto of an assignment, for map.js's toasts.
 	 * hooks.selectedDroneId(): the drone selected on the map, or null ("Seçili İHA'nın yanına taşı").
 	 * hooks.onLaunch(launch): every step of a mission launch (MissionLaunchDto), for map.js's toasts.
-	 * hooks.obscuredRightPx(): how much of the map's right edge the panel covers, kept free when fitting.
+	 * hooks.obscuredRightPx(), hooks.obscuredLeftPx(): how much of the map's right and left edges the
+	 * panels over it cover, kept free when fitting.
 	 */
 	function attach(map, sectionEl, hooks) {
 		const editLayer = L.layerGroup().addTo(map);
@@ -487,14 +488,20 @@ window.OtonomMissions = (() => {
 			});
 		}
 
+		/** The drone's launch while it runs or shortly after it failed, or null. */
+		function shownLaunch(droneId) {
+			const launch = launches.get(droneId);
+			return launch && (ACTIVE_LAUNCH.has(launch.status) || (launch.status === 'FAILED'
+				&& Date.now() - Date.parse(launch.updatedAt) < FAILED_LAUNCH_POPUP_MS)) ? launch : null;
+		}
+
 		/**
 		 * ['Görev', 'Artı (3/12)'] for the drone's popup, or null without an assigned mission. While
 		 * a launch runs: ['Görev', 'Şafak Operasyonu - Kalkıyor...'].
 		 */
 		function popupRow(state) {
-			const launch = launches.get(state.droneId);
-			if (launch && (ACTIVE_LAUNCH.has(launch.status) || (launch.status === 'FAILED'
-				&& Date.now() - Date.parse(launch.updatedAt) < FAILED_LAUNCH_POPUP_MS))) {
+			const launch = shownLaunch(state.droneId);
+			if (launch) {
 				return ['Görev', `${launch.missionName} - ${launchLabel(launch.status)}`];
 			}
 			const assignment = assignments.get(state.droneId);
@@ -505,6 +512,25 @@ window.OtonomMissions = (() => {
 			const seq = state.status?.missionSeq;
 			const current = seq != null && seq >= 1 && seq <= count ? seq : assignment.lastSeq;
 			return ['Görev', `${assignment.missionName} (${current ?? '–'}/${count})`];
+		}
+
+		/**
+		 * The same as popupRow, with the progress as a fraction (0-1) for the selected drone's card:
+		 * { text, progress } (progress null while unknown or during a launch), or null.
+		 */
+		function progress(state) {
+			const row = popupRow(state);
+			if (!row) {
+				return null;
+			}
+			const assignment = assignments.get(state.droneId);
+			if (!assignment || shownLaunch(state.droneId)) {
+				return { text: row[1], progress: null };
+			}
+			const count = assignment.waypointCount;
+			const seq = state.status?.missionSeq;
+			const current = seq != null && seq >= 1 && seq <= count ? seq : assignment.lastSeq;
+			return { text: row[1], progress: current != null && count > 0 ? current / count : null };
 		}
 
 		// --- Editor --------------------------------------------------------------------
@@ -552,11 +578,14 @@ window.OtonomMissions = (() => {
 			}
 		}
 
-		/** Fits the view to the mission (and extra points), clear of the right panel. */
+		/** Fits the view to the mission (and extra points), clear of the drawer and the panels over the map. */
 		function fitMission(extra = []) {
 			const bounds = Logic.boundsOf(editor.waypoints, extra);
 			if (bounds) {
-				map.fitBounds(bounds, Logic.fitOptions(hooks.obscuredRightPx()));
+				const options = Logic.fitOptions(hooks.obscuredRightPx());
+				const left = hooks.obscuredLeftPx?.() ?? 0;
+				options.paddingTopLeft = [options.paddingTopLeft[0] + left, options.paddingTopLeft[1]];
+				map.fitBounds(bounds, options);
 			}
 		}
 
@@ -1314,6 +1343,7 @@ window.OtonomMissions = (() => {
 			load,
 			setChanged,
 			popupRow,
+			progress,
 			launchLabel,
 			isEditing: () => editor !== null,
 			/** The drone list or the drones' link changed: refresh the assign list. */

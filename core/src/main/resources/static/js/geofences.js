@@ -120,10 +120,13 @@ window.OtonomGeofences = (() => {
 	 * hooks.isMapBusy(): true while map.js uses map clicks (GOTO target), so a click
 	 * on a zone does not open its panel then. hooks.onDrawStart(): called when
 	 * drawing starts, so map.js can cancel a pending command.
+	 * hooks.controlEl: the element the drawing control and the zone list go into (the "Bölgeler" drawer).
+	 * hooks.obscuredLeftPx(): how much of the map's left edge the drawer covers, kept free when fitting.
 	 */
 	function attach(map, hooks = {}) {
 		const isMapBusy = hooks.isMapBusy ?? (() => false);
 		const onDrawStart = hooks.onDrawStart ?? (() => {});
+		const obscuredLeftPx = hooks.obscuredLeftPx ?? (() => 0);
 
 		const pane = map.createPane('geofences');
 		// Below the trails and markers (overlay pane 400, marker pane 600).
@@ -162,6 +165,71 @@ window.OtonomGeofences = (() => {
 				zones.set(feature.properties.id, { feature, polygon });
 			});
 			refreshZonePanel();
+			renderZoneList();
+		}
+
+		// --- Zone list (drawer) -----------------------------------------------------------
+
+		const KIND_ORDER = { TEMPORARY: 0, MISSION: 1, PERMANENT: 2 };
+
+		/** Effective zones first, then the operator's zones before the permanent ones, then by name. */
+		function compareZones(a, b) {
+			const pa = a.feature.properties;
+			const pb = b.feature.properties;
+			return (Number(Boolean(pb.effective)) - Number(Boolean(pa.effective)))
+				|| ((KIND_ORDER[pa.kind] ?? 3) - (KIND_ORDER[pb.kind] ?? 3))
+				|| String(pa.name).localeCompare(String(pb.name), 'tr');
+		}
+
+		function renderZoneList() {
+			const sorted = [...zones.values()].sort(compareZones);
+			const effectiveCount = sorted.filter((z) => z.feature.properties.effective).length;
+			zoneSummaryEl.textContent = sorted.length === 0 ? '' : `${sorted.length} bölge · ${effectiveCount} etkin`;
+			if (sorted.length === 0) {
+				zoneListEl.innerHTML = '<li class="empty">Yasak bölge yok</li>';
+				return;
+			}
+			zoneListEl.replaceChildren(...sorted.map(({ feature }) => {
+				const { id, name, kind, effective } = feature.properties;
+				const item = document.createElement('li');
+				item.className = `zone-item${effective ? '' : ' passive'}`;
+				item.tabIndex = 0;
+				item.title = zoneState(feature.properties);
+				const dot = document.createElement('span');
+				dot.className = 'zone-dot';
+				dot.style.background = effective ? (KIND_COLORS[kind] ?? KIND_COLORS.TEMPORARY) : INEFFECTIVE_STYLE.color;
+				const text = document.createElement('span');
+				text.className = 'zone-name';
+				text.textContent = kind === 'PERMANENT' ? `\u{1F512} ${name}` : name;
+				const meta = document.createElement('span');
+				meta.className = 'zone-meta';
+				meta.textContent = `${KIND_LABELS[kind] ?? kind} · ${effective ? 'Etkin' : 'Pasif'}`;
+				item.append(dot, text, meta);
+				item.addEventListener('click', () => focusZone(id));
+				item.addEventListener('keydown', (event) => {
+					if (event.key === 'Enter') {
+						focusZone(id);
+					}
+				});
+				return item;
+			}));
+		}
+
+		/** Fits the map to the zone, clear of the drawer, and opens its panel unless the map is busy. */
+		function focusZone(id) {
+			const zone = zones.get(id);
+			if (!zone) {
+				return;
+			}
+			const bounds = zone.polygon.getBounds();
+			map.fitBounds(bounds, {
+				paddingTopLeft: [obscuredLeftPx() + 40, 40],
+				paddingBottomRight: [40, 40],
+				maxZoom: 15,
+			});
+			if (!drawing && !isMapBusy()) {
+				openZonePanel(id, bounds.getCenter());
+			}
 		}
 
 		function createPolygon(feature) {
@@ -336,7 +404,8 @@ window.OtonomGeofences = (() => {
 
 		// --- Drawing control -----------------------------------------------------------
 
-		const control = L.control({ position: 'topleft' });
+		let zoneListEl;
+		let zoneSummaryEl;
 		let drawButtonEl;
 		let drawHintEl;
 		let drawFormEl;
@@ -347,8 +416,9 @@ window.OtonomGeofences = (() => {
 		let saveButtonEl;
 		let drawErrorEl;
 
-		control.onAdd = () => {
-			const container = L.DomUtil.create('div', 'geofence-control');
+		{
+			const container = document.createElement('div');
+			container.className = 'geofence-control';
 			container.innerHTML = `
 				<button type="button" class="geofence-draw">Yasak bölge çiz</button>
 				<div class="geofence-hint" hidden></div>
@@ -375,9 +445,11 @@ window.OtonomGeofences = (() => {
 						<button type="button" class="geofence-cancel">Vazgeç</button>
 					</div>
 					<div class="geofence-error" hidden></div>
-				</form>`;
-			L.DomEvent.disableClickPropagation(container);
-			L.DomEvent.disableScrollPropagation(container);
+				</form>
+				<div class="zone-summary"></div>
+				<ul class="zone-list"><li class="empty">Yasak bölge yok</li></ul>`;
+			zoneListEl = container.querySelector('.zone-list');
+			zoneSummaryEl = container.querySelector('.zone-summary');
 			drawButtonEl = container.querySelector('.geofence-draw');
 			drawHintEl = container.querySelector('.geofence-hint');
 			drawFormEl = container.querySelector('.geofence-form');
@@ -397,9 +469,8 @@ window.OtonomGeofences = (() => {
 			nameInputEl.addEventListener('input', () => {
 				saveButtonEl.disabled = nameInputEl.value.trim() === '';
 			});
-			return container;
-		};
-		control.addTo(map);
+			(hooks.controlEl ?? map.getContainer()).append(container);
+		}
 
 		// --- Drawing -------------------------------------------------------------------
 
