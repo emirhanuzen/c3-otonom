@@ -4,6 +4,9 @@ Logs the terrain data status of every aircraft (telemetry terrain.terrainStatus)
 OK is logged at INFO, PENDING and UNAVAILABLE as a warning: without terrain data the autopilot
 cannot follow the ground and altitudes above the terrain mean nothing. An aircraft just heard
 from has sent no TERRAIN_REPORT yet, so UNAVAILABLE is only reported once it lasted grace_s.
+
+With onboard_terrain False (ADAPTER_ONBOARD_TERRAIN=false) the adapter turns the terrain database off
+itself, so UNAVAILABLE is expected: it is logged once at INFO, without waiting for the grace time.
 """
 
 import logging
@@ -17,8 +20,9 @@ GRACE_S = 10
 
 
 class TerrainWatch:
-    def __init__(self, grace_s=GRACE_S, monotonic=time.monotonic):
+    def __init__(self, grace_s=GRACE_S, monotonic=time.monotonic, onboard_terrain=True):
         self._grace_s = grace_s
+        self._onboard_terrain = onboard_terrain
         self._monotonic = monotonic
         self._logged = {}       # drone_id -> the status last logged
         self._first_seen = {}   # drone_id -> monotonic time of its first update
@@ -29,10 +33,14 @@ class TerrainWatch:
         first = self._first_seen.setdefault(drone_id, now)
         if self._logged.get(drone_id) == status:
             return
-        if status == TERRAIN_UNAVAILABLE and drone_id not in self._logged and now - first < self._grace_s:
+        if (status == TERRAIN_UNAVAILABLE and self._onboard_terrain and drone_id not in self._logged
+                and now - first < self._grace_s):
             return
         self._logged[drone_id] = status
-        if status == TERRAIN_OK:
+        if status == TERRAIN_UNAVAILABLE and not self._onboard_terrain:
+            log.info("Aircraft %d: onboard terrain is off (ADAPTER_ONBOARD_TERRAIN=false); the core uses "
+                     "altitudes above home", drone_id)
+        elif status == TERRAIN_OK:
             log.info("Aircraft %d: terrain data available (TERRAIN_REPORT, no pending blocks)", drone_id)
         elif status == TERRAIN_UNAVAILABLE:
             log.warning("Aircraft %d: no TERRAIN_REPORT; terrain following is off or the autopilot has no "

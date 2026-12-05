@@ -5,8 +5,8 @@ Everything runs in the main loop's thread, the only one that touches the
 pymavlink connections:
   - handle_message() is called with every command taken from RabbitMQ;
   - on_mavlink() is called by MavlinkReader.poll() with every COMMAND_ACK,
-    PARAM_VALUE, STATUSTEXT, MISSION_REQUEST(_INT), MISSION_ACK and MISSION_CURRENT
-    an autopilot sends;
+    PARAM_VALUE, STATUSTEXT, MISSION_REQUEST(_INT), MISSION_ACK, MISSION_CURRENT,
+    MISSION_COUNT and MISSION_ITEM(_INT) an autopilot sends;
   - tick() is called once per loop to detect timeouts.
 
 A command is sent on the same connection the aircraft is read from, and its
@@ -62,9 +62,17 @@ PARAM_TAKEOFF_ALT = "TKOFF_ALT"              # metres
 # Navigation of ROUTE / MISSION_UPLOAD (optional params wpRadius, l1Period).
 PARAM_WP_RADIUS = "WP_RADIUS"                # metres: a waypoint counts as reached within this
 PARAM_L1_PERIOD = "NAVL1_PERIOD"             # seconds: L1 controller period, smaller = tighter tracking
-# Terrain following, set once per aircraft when the adapter first hears it (setup_terrain).
+# Terrain following, set once per aircraft when the adapter first hears it (setup_terrain):
+# both 1 with onboard_terrain, both 0 without (see Config.onboard_terrain).
 PARAM_TERRAIN_ENABLE = "TERRAIN_ENABLE"
 PARAM_TERRAIN_FOLLOW = "TERRAIN_FOLLOW"
+# RTL with a landing sequence, set once per aircraft (setup_rtl_autoland). LAND leaves a mission with
+# a DO_LAND_START on the aircraft, and ArduPlane refuses to arm with one while RTL_AUTOLAND is 0
+# ("PreArm: DO_LAND_START set and RTL_AUTOLAND disabled"), so the next TAKEOFF would fail.
+# 1 = fly home first, then the landing sequence of the mission's DO_LAND_START; a mission without
+# a DO_LAND_START (ROUTE, MISSION_UPLOAD) keeps the plain RTL: circle above home.
+PARAM_RTL_AUTOLAND = "RTL_AUTOLAND"
+RTL_AUTOLAND_HOME_THEN_LAND = 1
 # Battery failsafe, set once per aircraft when the adapter first hears it (setup_battery):
 # both the low and the critical failsafe return home (ArduPlane BATT_FS_*_ACT 1 = RTL). ArduPilot
 # has no percentage thresholds, so the remaining-capacity ones (mAh) are set from BATT_CAPACITY to
@@ -110,6 +118,15 @@ BATTERY_RESET_PERCENT = 100
 BATTERY_RESET_NOT_SUPPORTED = "battery reset not supported"
 # LAND: item 1 of the landing mission is the DO_LAND_START.
 LAND_START_SEQ = 1
+# TAKEOFF clears a mission on board that contains this (the landing LAND left behind), and without
+# onboard terrain also one with an item in a terrain frame (ArduPlane refuses to arm with it while
+# TERRAIN_ENABLE=0: "PreArm: terrain disabled"); any other mission stays. The detail of such a
+# TAKEOFF starts with "<kind> mission cleared, " (MISSION_CLEARED).
+LANDING_MARKER = mavlink.MAV_CMD_DO_LAND_START
+TERRAIN_FRAMES = frozenset({mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT, mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT_INT})
+MISSION_KIND_LANDING = "landing"
+MISSION_KIND_TERRAIN = "terrain"
+MISSION_CLEARED = "{kind} mission cleared"
 LOW_RTL_ALTITUDE_CM = 2000
 NORMAL_RTL_ALTITUDE_CM = 10000
 
@@ -147,7 +164,8 @@ def _utcnow():
 
 class CommandExecutor:
     def __init__(self, reader, reply_timeout_s=REPLY_TIMEOUT_S, max_age_s=MAX_COMMAND_AGE_S,
-                 monotonic=time.monotonic, utcnow=_utcnow, setup_terrain=False, setup_battery=False):
+                 monotonic=time.monotonic, utcnow=_utcnow, setup_terrain=False, setup_battery=False,
+                 onboard_terrain=True, setup_rtl_autoland=False):
         self.reader = reader
         self.reply_timeout_s = reply_timeout_s
         self.max_age = timedelta(seconds=max_age_s)
@@ -159,12 +177,16 @@ class CommandExecutor:
         self._gps_param = {}               # drone_id -> PARAM_GPS_ENABLE or PARAM_GPS_DISABLE
         self._link_drop_until = {}         # drone_id -> monotonic time the telemetry drop ends
         self._prearm = defaultdict(lambda: deque(maxlen=PREARM_MEMORY))  # drone_id -> (monotonic, text)
-        # setup_terrain: TERRAIN_ENABLE=1 and TERRAIN_FOLLOW=1 on every aircraft once, when first heard.
-        self._setup_terrain = setup_terrain
-        self._terrain_setup_done = set()   # drone ids whose setup has started
-        # setup_battery: the battery failsafe (BATT_FS_*) on every aircraft once, after the terrain setup.
-        self._setup_battery = setup_battery
-        self._battery_setup_done = set()
+        # Adapter tasks run once on every aircraft when it is first heard, in this order:
+        # setup_terrain: TERRAIN_ENABLE and TERRAIN_FOLLOW (1 with onboard_terrain, else 0);
+        # setup_rtl_autoland: RTL_AUTOLAND=1; setup_battery: the battery failsafe (BATT_FS_*).
+        self._onboard_terrain = onboard_terrain
+        self._setups = [(label, steps) for enabled, label, steps in (
+            (setup_terrain, "Terrain setup", self._terrain_setup),
+            (setup_rtl_autoland, "RTL autoland setup", self._rtl_autoland_setup),
+            (setup_battery, "Battery failsafe setup", self._battery_setup),
+        ) if enabled]
+        self._next_setup = defaultdict(int)  # drone_id -> index in _setups of its next setup
 
     # --- Called from the main loop ----------------------------------------------
     def handle_message(self, body):
@@ -204,7 +226,7 @@ class CommandExecutor:
                 else:
                     self._finish_run(run, CommandStatus.TIMEOUT,
                                      f"no {run.wait.description} within {self.reply_timeout_s:g} s")
-        if self._setup_terrain or self._setup_battery:
+        if self._setups:
             self._start_setups()
         for drone_id in list(self._queues):
             self._start_next(drone_id)
@@ -272,32 +294,39 @@ class CommandExecutor:
             return
         self._finish_command(run.command, status, detail)
 
-    # --- Terrain setup -----------------------------------------------------------
+    # --- Setups (adapter tasks, no result) ------------------------------------------
     def _start_setups(self):
-        """Start the next setup (terrain, then battery failsafe) of every aircraft heard from that is not busy."""
+        """Start the next setup of every aircraft heard from that is not busy."""
         for drone_id in sorted(getattr(self.reader, "fleet", {})):
-            if (drone_id in self._running or self._queues.get(drone_id)
+            index = self._next_setup[drone_id]
+            if (index >= len(self._setups) or drone_id in self._running or self._queues.get(drone_id)
                     or self.reader.connection_for(drone_id) is None):
                 continue
-            if self._setup_terrain and drone_id not in self._terrain_setup_done:
-                self._terrain_setup_done.add(drone_id)
-                run = _Run(None, self._terrain_setup(drone_id), internal=(drone_id, "Terrain setup"))
-            elif self._setup_battery and drone_id not in self._battery_setup_done:
-                self._battery_setup_done.add(drone_id)
-                run = _Run(None, self._battery_setup(drone_id), internal=(drone_id, "Battery failsafe setup"))
-            else:
-                continue
+            self._next_setup[drone_id] = index + 1
+            label, steps = self._setups[index]
+            run = _Run(None, steps(drone_id), internal=(drone_id, label))
             self._running[drone_id] = run
             self._advance(run, None)
 
     def _terrain_setup(self, drone_id):
-        """TERRAIN_ENABLE=1, TERRAIN_FOLLOW=1, each checked with its PARAM_VALUE; a missing one is skipped."""
-        enable = yield from self._try_set_param(drone_id, PARAM_TERRAIN_ENABLE, 1)
-        follow = yield from self._try_set_param(drone_id, PARAM_TERRAIN_FOLLOW, 1)
+        """TERRAIN_ENABLE and TERRAIN_FOLLOW, 1 with onboard terrain and 0 without, each checked with its
+        PARAM_VALUE; a missing one is skipped."""
+        value = 1 if self._onboard_terrain else 0
+        enable = yield from self._try_set_param(drone_id, PARAM_TERRAIN_ENABLE, value)
+        follow = yield from self._try_set_param(drone_id, PARAM_TERRAIN_FOLLOW, value)
         detail = f"{enable}, {follow}"
         if "skipped" in detail:
-            # Logged as a warning: the aircraft will not follow the terrain.
+            # Logged as a warning: on, the aircraft will not follow the terrain; off, a terrain
+            # database left enabled may keep it waiting for terrain data before arming.
             raise _Outcome(CommandStatus.FAILED, detail)
+        return detail
+
+    def _rtl_autoland_setup(self, drone_id):
+        """RTL_AUTOLAND=1 checked with its PARAM_VALUE; a missing or refused one is logged as a warning."""
+        detail = yield from self._try_set_param(drone_id, PARAM_RTL_AUTOLAND, RTL_AUTOLAND_HOME_THEN_LAND)
+        if "skipped" in detail:
+            # The landing mission LAND leaves behind would keep the aircraft from arming.
+            raise _Outcome(CommandStatus.FAILED, f"{detail}; a TAKEOFF after a LAND may be refused")
         return detail
 
     def _battery_setup(self, drone_id):
@@ -402,8 +431,10 @@ class CommandExecutor:
         return (yield self._await_ack(command))
 
     def _takeoff(self, drone_id, alt):
-        """TKOFF_ALT, then mode TAKEOFF, then arm: ArduPlane takes off as soon as it is armed."""
+        """A mission on board that would get in the way is cleared (_clear_blocking_mission), then
+        TKOFF_ALT, mode TAKEOFF and arm: ArduPlane takes off as soon as it is armed."""
         prearm_since = self._monotonic() - PREARM_WINDOW_S
+        cleared = yield from self._clear_blocking_mission(drone_id)
         altitude = yield from self._set_param(drone_id, PARAM_TAKEOFF_ALT, alt)
         yield from self._set_mode(drone_id, "TAKEOFF", PLANE_MODE_TAKEOFF)
         command = mavlink.MAV_CMD_COMPONENT_ARM_DISARM
@@ -419,7 +450,65 @@ class CommandExecutor:
             reasons = self._prearm_reasons(drone_id, prearm_since)
             detail += "; " + "; ".join(reasons or [PREARM_NO_REASON])
             raise _Outcome(CommandStatus.REJECTED, detail)
-        return f"{altitude}, mode TAKEOFF set, armed"
+        prefix = MISSION_CLEARED.format(kind=cleared) + ", " if cleared else ""
+        return f"{prefix}{altitude}, mode TAKEOFF set, armed"
+
+    def _clear_blocking_mission(self, drone_id):
+        """Clear the mission on board when it would get in the way; the kind cleared, or None.
+
+        - landing: it contains a DO_LAND_START. A LAND leaves [home, DO_LAND_START, approach, NAV_LAND]
+          on the aircraft. Kept after the next take-off, an RTL would land at home (RTL_AUTOLAND=1)
+          and a RESUME_MISSION would fly that landing again.
+        - terrain (only without onboard terrain): an item is in a terrain frame, e.g. a mission of an
+          earlier run with onboard terrain. ArduPlane needs the terrain database for it, and with
+          TERRAIN_ENABLE=0 it refuses to arm ("PreArm: terrain disabled"). With onboard terrain such a
+          mission is fine and stays.
+        Any other mission is left as it is: a mission put on board while on the ground (by a ground
+        station; the core uploads only in the air) must survive the take-off.
+
+        The mission is downloaded (MISSION_REQUEST_LIST, MISSION_COUNT, then MISSION_REQUEST_INT for
+        each item from 1, item 0 being home) until the first item that matches either rule; every
+        reply must come within the reply timeout. Then MISSION_CLEAR_ALL, checked with its MISSION_ACK.
+        """
+        conn = self._connection(drone_id)
+        conn.mav.mission_request_list_send(drone_id, AUTOPILOT, MISSION_TYPE_MISSION)
+        reply = yield _Await("MISSION_COUNT of the mission on board",
+                             lambda m: _is_mission(m, MISSION_TYPE_MISSION, "MISSION_COUNT", "MISSION_ACK"))
+        if reply.get_type() == "MISSION_ACK":
+            # ArduPilot denies the download while another upload is in progress.
+            raise _Outcome(CommandStatus.REJECTED, "reading the mission on board refused by the aircraft: "
+                                                   f"{_enum_name('MAV_MISSION_RESULT', reply.type)}")
+        kind = None
+        for seq in range(1, reply.count):
+            self._connection(drone_id).mav.mission_request_int_send(drone_id, AUTOPILOT, seq, MISSION_TYPE_MISSION)
+            item = yield _Await(f"mission item {seq} of {reply.count} on board",
+                                lambda m, seq=seq: (_is_mission(m, MISSION_TYPE_MISSION, "MISSION_ITEM_INT",
+                                                                "MISSION_ITEM") and m.seq == seq))
+            kind = self._blocking_kind(item)
+            if kind is not None:
+                break
+        if reply.count > 1:
+            # Ends the download (the autopilot keeps no state for it, so stopping early is fine).
+            self._connection(drone_id).mav.mission_ack_send(drone_id, AUTOPILOT, mavlink.MAV_MISSION_ACCEPTED,
+                                                            MISSION_TYPE_MISSION)
+        if kind is None:
+            return None
+        self._connection(drone_id).mav.mission_clear_all_send(drone_id, AUTOPILOT, MISSION_TYPE_MISSION)
+        ack = yield _Await(f"MISSION_ACK for the {kind} mission clear",
+                           lambda m: _is_mission(m, MISSION_TYPE_MISSION, "MISSION_ACK"))
+        if ack.type != mavlink.MAV_MISSION_ACCEPTED:
+            raise _Outcome(CommandStatus.REJECTED, f"clearing the {kind} mission refused by the aircraft: "
+                                                   f"{_enum_name('MAV_MISSION_RESULT', ack.type)}")
+        log.info("Drone %s: %s before the take-off", drone_id, MISSION_CLEARED.format(kind=kind))
+        return kind
+
+    def _blocking_kind(self, item):
+        """MISSION_KIND_LANDING / MISSION_KIND_TERRAIN when this item makes its mission one to clear, else None."""
+        if item.command == LANDING_MARKER:
+            return MISSION_KIND_LANDING
+        if not self._onboard_terrain and item.frame in TERRAIN_FRAMES:
+            return MISSION_KIND_TERRAIN
+        return None
 
     def _fence_upload(self, drone_id, version, action, polygons):
         """Replace the fence items, then FENCE_ACTION, the polygon bit of FENCE_TYPE and FENCE_ENABLE=1.

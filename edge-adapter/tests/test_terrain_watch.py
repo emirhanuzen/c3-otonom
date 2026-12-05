@@ -38,3 +38,14 @@ def test_pending_warns_ok_informs_and_repeats_are_quiet(caplog):
     terrain.update(2, "OK")
     assert [r.levelname for r in caplog.records] == ["WARNING", "INFO"]
     assert "pending > 0" in caplog.records[0].getMessage()
+
+
+def test_without_onboard_terrain_unavailable_is_expected_and_only_informed(caplog):
+    caplog.set_level(logging.INFO)
+    clock = Clock()
+    terrain = TerrainWatch(grace_s=10, monotonic=lambda: clock.now, onboard_terrain=False)
+    terrain.update(4, "UNAVAILABLE")
+    clock.now = 30
+    terrain.update(4, "UNAVAILABLE")
+    assert [r.levelname for r in caplog.records] == ["INFO"]
+    assert "ADAPTER_ONBOARD_TERRAIN=false" in caplog.text

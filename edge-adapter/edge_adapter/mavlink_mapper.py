@@ -10,8 +10,8 @@ import math
 
 from pymavlink import mavutil
 
-from edge_adapter.telemetry import (TERRAIN_OK, TERRAIN_PENDING, Attitude, Battery, DroneTelemetry, Gps, Home,
-                                    Navigation, Position, Status, Terrain, Velocity)
+from edge_adapter.telemetry import (TERRAIN_OK, TERRAIN_PENDING, TERRAIN_UNAVAILABLE, Attitude, Battery,
+                                    DroneTelemetry, Gps, Home, Navigation, Position, Status, Terrain, Velocity)
 
 # MAVLink uses these values to say "unknown" in some fields.
 UINT8_UNKNOWN = 255
@@ -40,11 +40,16 @@ def _terrain(msg):
 
     Without the message the status is UNAVAILABLE. While blocks are still pending the
     heights may be placeholders (ArduPilot sends 0 for an unknown height), so they stay unknown.
+    ArduPilot keeps sending the report with TERRAIN_ENABLE=0 too: spacing 0 (no terrain data under
+    the aircraft), heights 0 and, when the database was never allocated, pending 0. That is no
+    data at all, so UNAVAILABLE, not OK with an AGL of 0.
     """
     if msg is None:
         return Terrain()
     if msg.pending > 0:
         return Terrain(status=TERRAIN_PENDING)
+    if msg.spacing == 0:
+        return Terrain(status=TERRAIN_UNAVAILABLE)
     return Terrain(height=float(msg.terrain_height), agl=float(msg.current_height), status=TERRAIN_OK)
 
 

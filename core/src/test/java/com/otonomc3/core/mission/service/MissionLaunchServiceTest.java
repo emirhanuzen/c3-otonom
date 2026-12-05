@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -42,6 +43,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
@@ -158,6 +160,30 @@ class MissionLaunchServiceTest {
 		assertThat(service.findAll().getFirst().status()).isEqualTo(MissionLaunchStatus.RUNNING);
 		assertThat(broadcastStatuses()).containsExactly(MissionLaunchStatus.VALIDATING, MissionLaunchStatus.TAKING_OFF,
 				MissionLaunchStatus.UPLOADING, MissionLaunchStatus.RUNNING);
+	}
+
+	/**
+	 * The edge adapter clears a landing mission (one with a DO_LAND_START) that is on board when a
+	 * TAKEOFF starts. The launch must therefore never put its mission on board before the TAKEOFF: on
+	 * the ground the TAKEOFF is the first command, and the MISSION_UPLOAD (assign) only follows once
+	 * the TAKEOFF is ACCEPTED and the drone has climbed, so the adapter's check can never meet it.
+	 */
+	@Test
+	void fromTheGroundTheTakeoffIsSentBeforeAnyMissionUpload() {
+		drone(false, 0.0);
+		CommandDto takeoff = command(CommandType.TAKEOFF, CommandStatus.PENDING);
+		when(commandService.issue(DRONE, CommandType.TAKEOFF, Map.of("alt", 100.0))).thenReturn(takeoff);
+		service.launch(MISSION, DRONE);
+		service.onCommandCompleted(completed(takeoff, CommandStatus.ACCEPTED, "armed"));
+		when(missionService.assign(MISSION, DRONE)).thenReturn(command(CommandType.MISSION_UPLOAD, CommandStatus.PENDING));
+		drone(true, 95.0);
+		service.tick();
+
+		InOrder order = inOrder(commandService, missionService);
+		order.verify(commandService).issue(DRONE, CommandType.TAKEOFF, Map.of("alt", 100.0));
+		order.verify(missionService).assign(MISSION, DRONE);
+		// The launch sends nothing else: no ROUTE / MISSION_UPLOAD of its own around the TAKEOFF.
+		verify(commandService, times(1)).issue(anyInt(), any(), any());
 	}
 
 	@Test

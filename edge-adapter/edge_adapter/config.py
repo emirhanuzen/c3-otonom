@@ -40,6 +40,13 @@ class Config:
     outbox_flush_batch: int       # at most this many buffered messages are sent per loop
     rabbitmq_max_backoff_s: float  # upper limit of the wait between two reconnect attempts
 
+    # True: TERRAIN_ENABLE=1 / TERRAIN_FOLLOW=1 on every aircraft, so the autopilot follows the ground
+    # with its own terrain database. That database is filled by a ground station answering the
+    # autopilot's TERRAIN_REQUESTs (MAVProxy does); the adapter does not, so without one the
+    # autopilot keeps "PreArm: waiting for terrain data" and never arms. False (SITL without
+    # MAVProxy): TERRAIN_ENABLE=0 / TERRAIN_FOLLOW=0; the core then flies altitudes above home.
+    onboard_terrain: bool = True
+
     @property
     def connection_strings(self):
         """One MAVLink connection string per aircraft of the fleet."""
@@ -53,6 +60,16 @@ def _get(name, default=None):
     if value is None or value == "":
         raise RuntimeError(f"Environment variable {name} is not set (see .env.example)")
     return value
+
+
+def _get_bool(name, default):
+    """Read a true/false variable; anything else is a configuration error."""
+    value = _get(name, default).strip().lower()
+    if value in ("true", "1", "yes", "on"):
+        return True
+    if value in ("false", "0", "no", "off"):
+        return False
+    raise RuntimeError(f"Environment variable {name} must be true or false, not {value!r}")
 
 
 def load_config():
@@ -70,6 +87,7 @@ def load_config():
         outbox_max_messages=int(_get("OUTBOX_MAX_MESSAGES", "6000")),
         outbox_flush_batch=int(_get("OUTBOX_FLUSH_BATCH", "200")),
         rabbitmq_max_backoff_s=float(_get("RABBITMQ_MAX_BACKOFF_S", "5")),
+        onboard_terrain=_get_bool("ADAPTER_ONBOARD_TERRAIN", "true"),
     )
     if config.fleet_size < 1:
         raise RuntimeError("FLEET_SIZE must be at least 1")

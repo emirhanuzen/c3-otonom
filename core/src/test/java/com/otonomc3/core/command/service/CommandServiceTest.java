@@ -952,6 +952,37 @@ class CommandServiceTest {
 		assertThat(command.note()).isEqualTo(CommandService.TERRAIN_FALLBACK_NOTE);
 	}
 
+	@ParameterizedTest
+	@EnumSource(value = CommandType.class, names = {"GOTO", "ROUTE", "MISSION_UPLOAD"})
+	void aTerrainFrameInTheRequestIsNotSentWithoutTerrainData(CommandType type) throws Exception {
+		// Without terrain data the autopilot refuses to arm with terrain-frame items ("PreArm: terrain
+		// disabled"), so no request may get one through.
+		when(liveStateService.find(1)).thenReturn(Optional.of(stateWithTerrain("UNAVAILABLE")));
+		List<List<Double>> two = List.of(List.of(38.61, 39.28, 100.0), List.of(38.62, 39.29, 100.0));
+		Map<String, Object> params = type == CommandType.GOTO
+				? Map.of("lat", 38.6063, "lon", 39.2914, "alt", 120, "altFrame", "TERRAIN")
+				: Map.of("waypoints", two, "altFrame", "TERRAIN");
+
+		CommandDto command = service(false).issue(1, type, params);
+
+		assertThat(command.params()).containsEntry("altFrame", "RELATIVE");
+		assertThat(publishedParams()).containsEntry("altFrame", "RELATIVE");
+	}
+
+	@Test
+	void resumeMissionReloadAlsoFallsBackWithoutTerrainData() throws Exception {
+		when(liveStateService.find(1)).thenReturn(Optional.of(stateWithTerrain("UNAVAILABLE")));
+		when(droneMissionService.resumeUpload(1)).thenReturn(Optional.of(Map.of(
+				"waypoints", List.of(List.of(38.61, 39.28, 100), List.of(38.62, 39.29, 100)), "loop", false,
+				"startSeq", 2)));
+
+		CommandDto command = service(false).issue(1, CommandType.RESUME_MISSION, null);
+
+		assertThat(command.type()).isEqualTo(CommandType.MISSION_UPLOAD);
+		assertThat(command.note()).isEqualTo(CommandService.TERRAIN_FALLBACK_NOTE);
+		assertThat(publishedParams()).containsEntry("altFrame", "RELATIVE");
+	}
+
 	@Test
 	void relativeSettingNeedsNoTerrainAndGetsNoNote() throws Exception {
 		when(liveStateService.find(1)).thenReturn(Optional.of(stateWithTerrain("UNAVAILABLE")));

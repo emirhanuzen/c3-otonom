@@ -88,6 +88,11 @@ class CommandDetailTranslatorTest {
 			"unknown drone 3 (no MAVLink link)|İHA 3 bilinmiyor (MAVLink bağlantısı yok)",
 			"mission upload refused by the aircraft: MAV_MISSION_NO_SPACE|Görev yüklemesi otopilot tarafından reddedildi: MAV_MISSION_NO_SPACE",
 			"TKOFF_ALT=60, mode TAKEOFF set, armed|Kalkış başladı: hedef irtifa 60 m, TAKEOFF modu, motorlar kuruldu",
+			"landing mission cleared, TKOFF_ALT=60, mode TAKEOFF set, armed|Eski iniş görevi silindi; kalkış başladı: hedef irtifa 60 m, TAKEOFF modu, motorlar kuruldu",
+			"reading the mission on board refused by the aircraft: MAV_MISSION_DENIED|İHA'daki görev okunamadı, otopilot reddetti: MAV_MISSION_DENIED",
+			"clearing the landing mission refused by the aircraft: MAV_MISSION_DENIED|Eski iniş görevi silinemedi, otopilot reddetti: MAV_MISSION_DENIED",
+			"terrain mission cleared, TKOFF_ALT=80, mode TAKEOFF set, armed|Arazi verisi gerektiren eski görev silindi; kalkış başladı: hedef irtifa 80 m, TAKEOFF modu, motorlar kuruldu",
+			"clearing the terrain mission refused by the aircraft: MAV_MISSION_ERROR|Arazi verisi gerektiren eski görev silinemedi, otopilot reddetti: MAV_MISSION_ERROR",
 			"mode LOITER set|LOITER moduna geçildi",
 			"WP_RADIUS=40, NAVL1_PERIOD=15, mission of 12 waypoint(s) uploaded with altitudes above the terrain, item 1 current, mode AUTO set|Görev yüklendi (12 nokta, irtifalar yerden), 1. noktadan başlıyor, AUTO moduna geçildi",
 	})

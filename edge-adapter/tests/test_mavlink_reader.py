@@ -186,3 +186,18 @@ def test_mission_current_reaches_the_telemetry_snapshot_and_follows_every_change
     assert mission_seq() == 1
     reader._handle(link, from_aircraft(mavlink.MAVLink_mission_current_message(seq=2)), now=2.0)
     assert mission_seq() == 2
+
+
+def test_mission_download_replies_go_to_listeners():
+    # TAKEOFF reads the mission on board to find a landing left by LAND.
+    reader, link = make_reader()
+    received = []
+    reader.add_listener(lambda sysid, msg: received.append(msg.get_type()))
+    mission = mavlink.MAV_MISSION_TYPE_MISSION
+    reader._handle(link, from_aircraft(mavlink.MAVLink_mission_count_message(
+        target_system=255, target_component=0, count=4, mission_type=mission)), now=1.0)
+    reader._handle(link, from_aircraft(mavlink.MAVLink_mission_item_int_message(
+        target_system=255, target_component=0, seq=1, frame=mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+        command=mavlink.MAV_CMD_DO_LAND_START, current=0, autocontinue=1, param1=0, param2=0, param3=0,
+        param4=0, x=0, y=0, z=0, mission_type=mission)), now=1.0)
+    assert received == ["MISSION_COUNT", "MISSION_ITEM_INT"]

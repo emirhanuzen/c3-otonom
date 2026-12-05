@@ -60,6 +60,10 @@ public final class CommandDetailTranslator {
 	private static final Map<String, String> UPLOAD_LABELS = Map.of(
 			"mission", "Görev",
 			"fence", "Yasak bölge (fence)");
+	/** The kinds of mission the adapter clears before a take-off ("<kind> mission cleared"). */
+	private static final Map<String, String> CLEARED_MISSION_LABELS = Map.of(
+			"landing", "Eski iniş görevi",
+			"terrain", "Arazi verisi gerektiren eski görev");
 
 	/** Rules for one part of a detail, tried in order; the first whose pattern matches the whole part wins. */
 	private static final List<Rule> RULES = List.of(
@@ -86,6 +90,10 @@ public final class CommandDetailTranslator {
 			rule("the aircraft ended the (mission|fence) upload after (\\d+) of (\\d+) items",
 					m -> UPLOAD_LABELS.get(m.group(1)) + " yüklemesi " + m.group(3) + " öğenin " + m.group(2)
 							+ " tanesinde kesildi"),
+			rule("reading the mission on board refused by the aircraft: (\\w+)",
+					m -> "İHA'daki görev okunamadı, otopilot reddetti: " + m.group(1)),
+			rule("clearing the (landing|terrain) mission refused by the aircraft: (\\w+)",
+					m -> CLEARED_MISSION_LABELS.get(m.group(1)) + " silinemedi, otopilot reddetti: " + m.group(2)),
 			rule("the aircraft asked for (mission|fence) item (\\d+) of (\\d+)",
 					m -> "Otopilot olmayan bir öğe istedi (" + m.group(2) + "/" + m.group(3) + ")"),
 			rule("unsupported command type (\\w+)", m -> "Desteklenmeyen komut türü: " + m.group(1)),
@@ -93,8 +101,11 @@ public final class CommandDetailTranslator {
 			rule("(\\w+) is ([-\\d.e+]+), expected ([-\\d.e+]+)",
 					m -> m.group(1) + " parametresi " + m.group(2) + " oldu, beklenen " + m.group(3)),
 			// Results of accepted commands.
-			rule("(\\w+)=([\\d.]+), mode TAKEOFF set, armed",
-					m -> "Kalkış başladı: hedef irtifa " + m.group(2) + " m, TAKEOFF modu, motorlar kuruldu"),
+			// Before the take-off the adapter clears the landing mission an earlier LAND left on board, and
+			// without onboard terrain a mission that needs terrain data (items in a terrain frame).
+			rule("(?:(landing|terrain) mission cleared, )?(\\w+)=([\\d.]+), mode TAKEOFF set, armed",
+					m -> (m.group(1) == null ? "K" : CLEARED_MISSION_LABELS.get(m.group(1)) + " silindi; k")
+							+ "alkış başladı: hedef irtifa " + m.group(3) + " m, TAKEOFF modu, motorlar kuruldu"),
 			rule("mode (\\w+) set", m -> m.group(1) + " moduna geçildi"),
 			rule("disarmed", m -> "Motorlar kapatıldı"),
 			rule("repositioning to ([-\\d.]+), ([-\\d.]+) at ([\\d.]+) m( above the terrain)?",

@@ -418,9 +418,36 @@ def statustext(text):
     return mavlink.MAVLink_statustext_message(severity=mavlink.MAV_SEVERITY_CRITICAL, text=text.encode())
 
 
+MISSION = mavlink.MAV_MISSION_TYPE_MISSION
+
+
+def mission_count(count, mission_type=MISSION):
+    return mavlink.MAVLink_mission_count_message(target_system=255, target_component=0, count=count,
+                                                 mission_type=mission_type)
+
+
+def mission_item(seq, command_id, mission_type=MISSION, frame=mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT):
+    return mavlink.MAVLink_mission_item_int_message(
+        target_system=255, target_component=0, seq=seq, frame=frame,
+        command=command_id, current=0, autocontinue=1, param1=0, param2=0, param3=0, param4=0,
+        x=386063123, y=392914123, z=100, mission_type=mission_type)
+
+
+def answer_mission_on_board(executor, commands=()):
+    """Answer TAKEOFF's mission download: home, then these items (requested one by one).
+
+    An item is a command id (frame relative to home) or a (command id, frame) pair.
+    """
+    executor.on_mavlink(DRONE, mission_count(1 + len(commands)))
+    for seq, item in enumerate(commands, start=1):
+        command_id, frame = item if isinstance(item, tuple) else (item, mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT)
+        executor.on_mavlink(DRONE, mission_item(seq, command_id, frame=frame))
+
+
 def start_takeoff_until_arm(executor, reader, issued_at=NOW):
     """TAKEOFF up to the point where it waits for the arm COMMAND_ACK."""
     executor.handle_message(command("TAKEOFF", {"alt": 60}, issued_at=issued_at))
+    answer_mission_on_board(executor)
     executor.on_mavlink(DRONE, param_value("TKOFF_ALT", 60))
     executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE))
     assert executor.take_results() == []
@@ -428,20 +455,22 @@ def start_takeoff_until_arm(executor, reader, issued_at=NOW):
 
 def test_takeoff_sets_altitude_then_mode_then_arms(executor, reader):
     executor.handle_message(command("TAKEOFF", {"alt": 80}))
+    assert reader.sent() == [("mission_request_list", (DRONE, 1, MISSION))]
+    executor.on_mavlink(DRONE, mission_count(1))   # only home on board: nothing to read or clear
     assert sent_param_sets(reader) == [("TKOFF_ALT", 80.0)]
-    assert len(reader.sent()) == 1          # nothing else before PARAM_VALUE
+    assert len(reader.sent()) == 2          # nothing else before PARAM_VALUE
 
     executor.on_mavlink(DRONE, param_value("TKOFF_ALT", 80))
-    name, args = reader.sent()[1]
+    name, args = reader.sent()[2]
     assert name == "command_long"
     assert args[2] == mavlink.MAV_CMD_DO_SET_MODE
     assert args[4] == mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED
     assert args[5] == 13
     assert mavutil.mode_mapping_apm[13] == "TAKEOFF"
-    assert len(reader.sent()) == 2          # no arm before the mode ACK
+    assert len(reader.sent()) == 3          # no arm before the mode ACK
 
     executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE))
-    assert reader.sent()[2] == ("command_long", (DRONE, 1, ARM, 0, 1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
+    assert reader.sent()[3] == ("command_long", (DRONE, 1, ARM, 0, 1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0))
     assert executor.take_results() == []
 
     executor.on_mavlink(DRONE, ack(ARM))
@@ -452,19 +481,22 @@ def test_takeoff_sets_altitude_then_mode_then_arms(executor, reader):
 
 def test_takeoff_without_alt_uses_60_m(executor, reader):
     executor.handle_message(command("TAKEOFF"))
+    answer_mission_on_board(executor)
     assert sent_param_sets(reader) == [("TKOFF_ALT", 60.0)]
 
 
 def test_takeoff_with_wrong_altitude_back_is_failed_and_not_armed(executor, reader):
     executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    answer_mission_on_board(executor)
     executor.on_mavlink(DRONE, param_value("TKOFF_ALT", 50))
 
     assert single_result(executor).status is CommandStatus.FAILED
-    assert len(reader.sent()) == 1
+    assert len(reader.sent()) == 2          # the mission request and TKOFF_ALT
 
 
 def test_takeoff_mode_refused_is_rejected_and_not_armed(executor, reader):
     executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    answer_mission_on_board(executor)
     executor.on_mavlink(DRONE, param_value("TKOFF_ALT", 60))
     executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE, mavlink.MAV_RESULT_DENIED))
 
@@ -528,10 +560,10 @@ def test_accepted_arm_runs_no_prearm_checks(executor, reader):
     assert not [args for name, args in reader.sent() if args[2] == mavlink.MAV_CMD_RUN_PREARM_CHECKS]
 
 
-@pytest.mark.parametrize("answered", [0, 1, 2])
+@pytest.mark.parametrize("answered", [0, 1, 2, 3])
 def test_takeoff_step_without_answer_is_timeout(executor, reader, clock, answered):
     executor.handle_message(command("TAKEOFF", {"alt": 60}))
-    replies = [param_value("TKOFF_ALT", 60), ack(mavlink.MAV_CMD_DO_SET_MODE)]
+    replies = [mission_count(1), param_value("TKOFF_ALT", 60), ack(mavlink.MAV_CMD_DO_SET_MODE)]
     for reply in replies[:answered]:
         clock.advance(4)                     # each step has its own 5 s
         executor.on_mavlink(DRONE, reply)
@@ -543,9 +575,208 @@ def test_takeoff_step_without_answer_is_timeout(executor, reader, clock, answere
     executor.tick()
     result = single_result(executor)
     assert result.status is CommandStatus.TIMEOUT
-    expected = ["PARAM_VALUE for TKOFF_ALT", "COMMAND_ACK for MAV_CMD_DO_SET_MODE",
+    expected = ["MISSION_COUNT of the mission on board", "PARAM_VALUE for TKOFF_ALT",
+                "COMMAND_ACK for MAV_CMD_DO_SET_MODE",
                 "COMMAND_ACK for MAV_CMD_COMPONENT_ARM_DISARM"][answered]
     assert expected in result.detail
+
+
+# The landing mission of an earlier LAND is cleared before a take-off; any other mission stays.
+
+LANDING_ON_BOARD = (mavlink.MAV_CMD_DO_LAND_START, mavlink.MAV_CMD_NAV_WAYPOINT, mavlink.MAV_CMD_NAV_LAND)
+
+
+def sent_names(reader):
+    return [name for name, args in reader.sent()]
+
+
+def test_takeoff_clears_the_landing_mission_of_an_earlier_land(executor, reader, caplog):
+    caplog.set_level("INFO")
+    executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    executor.on_mavlink(DRONE, mission_count(4))
+    assert reader.sent()[-1] == ("mission_request_int", (DRONE, 1, 1, MISSION))   # item 0 is home
+    executor.on_mavlink(DRONE, mission_item(1, mavlink.MAV_CMD_DO_LAND_START))
+    # The DO_LAND_START is enough: the rest is not read, the download is ended, the mission cleared.
+    assert sent_names(reader) == ["mission_request_list", "mission_request_int", "mission_ack", "mission_clear_all"]
+    assert reader.sent()[-1] == ("mission_clear_all", (DRONE, 1, MISSION))
+    assert sent_param_sets(reader) == []                    # no TKOFF_ALT before the clear is confirmed
+
+    executor.on_mavlink(DRONE, mission_ack(mission_type=MISSION))
+    executor.on_mavlink(DRONE, param_value("TKOFF_ALT", 60))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE))
+    executor.on_mavlink(DRONE, ack(ARM))
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert result.detail == "landing mission cleared, TKOFF_ALT=60, mode TAKEOFF set, armed"
+    assert "Drone 3: landing mission cleared before the take-off" in caplog.text
+
+
+@pytest.mark.parametrize("on_board", [
+    (mavlink.MAV_CMD_NAV_WAYPOINT, mavlink.MAV_CMD_NAV_WAYPOINT, mavlink.MAV_CMD_NAV_LOITER_UNLIM),
+    (mavlink.MAV_CMD_NAV_WAYPOINT, mavlink.MAV_CMD_NAV_WAYPOINT, mavlink.MAV_CMD_DO_JUMP),
+    (),
+])
+def test_takeoff_keeps_a_mission_without_do_land_start(executor, reader, on_board):
+    executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    answer_mission_on_board(executor, on_board)
+    executor.on_mavlink(DRONE, param_value("TKOFF_ALT", 60))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE))
+    executor.on_mavlink(DRONE, ack(ARM))
+
+    assert "mission_clear_all" not in sent_names(reader)
+    requested = [args[2] for name, args in reader.sent() if name == "mission_request_int"]
+    assert requested == list(range(1, len(on_board) + 1))   # every item read
+    assert single_result(executor).detail == "TKOFF_ALT=60, mode TAKEOFF set, armed"
+
+
+def test_mission_uploaded_on_the_ground_survives_the_takeoff(executor, reader):
+    # A mission put on board while on the ground, then a TAKEOFF: the autopilot reports the very
+    # items the upload sent, and none of them is cleared.
+    executor.handle_message(command("MISSION_UPLOAD", {"waypoints": [[38.61, 39.29, 100], [38.62, 39.30, 120]],
+                                                       "loop": False, "startSeq": 1}))
+    request_route_items(executor, 3)
+    executor.on_mavlink(DRONE, mission_ack(mission_type=MISSION))
+    executor.on_mavlink(DRONE, mission_current(1))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE))
+    assert single_result(executor).status is CommandStatus.ACCEPTED
+    on_board = [args[4] for name, args in reader.sent() if name == "mission_item_int"][1:]   # without home
+
+    executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    answer_mission_on_board(executor, on_board)
+    executor.on_mavlink(DRONE, param_value("TKOFF_ALT", 60))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE))
+    executor.on_mavlink(DRONE, ack(ARM))
+
+    assert single_result(executor).status is CommandStatus.ACCEPTED
+    assert "mission_clear_all" not in sent_names(reader)
+
+
+def test_refused_landing_mission_clear_rejects_the_takeoff_before_anything_else(executor, reader):
+    executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    answer_mission_on_board(executor, LANDING_ON_BOARD[:1])
+    executor.on_mavlink(DRONE, mission_ack(mavlink.MAV_MISSION_DENIED, mission_type=MISSION))
+
+    result = single_result(executor)
+    assert result.status is CommandStatus.REJECTED
+    assert result.detail == "clearing the landing mission refused by the aircraft: MAV_MISSION_DENIED"
+    assert sent_param_sets(reader) == []
+
+
+def test_mission_download_denied_rejects_the_takeoff(executor, reader):
+    executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    executor.on_mavlink(DRONE, mission_ack(mavlink.MAV_MISSION_DENIED, mission_type=MISSION))
+
+    result = single_result(executor)
+    assert result.status is CommandStatus.REJECTED
+    assert result.detail == "reading the mission on board refused by the aircraft: MAV_MISSION_DENIED"
+
+
+def test_fence_items_do_not_answer_the_mission_download(executor, reader, clock):
+    executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    executor.on_mavlink(DRONE, mission_count(5, mission_type=FENCE))
+    assert sent_names(reader) == ["mission_request_list"]
+    executor.on_mavlink(DRONE, mission_count(2))
+    executor.on_mavlink(DRONE, mission_item(1, mavlink.MAV_CMD_DO_LAND_START, mission_type=FENCE))
+    executor.on_mavlink(DRONE, mission_item(2, mavlink.MAV_CMD_DO_LAND_START))       # another seq
+    assert "mission_clear_all" not in sent_names(reader)
+    clock.advance(5)
+    executor.tick()
+    result = single_result(executor)
+    assert result.status is CommandStatus.TIMEOUT
+    assert "mission item 1 of 2 on board" in result.detail
+
+
+# Without onboard terrain (ADAPTER_ONBOARD_TERRAIN=false) a mission with an item in a terrain frame is
+# cleared too: ArduPlane refuses to arm with it while TERRAIN_ENABLE=0 ("PreArm: terrain disabled").
+
+WAYPOINT = mavlink.MAV_CMD_NAV_WAYPOINT
+TERRAIN_ALT = mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT
+TERRAIN_ALT_INT = mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT_INT
+
+
+@pytest.fixture
+def no_terrain_executor(reader, clock):
+    return CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc, onboard_terrain=False)
+
+
+def requested_items(reader):
+    return [args[2] for name, args in reader.sent() if name == "mission_request_int"]
+
+
+def finish_takeoff(executor):
+    executor.on_mavlink(DRONE, param_value("TKOFF_ALT", 60))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE))
+    executor.on_mavlink(DRONE, ack(ARM))
+    return single_result(executor)
+
+
+@pytest.mark.parametrize("frame", [TERRAIN_ALT, TERRAIN_ALT_INT])
+def test_without_onboard_terrain_a_terrain_mission_is_cleared_at_its_first_terrain_item(no_terrain_executor,
+                                                                                         reader, frame):
+    no_terrain_executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    no_terrain_executor.on_mavlink(DRONE, mission_count(5))
+    no_terrain_executor.on_mavlink(DRONE, mission_item(1, WAYPOINT))                 # relative: read on
+    no_terrain_executor.on_mavlink(DRONE, mission_item(2, WAYPOINT, frame=frame))   # first match: stop
+    assert requested_items(reader) == [1, 2]
+    assert sent_names(reader)[-2:] == ["mission_ack", "mission_clear_all"]
+    assert sent_param_sets(reader) == []
+
+    no_terrain_executor.on_mavlink(DRONE, mission_ack(mission_type=MISSION))
+    result = finish_takeoff(no_terrain_executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert result.detail == "terrain mission cleared, TKOFF_ALT=60, mode TAKEOFF set, armed"
+
+
+@pytest.mark.parametrize("frame", [TERRAIN_ALT, TERRAIN_ALT_INT])
+def test_with_onboard_terrain_a_terrain_mission_stays(executor, reader, frame):
+    # The default executor has onboard terrain (ADAPTER_ONBOARD_TERRAIN=true).
+    executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    on_board = [(WAYPOINT, frame), (WAYPOINT, frame), (mavlink.MAV_CMD_NAV_LOITER_UNLIM, frame)]
+    answer_mission_on_board(executor, on_board)
+    result = finish_takeoff(executor)
+
+    assert requested_items(reader) == [1, 2, 3]                          # read to the end
+    assert "mission_clear_all" not in sent_names(reader)
+    assert result.detail == "TKOFF_ALT=60, mode TAKEOFF set, armed"
+
+
+def test_with_onboard_terrain_a_landing_mission_is_still_cleared(executor, reader):
+    executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    executor.on_mavlink(DRONE, mission_count(3))
+    executor.on_mavlink(DRONE, mission_item(1, WAYPOINT, frame=TERRAIN_ALT_INT))    # kept rule: no stop
+    executor.on_mavlink(DRONE, mission_item(2, mavlink.MAV_CMD_DO_LAND_START))
+    assert sent_names(reader)[-1] == "mission_clear_all"
+    executor.on_mavlink(DRONE, mission_ack(mission_type=MISSION))
+    assert finish_takeoff(executor).detail == "landing mission cleared, TKOFF_ALT=60, mode TAKEOFF set, armed"
+
+
+def test_without_onboard_terrain_the_first_matching_item_names_the_kind(no_terrain_executor, reader):
+    # LAND's own approach may be in the terrain frame, but its DO_LAND_START (item 1) comes first.
+    no_terrain_executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    no_terrain_executor.on_mavlink(DRONE, mission_count(4))
+    no_terrain_executor.on_mavlink(DRONE, mission_item(1, mavlink.MAV_CMD_DO_LAND_START))
+    assert requested_items(reader) == [1]
+    no_terrain_executor.on_mavlink(DRONE, mission_ack(mission_type=MISSION))
+    assert finish_takeoff(no_terrain_executor).detail.startswith("landing mission cleared, ")
+
+
+def test_without_onboard_terrain_a_relative_mission_stays(no_terrain_executor, reader):
+    no_terrain_executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    answer_mission_on_board(no_terrain_executor, [WAYPOINT, WAYPOINT, mavlink.MAV_CMD_DO_JUMP])
+    result = finish_takeoff(no_terrain_executor)
+    assert "mission_clear_all" not in sent_names(reader)
+    assert result.detail == "TKOFF_ALT=60, mode TAKEOFF set, armed"
+
+
+def test_refused_terrain_mission_clear_rejects_the_takeoff(no_terrain_executor, reader):
+    no_terrain_executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    answer_mission_on_board(no_terrain_executor, [(WAYPOINT, TERRAIN_ALT_INT)])
+    no_terrain_executor.on_mavlink(DRONE, mission_ack(mavlink.MAV_MISSION_DENIED, mission_type=MISSION))
+
+    result = single_result(no_terrain_executor)
+    assert result.status is CommandStatus.REJECTED
+    assert result.detail == "clearing the terrain mission refused by the aircraft: MAV_MISSION_DENIED"
+    assert sent_param_sets(reader) == []
 
 
 def test_disarm_without_force(executor, reader):
@@ -798,7 +1029,6 @@ def test_fence_param_without_answer_is_timeout(executor, clock):
 
 # --- ROUTE ---------------------------------------------------------------------------
 
-MISSION = mavlink.MAV_MISSION_TYPE_MISSION
 ROUTE_POINTS = [[38.61, 39.28, 120], [38.62, 39.30, 120], [38.6063, 39.2914, 120]]
 
 
@@ -1277,6 +1507,88 @@ def test_battery_setup_follows_the_terrain_setup(reader, clock):
     both.on_mavlink(DRONE, param_value("TERRAIN_FOLLOW", 1))
     assert sent_param_sets(reader)[-1] == ("TERRAIN_FOLLOW", 1.0)
     both.tick()
+    assert sent_param_sets(reader)[-1] == ("BATT_FS_LOW_ACT", 1.0)
+
+
+def test_without_onboard_terrain_the_setup_turns_terrain_off(reader, clock, caplog):
+    # No ground station answers TERRAIN_REQUEST: with TERRAIN_FOLLOW=1 the autopilot would wait for
+    # terrain data before arming for ever, so both parameters go to 0.
+    caplog.set_level("INFO")
+    reader.fleet = {DRONE: object()}
+    off = CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc,
+                          setup_terrain=True, onboard_terrain=False)
+    off.tick()
+    off.on_mavlink(DRONE, param_value("TERRAIN_ENABLE", 0))
+    off.on_mavlink(DRONE, param_value("TERRAIN_FOLLOW", 0))
+
+    assert sent_param_sets(reader) == [("TERRAIN_ENABLE", 0.0), ("TERRAIN_FOLLOW", 0.0)]
+    assert off.take_results() == []
+    assert "Terrain setup of drone 3: TERRAIN_ENABLE=0, TERRAIN_FOLLOW=0 (ACCEPTED)" in caplog.text
+
+
+def test_terrain_follow_left_on_without_onboard_terrain_is_warned(reader, clock, caplog):
+    reader.fleet = {DRONE: object()}
+    off = CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc,
+                          setup_terrain=True, onboard_terrain=False)
+    off.tick()
+    off.on_mavlink(DRONE, param_value("TERRAIN_ENABLE", 0))
+    off.on_mavlink(DRONE, param_value("TERRAIN_FOLLOW", 1))
+    assert "TERRAIN_FOLLOW skipped (is 1) (FAILED)" in caplog.text
+
+
+@pytest.fixture
+def autoland_executor(reader, clock):
+    reader.fleet = {DRONE: object()}
+    return CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc,
+                           setup_rtl_autoland=True)
+
+
+def test_rtl_autoland_setup_sets_and_checks_rtl_autoland_once(autoland_executor, reader, caplog):
+    # A LAND leaves a DO_LAND_START in the mission; with RTL_AUTOLAND 0 ArduPlane then refuses
+    # to arm ("DO_LAND_START set and RTL_AUTOLAND disabled").
+    caplog.set_level("INFO")
+    autoland_executor.tick()
+    assert sent_param_sets(reader) == [("RTL_AUTOLAND", 1.0)]
+    autoland_executor.on_mavlink(DRONE, param_value("RTL_AUTOLAND", 1))
+
+    assert autoland_executor.take_results() == []
+    assert "RTL autoland setup of drone 3: RTL_AUTOLAND=1 (ACCEPTED)" in caplog.text
+    autoland_executor.tick()
+    assert len(sent_param_sets(reader)) == 1                  # only once per aircraft
+
+
+@pytest.mark.parametrize("answer, skipped", [(None, "no answer"), (0, "is 0")])
+def test_rtl_autoland_not_set_is_warned(autoland_executor, clock, caplog, answer, skipped):
+    autoland_executor.tick()
+    if answer is None:
+        clock.advance(2)
+        autoland_executor.tick()
+    else:
+        autoland_executor.on_mavlink(DRONE, param_value("RTL_AUTOLAND", answer))
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "RTL autoland setup" in r.getMessage()]
+    assert warnings == [f"RTL autoland setup of drone 3: RTL_AUTOLAND skipped ({skipped}); "
+                        f"a TAKEOFF after a LAND may be refused (FAILED)"]
+
+
+def test_takeoff_waits_for_rtl_autoland(autoland_executor, reader):
+    autoland_executor.tick()
+    autoland_executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    assert sent_names(reader) == ["param_set"]                # the TAKEOFF has not started yet
+    autoland_executor.on_mavlink(DRONE, param_value("RTL_AUTOLAND", 1))
+    assert sent_names(reader) == ["param_set", "mission_request_list"]
+
+
+def test_setups_run_terrain_then_rtl_autoland_then_battery(reader, clock):
+    reader.fleet = {DRONE: object()}
+    every = CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc,
+                            setup_terrain=True, setup_rtl_autoland=True, setup_battery=True)
+    every.tick()
+    every.on_mavlink(DRONE, param_value("TERRAIN_ENABLE", 1))
+    every.on_mavlink(DRONE, param_value("TERRAIN_FOLLOW", 1))
+    every.tick()
+    assert sent_param_sets(reader)[-1] == ("RTL_AUTOLAND", 1.0)
+    every.on_mavlink(DRONE, param_value("RTL_AUTOLAND", 1))
+    every.tick()
     assert sent_param_sets(reader)[-1] == ("BATT_FS_LOW_ACT", 1.0)
 
 

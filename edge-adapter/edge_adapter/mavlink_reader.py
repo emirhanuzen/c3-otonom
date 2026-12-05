@@ -31,9 +31,10 @@ WANTED = {"HEARTBEAT", "GLOBAL_POSITION_INT", "VFR_HUD", "SYS_STATUS", "GPS_RAW_
           "MISSION_CURRENT", "HOME_POSITION", "ATTITUDE", "TERRAIN_REPORT", "NAV_CONTROLLER_OUTPUT"}
 # Replies to commands, passed on to the listeners instead of being stored.
 # STATUSTEXT carries the autopilot's reason for refusing to arm ("PreArm: ...");
-# the MISSION_* messages drive the fence and route uploads (FENCE_UPLOAD, ROUTE).
+# the MISSION_* messages drive the fence and route uploads (FENCE_UPLOAD, ROUTE) and the
+# mission download of TAKEOFF (MISSION_COUNT, MISSION_ITEM_INT / MISSION_ITEM).
 FORWARDED = {"COMMAND_ACK", "PARAM_VALUE", "STATUSTEXT", "MISSION_REQUEST", "MISSION_REQUEST_INT", "MISSION_ACK",
-             "MISSION_CURRENT"}
+             "MISSION_CURRENT", "MISSION_COUNT", "MISSION_ITEM_INT", "MISSION_ITEM"}
 # ArduPilot sends FENCE_STATUS with its extended status stream, but only while a fence
 # is enabled; it is also asked for explicitly, at this interval.
 FENCE_STATUS_INTERVAL_US = 1_000_000

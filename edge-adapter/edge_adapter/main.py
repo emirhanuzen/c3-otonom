@@ -13,8 +13,9 @@ What it does, in a single loop (no threads):
      the aircraft's MAVLink link and publishes their results
      (docs/contracts/command-v1.md). An aircraft under FAULT_LINK_DROP gets
      no snapshots for the requested time.
-  7. Sets TERRAIN_ENABLE=1 and TERRAIN_FOLLOW=1 on every aircraft once and logs when its
-     terrain data is missing or still loading (terrain_watch.py).
+  7. Once per aircraft: sets TERRAIN_ENABLE / TERRAIN_FOLLOW (1, or 0 with
+     ADAPTER_ONBOARD_TERRAIN=false), RTL_AUTOLAND=1 and the battery failsafe, and logs
+     when its terrain data is missing or still loading (terrain_watch.py).
 
 Data flow of one snapshot:
   mavlink_reader (raw MAVLink messages) -> mavlink_mapper (DroneTelemetry)
@@ -79,10 +80,14 @@ def run():
     commands = CommandChannel(config.rabbitmq_host, config.rabbitmq_port,
                               config.rabbitmq_user, config.rabbitmq_password,
                               max_backoff_s=config.rabbitmq_max_backoff_s)
-    # setup_terrain: TERRAIN_ENABLE=1 and TERRAIN_FOLLOW=1 on every aircraft when it is first heard;
-    # setup_battery: then its battery failsafe returns home (BATT_FS_*_ACT, BATT_*_MAH).
-    executor = CommandExecutor(reader, setup_terrain=True, setup_battery=True)
-    terrain = TerrainWatch()
+    # When an aircraft is first heard: setup_terrain sets TERRAIN_ENABLE / TERRAIN_FOLLOW (1 with
+    # onboard terrain, else 0); setup_rtl_autoland sets RTL_AUTOLAND=1 so the landing mission LAND
+    # leaves behind does not block the next arming; setup_battery makes its battery failsafe
+    # return home (BATT_FS_*_ACT, BATT_*_MAH).
+    log.info("Onboard terrain %s (ADAPTER_ONBOARD_TERRAIN)", "on" if config.onboard_terrain else "off")
+    executor = CommandExecutor(reader, setup_terrain=True, setup_battery=True, setup_rtl_autoland=True,
+                               onboard_terrain=config.onboard_terrain)
+    terrain = TerrainWatch(onboard_terrain=config.onboard_terrain)
     # COMMAND_ACK / PARAM_VALUE read by reader.poll() go straight to the waiting commands.
     reader.add_listener(executor.on_mavlink)
 

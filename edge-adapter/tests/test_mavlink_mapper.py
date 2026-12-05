@@ -211,9 +211,9 @@ def test_nan_attitude_is_none():
     assert telemetry.attitude.pitch == pytest.approx(math.degrees(0.1))
 
 
-def terrain_report(terrain_height=1012.5, current_height=85.25, pending=0, loaded=200):
+def terrain_report(terrain_height=1012.5, current_height=85.25, pending=0, loaded=200, spacing=100):
     return mavlink.MAVLink_terrain_report_message(
-        lat=386063123, lon=392914123, spacing=100, terrain_height=terrain_height,
+        lat=386063123, lon=392914123, spacing=spacing, terrain_height=terrain_height,
         current_height=current_height, pending=pending, loaded=loaded)
 
 
@@ -225,6 +225,12 @@ def test_terrain_report_gives_terrain_height_and_agl():
 def test_terrain_report_with_pending_blocks_is_pending_without_heights():
     telemetry = to_telemetry(1, state_with(terrain_report(terrain_height=0, current_height=0, pending=12)))
     assert telemetry.terrain == Terrain(status="PENDING")
+
+
+def test_terrain_report_without_data_is_unavailable_not_ok_at_zero_agl():
+    # ArduPilot with TERRAIN_ENABLE=0 still sends TERRAIN_REPORT: spacing 0, heights 0, pending 0.
+    report = terrain_report(terrain_height=0, current_height=0, pending=0, loaded=0, spacing=0)
+    assert to_telemetry(1, state_with(report)).terrain == Terrain(status="UNAVAILABLE")
 
 
 def test_without_terrain_report_terrain_is_unavailable():
