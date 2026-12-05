@@ -121,6 +121,14 @@ window.OtonomCommands = (() => {
 		return STATUS_LABELS[status] ?? status;
 	}
 
+	/**
+	 * The command's detail for the operator: the core's Turkish text (CommandDto.detailText, the original
+	 * in parentheses), or the original detail from a core without it.
+	 */
+	function detailText(command) {
+		return command.detailText ?? command.detail ?? null;
+	}
+
 	/** Final statuses never go back to PENDING; used to ignore a PENDING event that arrives late. */
 	function isFinal(status) {
 		return status !== 'PENDING';
@@ -128,5 +136,6 @@ window.OtonomCommands = (() => {
 
 	return {
 		TYPE_LABELS, STATUS_LABELS, CommandError, send, previewRoute, statusClass, typeLabel, statusLabel, isFinal,
+		detailText,
 	};
 })();

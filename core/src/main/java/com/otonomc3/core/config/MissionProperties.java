@@ -22,7 +22,7 @@ public record MissionProperties(
 		@DefaultValue("120") double sharpTurnDeg,
 		@DefaultValue("120") double turnRadiusM) {
 
-	/** The altFrame param of ROUTE and MISSION_UPLOAD. */
+	/** The altFrame param of GOTO, ROUTE, MISSION_UPLOAD and LAND (TERRAIN falls back to RELATIVE per drone). */
 	public enum AltitudeFrame {
 		TERRAIN, RELATIVE
 	}

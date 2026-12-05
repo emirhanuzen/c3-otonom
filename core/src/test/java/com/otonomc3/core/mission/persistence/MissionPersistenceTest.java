@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.ArrayList;
 import java.util.List;
 
+import com.otonomc3.core.mission.dto.MissionAssignmentDto;
 import com.otonomc3.core.mission.dto.MissionDto;
 import com.otonomc3.core.mission.dto.MissionRequestDto;
 import com.otonomc3.core.mission.dto.MissionValidationDto;
@@ -79,7 +80,7 @@ class MissionPersistenceTest {
 	@Test
 	void lastSeqIsWrittenOnlyWhenItChangesAndIsAWaypoint() {
 		MissionDto mission = create("Kare", false);
-		droneMissions.assign(DRONE, mission.id());
+		droneMissions.assign(DRONE, mission.id(), mission.updatedAt());
 
 		assertThat(droneMissionRepository.updateLastSeq(DRONE, 2)).isEqualTo(1);
 		assertThat(droneMissionRepository.updateLastSeq(DRONE, 2)).isZero();
@@ -96,14 +97,37 @@ class MissionPersistenceTest {
 		});
 
 		// A new assignment starts without a known item.
-		droneMissions.assign(DRONE, mission.id());
+		droneMissions.assign(DRONE, mission.id(), mission.updatedAt());
 		assertThat(droneMissionRepository.findById(DRONE)).get().extracting(DroneMissionEntity::getLastSeq).isNull();
+	}
+
+	@Test
+	void editingAnAssignedMissionMakesTheUploadedVersionOutdated() throws InterruptedException {
+		MissionDto mission = create("Kare", false);
+		droneMissions.assign(DRONE, mission.id(), mission.updatedAt());
+		assertThat(service.assignments()).filteredOn(a -> a.droneId() == DRONE).singleElement()
+				.satisfies(a -> {
+					assertThat(a.missionVersion()).isEqualTo(mission.updatedAt());
+					assertThat(a.outdated()).isFalse();
+				});
+
+		Thread.sleep(5);   // the edit gets a later updatedAt (the real clock)
+		MissionDto edited = service.update(mission.id(), new MissionRequestDto("Kare", mission.waypoints(), true));
+
+		assertThat(service.assignments()).filteredOn(a -> a.droneId() == DRONE).singleElement()
+				.satisfies(a -> {
+					assertThat(a.missionVersion()).isEqualTo(mission.updatedAt());
+					assertThat(a.outdated()).isTrue();
+				});
+		droneMissions.uploaded(DRONE, edited.updatedAt());
+		assertThat(service.assignments()).filteredOn(a -> a.droneId() == DRONE).singleElement()
+				.extracting(MissionAssignmentDto::outdated).isEqualTo(false);
 	}
 
 	@Test
 	void deletingAMissionEndsItsAssignments() {
 		MissionDto mission = create("Kare", false);
-		droneMissions.assign(DRONE, mission.id());
+		droneMissions.assign(DRONE, mission.id(), mission.updatedAt());
 
 		service.delete(mission.id());
 

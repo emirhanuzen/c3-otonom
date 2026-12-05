@@ -12,11 +12,13 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.command.service.CommandCompletedEvent;
+import com.otonomc3.core.command.service.CommandDetailTranslator;
 import com.otonomc3.core.command.service.CommandService;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
 import com.otonomc3.core.command.service.CommandValidator;
 import com.otonomc3.core.drone.service.DroneLiveState;
+import com.otonomc3.core.drone.service.FlightPhaseResolver;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
 import com.otonomc3.core.drone.service.DroneNotFoundException;
 import com.otonomc3.core.mission.dto.MissionDto;
@@ -162,13 +164,14 @@ public class MissionLaunchService {
 		}
 		boolean accepted = command.status() == CommandStatus.ACCEPTED;
 		if (launch.status == MissionLaunchStatus.TAKING_OFF && !accepted) {
-			fail(launch, "Kalkış reddedildi (" + command.status() + ")" + detail(command));
+			fail(launch, "Kalkış başarısız (" + CommandDetailTranslator.status(command.status()) + ")" + detail(command));
 		} else if (launch.status == MissionLaunchStatus.UPLOADING) {
 			if (accepted) {
 				set(launch, MissionLaunchStatus.RUNNING);
 				log.info("Mission {} runs on drone {}", launch.missionId, launch.droneId);
 			} else {
-				fail(launch, "Görev yüklenemedi (" + command.status() + ")" + detail(command));
+				fail(launch, "Görev yüklenemedi (" + CommandDetailTranslator.status(command.status()) + ")"
+						+ detail(command));
 			}
 		}
 	}
@@ -220,12 +223,9 @@ public class MissionLaunchService {
 		messagingTemplate.convertAndSend(MissionService.TOPIC, new MissionLaunchEventDto(launch.toDto()));
 	}
 
-	/** Like CommandService: only a known armed=false or a relative altitude below 10 m is the ground. */
+	/** On the ground by the one flight phase rule (FlightPhaseResolver): GROUND_SAFE or GROUND_ARMED. */
 	static boolean isOnGround(DroneLiveState state) {
-		TelemetryMessageDto message = state.message();
-		Boolean armed = message.status() == null ? null : message.status().armed();
-		Double altRel = message.position() == null ? null : message.position().altRel();
-		return Boolean.FALSE.equals(armed) || (altRel != null && altRel < CommandValidator.MIN_AIRBORNE_ALT_REL);
+		return FlightPhaseResolver.phase(state.message(), false).onGround();
 	}
 
 	private static boolean reachedTakeoffAltitude(TelemetryMessageDto message, double takeoffAlt) {
@@ -234,8 +234,10 @@ public class MissionLaunchService {
 		return Boolean.TRUE.equals(armed) && altRel != null && altRel >= takeoffAlt - TAKEOFF_ALT_MARGIN_M;
 	}
 
+	/** ": " and the command's detail in Turkish (CommandDto.detailText), or nothing without a detail. */
 	private static String detail(CommandDto command) {
-		return command.detail() == null || command.detail().isBlank() ? "" : ": " + command.detail();
+		String text = command.detailText() != null ? command.detailText() : command.detail();
+		return text == null || text.isBlank() ? "" : ": " + text;
 	}
 
 	private Instant now() {

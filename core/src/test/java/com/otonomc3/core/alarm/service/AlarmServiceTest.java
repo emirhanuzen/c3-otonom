@@ -31,6 +31,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
 
 @ExtendWith(MockitoExtension.class)
@@ -44,6 +45,9 @@ class AlarmServiceTest {
 	@Mock
 	private SimpMessageSendingOperations messagingTemplate;
 
+	@Mock
+	private ApplicationEventPublisher eventPublisher;
+
 	@Captor
 	private ArgumentCaptor<Object> payloadCaptor;
 
@@ -51,7 +55,7 @@ class AlarmServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		service = new AlarmService(repository, messagingTemplate, Clock.fixed(ACK_AT, ZoneOffset.UTC));
+		service = new AlarmService(repository, messagingTemplate, Clock.fixed(ACK_AT, ZoneOffset.UTC), eventPublisher);
 	}
 
 	@Test
@@ -110,6 +114,38 @@ class AlarmServiceTest {
 		verify(repository).updateSeverity(7L, AlarmSeverity.WARNING, "Batarya düşük: %20 (eşik %30)", T0);
 		verify(repository, never()).escalate(anyLong(), any(), any(), any());
 		assertThat(alarm.acknowledged()).isTrue();
+	}
+
+	@Test
+	void raisingAndEscalatingAnnounceTheAlarmToTheApplication() {
+		when(repository.save(any())).thenAnswer(invocation -> {
+			AlarmEntity saved = invocation.getArgument(0);
+			saved.setId(8L);
+			return saved;
+		});
+		AlarmDto raised = service.raise(1,
+				new AlarmCondition(AlarmType.LOW_BATTERY, AlarmSeverity.WARNING, "Batarya düşük: %20 (eşik %30)"), T0);
+		when(repository.findById(7L)).thenReturn(Optional.of(entity(7L, null)));
+		AlarmDto escalated = service.updateSeverity(7L,
+				new AlarmCondition(AlarmType.LOW_BATTERY, AlarmSeverity.CRITICAL, "Batarya kritik: %10 (eşik %15)"), T0);
+
+		verify(eventPublisher).publishEvent(new AlarmService.AlarmRaisedEvent(raised));
+		verify(eventPublisher).publishEvent(new AlarmService.AlarmRaisedEvent(escalated));
+	}
+
+	@Test
+	void appendingToTheMessageIsSentAsUpdatedWithoutAnApplicationEvent() {
+		AlarmEntity entity = entity(7L, null);
+		entity.setMessage("Batarya kritik: %10 (eşik %15) · Otomatik eve dönüş (RTL) gönderildi");
+		when(repository.findById(7L)).thenReturn(Optional.of(entity));
+
+		AlarmDto alarm = service.appendMessage(7L, " · Otomatik eve dönüş (RTL) gönderildi");
+
+		verify(repository).appendMessage(7L, " · Otomatik eve dönüş (RTL) gönderildi", ACK_AT);
+		assertThat(alarm.message()).endsWith("gönderildi");
+		verify(messagingTemplate).convertAndSend(eq("/topic/alarms"), payloadCaptor.capture());
+		assertThat(((AlarmEventDto) payloadCaptor.getValue()).event()).isEqualTo(AlarmEventType.UPDATED);
+		verify(eventPublisher, never()).publishEvent(any());
 	}
 
 	@Test

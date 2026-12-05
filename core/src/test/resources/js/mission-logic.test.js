@@ -36,6 +36,36 @@ function state(overrides) {
 
 const tests = {
 
+	// --- altitude frame of the chosen drone (CommandService.altitudeFrame) -------------------
+
+	'terrain setting with terrainStatus OK is above the ground'() {
+		const state = { droneId: 1, terrain: { terrainStatus: 'OK', agl: 80 } };
+		assertEqual(Logic.altitudeFrame('TERRAIN', state), 'TERRAIN', 'frame');
+		assertEqual(Logic.altitudeLabel('TERRAIN', state), 'yerden', 'label');
+	},
+
+	'terrain setting without terrain data falls back to above home'() {
+		for (const terrain of [{ terrainStatus: 'PENDING' }, { terrainStatus: 'UNAVAILABLE' },
+			{ terrainStatus: null }, null, undefined]) {
+			const state = { droneId: 1, terrain };
+			assertEqual(Logic.altitudeFrame('TERRAIN', state), 'RELATIVE', `frame of ${JSON.stringify(terrain)}`);
+			assertEqual(Logic.altitudeLabel('TERRAIN', state), 'kalkışa göre, arazi verisi yok',
+				`label of ${JSON.stringify(terrain)}`);
+		}
+	},
+
+	'terrain setting without a chosen drone shows the setting'() {
+		assertEqual(Logic.altitudeFrame('TERRAIN', null), 'TERRAIN', 'frame');
+		assertEqual(Logic.altitudeLabel('TERRAIN', null), 'yerden', 'label');
+	},
+
+	'relative setting is above home whatever the terrain'() {
+		const state = { droneId: 1, terrain: { terrainStatus: 'OK' } };
+		assertEqual(Logic.altitudeFrame('RELATIVE', state), 'RELATIVE', 'frame');
+		assertEqual(Logic.altitudeLabel('RELATIVE', state), 'kalkışa göre', 'label');
+		assertEqual(Logic.altitudeLabel('RELATIVE', null), 'kalkışa göre', 'label without a drone');
+	},
+
 	// --- moving the whole mission -----------------------------------------------------------
 
 	'offset moves every waypoint the same and keeps altitudes and order'() {
@@ -154,5 +184,65 @@ const tests = {
 
 	'a validation still on its way does not block'() {
 		assertEqual(Logic.actionReasons(state({ validation: null })).assign, null, 'pending');
+	},
+
+	// --- labels of overlapping drones (map.js layoutLabels) ------------------------------------
+
+	'labels of drones far apart stay in their normal place'() {
+		const offsets = Logic.labelOffsets([
+			{ id: 1, x: 100, y: 100, labelLeft: 22, stale: false },
+			{ id: 2, x: 140, y: 100, labelLeft: 22, stale: false },   // exactly 40 px: not overlapping
+		]);
+		assertEqual(offsets, { 1: { dx: 22, dy: 2, leader: false }, 2: { dx: 22, dy: 2, leader: false } }, 'offsets');
+	},
+
+	'labels of drones closer than 40 px are stacked in one column with leader lines'() {
+		const offsets = Logic.labelOffsets([
+			{ id: 1, x: 110, y: 105, labelLeft: 22, stale: false },
+			{ id: 2, x: 100, y: 100, labelLeft: 22, stale: false },
+			{ id: 3, x: 400, y: 400, labelLeft: 22, stale: false },
+		]);
+		// Sorted by height on the screen: drone 2 (y 100) first; the column is right of the rightmost symbol.
+		assertEqual(offsets[2], { dx: 32, dy: 2, leader: true }, 'upper drone');
+		assertEqual(offsets[1], { dx: 22, dy: 2 + 22 - 5, leader: true }, 'lower drone, one label further down');
+		assertEqual(offsets[3], { dx: 22, dy: 2, leader: false }, 'the drone far away');
+		// The labels do not overlap: their tops (relative to the screen) are a label's height apart.
+		assertEqual((105 + offsets[1].dy) - (100 + offsets[2].dy), 22, 'gap');
+	},
+
+	'a chain of close drones is one group and a stale label leaves room for its age'() {
+		const offsets = Logic.labelOffsets([
+			{ id: 'a', x: 0, y: 0, labelLeft: 20, stale: true },
+			{ id: 'b', x: 30, y: 10, labelLeft: 20, stale: false },
+			{ id: 'c', x: 60, y: 20, labelLeft: 20, stale: false },   // 70 px from a, but close to b
+		]);
+		assertEqual([offsets.a.leader, offsets.b.leader, offsets.c.leader], [true, true, true], 'all stacked');
+		assertEqual([0 + offsets.a.dy, 10 + offsets.b.dy, 20 + offsets.c.dy], [2, 2 + 22 + 14, 2 + 44 + 14], 'tops');
+		assertEqual([offsets.a.dx, offsets.b.dx, offsets.c.dx], [80, 50, 20], 'one column');
+	},
+
+	'zoomed in, the same drones get their normal labels back'() {
+		// The same two drones at twice the zoom: 4 times the distance on the screen.
+		const near = Logic.labelOffsets([{ id: 1, x: 0, y: 0, labelLeft: 22 }, { id: 2, x: 15, y: 0, labelLeft: 22 }]);
+		const far = Logic.labelOffsets([{ id: 1, x: 0, y: 0, labelLeft: 22 }, { id: 2, x: 60, y: 0, labelLeft: 22 }]);
+		assertEqual(near[1].leader, true, 'zoomed out');
+		assertEqual(far, { 1: { dx: 22, dy: 2, leader: false }, 2: { dx: 22, dy: 2, leader: false } }, 'zoomed in');
+	},
+
+	// --- mission progress line (missions.js progressParts) -----------------------------------
+
+	'before the first waypoint the line says how far it is instead of %0'() {
+		assertEqual(Logic.progressPhaseText({ phase: 'APPROACH', toFirstM: 2400 }), '1. noktaya gidiyor · 2,4 km', 'km');
+		assertEqual(Logic.progressPhaseText({ phase: 'APPROACH', toFirstM: 850.4 }), '1. noktaya gidiyor · 850 m', 'm');
+		assertEqual(Logic.progressPhaseText({ phase: 'APPROACH', toFirstM: null }), '1. noktaya gidiyor', 'unknown');
+		assertEqual(Logic.distanceParts(12345), { value: '12,3', unit: 'km' }, 'parts');
+	},
+
+	'completed and stopped missions say so; a flown mission shows its numbers'() {
+		assertEqual(Logic.progressPhaseText({ phase: 'COMPLETED' }), 'Tamamlandı', 'completed');
+		assertEqual(Logic.progressPhaseText({ phase: 'STOPPED' }), 'Durduruldu', 'stopped');
+		assertEqual(Logic.progressPhaseText({ phase: 'ACTIVE' }), null, 'active');
+		// An older core without missionPhase.
+		assertEqual(Logic.progressPhaseText({ phase: null }), null, 'no phase');
 	},
 };

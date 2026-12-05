@@ -18,6 +18,9 @@ import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
 import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.mission.service.MissionProgress;
+import com.otonomc3.core.config.SimProperties;
+import com.otonomc3.core.drone.service.DroneStateAssembler;
+import com.otonomc3.core.drone.service.FlightPhaseResolver;
 import com.otonomc3.core.mission.service.MissionProgressService;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,7 +54,8 @@ class DroneStateBroadcasterTest {
 
 	@BeforeEach
 	void setUp() {
-		broadcaster = new DroneStateBroadcaster(service, messagingTemplate, missionProgress);
+		broadcaster = new DroneStateBroadcaster(service, messagingTemplate,
+				new DroneStateAssembler(new FlightPhaseResolver(), missionProgress, new SimProperties(false)));
 	}
 
 	@Test

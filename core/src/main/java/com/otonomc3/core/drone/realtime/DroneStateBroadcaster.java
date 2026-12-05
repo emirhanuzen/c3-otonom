@@ -6,7 +6,7 @@ import com.otonomc3.core.config.WebSocketConfig;
 import com.otonomc3.core.drone.dto.DroneStateResponseDto;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
-import com.otonomc3.core.mission.service.MissionProgressService;
+import com.otonomc3.core.drone.service.DroneStateAssembler;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -26,13 +26,13 @@ public class DroneStateBroadcaster {
 
 	private final DroneLiveStateService service;
 	private final SimpMessageSendingOperations messagingTemplate;
-	private final MissionProgressService missionProgress;
+	private final DroneStateAssembler assembler;
 
 	public DroneStateBroadcaster(DroneLiveStateService service, SimpMessageSendingOperations messagingTemplate,
-			MissionProgressService missionProgress) {
+			DroneStateAssembler assembler) {
 		this.service = service;
 		this.messagingTemplate = messagingTemplate;
-		this.missionProgress = missionProgress;
+		this.assembler = assembler;
 	}
 
 	@Scheduled(fixedRateString = "${otonom.live.broadcast-interval:200ms}")
@@ -42,7 +42,7 @@ public class DroneStateBroadcaster {
 			return;
 		}
 		messagingTemplate.convertAndSend(TOPIC, states.stream()
-				.map(state -> DroneStateResponseDto.from(state, missionProgress.progress(state.message()).orElse(null)))
+				.map(state -> assembler.assemble(state))
 				.toList());
 	}
 

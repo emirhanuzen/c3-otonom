@@ -229,6 +229,25 @@ public class MissionController {
 		return ResponseEntity.accepted().location(URI.create("/api/commands/" + command.id())).body(command);
 	}
 
+	@Operation(summary = "Görevin güncel sürümünü İHA'ya yeniden yükle",
+			description = "Görev uçulurken düzenlendiyse İHA eski sürümü uçar (atamada outdated=true). Bu uç nokta "
+					+ "güncel sürümü doğrular ve temizse İHA'nın son bildirdiği noktadan başlayarak MISSION_UPLOAD "
+					+ "gönderir; atama ve tur sayısı korunur.")
+	@ApiResponse(responseCode = "202", description = "MISSION_UPLOAD gönderildi (veya gönderilemedi: FAILED)",
+			content = @Content(schema = @Schema(implementation = CommandDto.class)))
+	@ApiResponse(responseCode = "400", description = "Görev bu İHA'ya atanmamış",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "404", description = "Görev yok ya da bu İHA'dan hiç mesaj alınmadı",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "409", description = "Güncel sürüm yasak bölgelerden geçiyor (legs, waypointsInZone), "
+			+ "İHA çevrimiçi değil ya da uçuş aşaması yüklemeye uygun değil",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@PostMapping("/api/missions/{id}/reload")
+	public ResponseEntity<CommandDto> reload(@PathVariable long id, @Valid @RequestBody MissionAssignRequestDto request) {
+		CommandDto command = service.reload(id, request.droneId());
+		return ResponseEntity.accepted().location(URI.create("/api/commands/" + command.id())).body(command);
+	}
+
 	@Operation(summary = "Görevi tek tuşla başlat",
 			description = "Görev İHA'nın konumundan başlayarak doğrulanır. İHA havadaysa atama gibi MISSION_UPLOAD "
 					+ "gönderilir. Yerdeyse önce ilk noktanın irtifasına (30-300 m arasına sıkıştırılır) TAKEOFF gönderilir; "

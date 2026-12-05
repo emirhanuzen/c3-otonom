@@ -116,7 +116,14 @@ def test_mission_upload_defaults_to_no_loop_from_item_1():
 def test_land_params_are_normalized():
     command = parse_command(body(type="LAND", params={"approach": [38.6017, 39.285, 60], "land": [38.6125, 39.285]}))
     assert command.type is CommandType.LAND
-    assert command.params == {"approach": (38.6017, 39.285, 60.0), "land": (38.6125, 39.285)}
+    # Without altFrame the approach altitude stays above home.
+    assert command.params == {"approach": (38.6017, 39.285, 60.0), "land": (38.6125, 39.285), "altFrame": "RELATIVE"}
+
+
+def test_land_takes_the_terrain_frame():
+    command = parse_command(body(type="LAND", params={"approach": [38.6017, 39.285, 60], "land": [38.6125, 39.285],
+                                                      "altFrame": "TERRAIN"}))
+    assert command.params["altFrame"] == "TERRAIN"
 
 
 def test_extra_params_are_ignored():
@@ -153,6 +160,7 @@ def test_extra_params_are_ignored():
     ("LAND", {"approach": [38.6, 39.3, -1], "land": [38.6, 39.3]}),
     ("LAND", {"approach": [38.6, 39.3, 60]}),
     ("LAND", {"approach": [38.6, 39.3, 60], "land": [91, 39.3]}),
+    ("LAND", {"approach": [38.6, 39.3, 60], "land": [38.6, 39.3], "altFrame": "AMSL"}),
     ("MISSION_UPLOAD", {}),
     ("MISSION_UPLOAD", {"waypoints": [[38.6, 39.3, 100]] * 101}),
     ("MISSION_UPLOAD", {"waypoints": [[38.6, 39.3, 100]], "loop": 1}),

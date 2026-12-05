@@ -58,6 +58,15 @@ public interface AlarmRepository extends JpaRepository<AlarmEntity, Long> {
 	@Query("UPDATE AlarmEntity a SET a.acknowledgedAt = :at WHERE a.id = :id AND a.acknowledgedAt IS NULL")
 	int acknowledge(@Param("id") long id, @Param("at") Instant at);
 
+	/** Adds text to the end of the message of an active alarm, without changing its severity. */
+	@Transactional
+	@Modifying
+	@Query("""
+			UPDATE AlarmEntity a SET a.message = CONCAT(a.message, :suffix), a.updatedAt = :at
+			WHERE a.id = :id AND a.clearedAt IS NULL
+			""")
+	int appendMessage(@Param("id") long id, @Param("suffix") String suffix, @Param("at") Instant at);
+
 	/** Clears every alarm that is still active; used at startup. */
 	@Transactional
 	@Modifying

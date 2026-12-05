@@ -95,8 +95,8 @@ public class DroneLiveStateService {
 	}
 
 	/**
-	 * The first position the drone reported while on the ground (disarmed, or below
-	 * {@link #GROUND_ALT_REL_M} relative altitude) in its current adapter session: where it took
+	 * The first position the drone reported while on the ground (FlightPhase GROUND_SAFE or
+	 * GROUND_ARMED) in its current adapter session: where it took
 	 * off, the home when the autopilot's own (HOME_POSITION) is unknown. Empty when the core has
 	 * only seen it in the air.
 	 */
@@ -105,18 +105,13 @@ public class DroneLiveStateService {
 		return position == null ? Optional.empty() : Optional.of(new double[] { position.lat(), position.lon() });
 	}
 
-	/** Below this relative altitude (m) a position counts as on the ground, like CommandValidator.MIN_AIRBORNE_ALT_REL. */
-	static final double GROUND_ALT_REL_M = 10;
-
 	private void rememberGroundPosition(TelemetryMessageDto message) {
 		TelemetryMessageDto.Position position = message.position();
 		if (position == null || position.lat() == null || position.lon() == null) {
 			return;
 		}
-		Boolean armed = message.status() == null ? null : message.status().armed();
-		boolean onGround = Boolean.FALSE.equals(armed)
-				|| (position.altRel() != null && position.altRel() < GROUND_ALT_REL_M);
-		if (!onGround) {
+		// On the ground by the one flight phase rule; an unknown phase is not the ground.
+		if (!FlightPhaseResolver.phase(message, false).onGround()) {
 			return;
 		}
 		groundPositions.compute(message.droneId(), (droneId, current) ->

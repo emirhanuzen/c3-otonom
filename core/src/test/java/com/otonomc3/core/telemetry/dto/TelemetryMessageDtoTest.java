@@ -54,6 +54,20 @@ class TelemetryMessageDtoTest {
 	}
 
 	@Test
+	void readsTheMissionSeqOfTheStatus() {
+		// The edge adapter's status.missionSeq (MAVLink MISSION_CURRENT.seq), which MissionProgressService follows.
+		String json = """
+				{"schemaVersion":2,"droneId":1,"sessionId":"6f1c2a4e-9b1d-4c3e-8a7f-2d5e6b7c8d9e","seq":0,
+				 "timestamp":"2026-10-24T12:34:56.789Z",
+				 "status":{"mode":"AUTO","armed":true,"fenceBreached":null,"fenceBreachCount":null,"missionSeq":3}}
+				""";
+
+		TelemetryMessageDto message = jsonMapper.readValue(json, TelemetryMessageDto.class);
+
+		assertThat(message.status().missionSeq()).isEqualTo(3);
+	}
+
+	@Test
 	void missingAndNullSectionsBecomeNull() {
 		String json = """
 				{"schemaVersion":2,"droneId":1,"sessionId":"6f1c2a4e-9b1d-4c3e-8a7f-2d5e6b7c8d9e","seq":0,

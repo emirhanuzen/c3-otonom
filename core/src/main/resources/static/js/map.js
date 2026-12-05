@@ -16,11 +16,11 @@
  * alarm blinks; Space acknowledges the selected drone's (else the first) one.
  *
  * Drones are drawn as APP-6 / MIL-STD-2525 symbols (milsymbol: friendly air, unmanned aerial
- * vehicle, frame in the drone's color) or, as chosen in "Katmanlar", as a simple airplane turned
- * to the heading. Next to each a mono label "IHA-2 / 098m / 22" (name / altitude / speed) and a
+ * vehicle, 36 px, frame filled with the drone's color and a fixed-wing airplane inside; gray while
+ * STALE or LOST) or, as chosen in "Katmanlar", as a simple airplane turned to the heading. Next to each a mono label "IHA-2 / 098m / 22" (name / altitude / speed) and a
  * speed vector as long as the way flown in 30 s. A drone whose data is stale (STALE or LOST) is
  * faded everywhere (symbol, label, trail, list row, card values) and shows its data's age; a LOST
- * one keeps a gray frame at its last known position and loses its vector.
+ * one stays at its last known position and loses its vector.
  *
  * Clicking a drone (icon, list, alarm or keys 1-9) selects it: a card at the bottom
  * of the map shows its values (compass tape, attitude indicator, altitude and speed,
@@ -53,6 +53,7 @@
  */
 (() => {
 	const Ui = window.OtonomUi;
+	const MissionLogic = window.OtonomMissionLogic;
 	const CENTER = [38.6069, 39.2914]; // Elazığ Airport
 	const ZOOM = 14;
 	const RECONNECT_DELAY_MS = 2000;
@@ -91,7 +92,10 @@
 	 * vehicle). milsymbol 2.x reads it (docs: "Number based SIDC").
 	 */
 	const UAV_SIDC = '10030100001103000000';
-	const SYMBOL_SIZE = 20;
+	/** milsymbol's size (px of its 100-unit octagon). */
+	const SYMBOL_SIZE = 36;
+	/** The airplane's 24-unit path inside the symbol, in milsymbol units (about 60 of the frame's 110). */
+	const SYMBOL_ICON_SCALE = 3;
 	/** The speed vector is as long as the way flown in this time (also the predicted zone check's horizon). */
 	const VECTOR_SECONDS = 30;
 	/** Below this ground speed (m/s) no vector is drawn. */
@@ -228,29 +232,15 @@
 	const TOAST_PENDING_MS = 20000;
 	const COMMAND_STATUS_MEMORY = 200;
 	/**
-	 * Commands the core refuses (409) while the drone is on the ground, i.e. disarmed
-	 * or below MIN_AIRBORNE_ALT_REL_M (CommandType.requiresAirborne and
-	 * CommandValidator.MIN_AIRBORNE_ALT_REL). RTL and the FAULT_* commands are exempt.
+	 * Which command a drone can take now, its status line and its main button all come from the
+	 * core's live state (flightPhase, availableCommands, statusText, primaryCommand: FlightPhaseResolver
+	 * and CommandRules); the page works none of them out itself.
 	 */
-	const AIRBORNE_COMMANDS = new Set(['GOTO', 'ROUTE', 'MISSION_UPLOAD', 'LAND', 'LOITER', 'RESUME_MISSION']);
-	const MIN_AIRBORNE_ALT_REL_M = 10;
-	const ON_GROUND_REASON = 'İHA yerde, önce kalkış yapılmalı';
+	const GROUND_PHASES = new Set(['GROUND_SAFE', 'GROUND_ARMED']);
 	/** TAKEOFF limits and default, as in CommandValidator. */
 	const TAKEOFF_DEFAULT_ALT_M = 60;
 	const TAKEOFF_MIN_ALT_M = 30;
 	const TAKEOFF_MAX_ALT_M = 300;
-	const ALREADY_AIRBORNE_REASON = 'İHA zaten havada';
-	/**
-	 * RTL is only greyed out here: the core still accepts it on the ground
-	 * (CommandType.requiresAirborne), this just keeps the operator from sending a no-op.
-	 */
-	const RTL_ON_GROUND_REASON = 'İHA yerde';
-	/** The core refuses DISARM at or above these (CommandValidator.DISARM_MAX_ALT_REL / _GROUND_SPEED). */
-	const DISARM_MAX_ALT_REL_M = 5;
-	const DISARM_MAX_GROUND_SPEED_MS = 3;
-	const DISARM_IN_FLIGHT_REASON = "Havadayken motor kapatılamaz - İniş yap'ı kullanın";
-	const DISARMED_REASON = 'Motorlar zaten kapalı';
-	const ARMED_UNKNOWN_REASON = 'Motorların durumu bilinmiyor';
 
 	let selectedDroneId = null;
 	/** The command waiting for a GOTO point or for the confirm box: { type, droneId, params?, marker? }. */
@@ -581,7 +571,8 @@
 				: missions.progressParts(mission);
 			// How far the drone is from the planned line of the leg it flies (core: missionDeviation).
 			const deviation = state.missionDeviation;
-			if (deviation != null && !mission.launch) {
+			// Only while it flies the mission's legs (not before the first waypoint, nor once done or stopped).
+			if (deviation != null && !mission.launch && (mission.phase ?? 'ACTIVE') === 'ACTIVE') {
 				parts.push(`<span title="İHA'nın uçtuğu bacağın planlanan çizgisine uzaklığı">Sapma `
 					+ `<span class="num">${Math.round(deviation)}</span><span class="unit">m</span></span>`);
 			}
@@ -736,7 +727,9 @@
 			droneId: entry.state.droneId,
 			label: label(entry.state.droneId),
 			online: entry.state.linkStatus === 'ONLINE',
-			onGround: isOnGround(entry.state),
+			onGround: GROUND_PHASES.has(entry.state.flightPhase),
+			missionOutdated: entry.state.missionOutdated === true,
+			flightPhase: entry.state.flightPhase ?? null,
 		})),
 		droneColor: (droneId) => droneColor(droneId),
 		droneLabel: (droneId) => label(droneId),
@@ -852,6 +845,8 @@
 	function update(state) {
 		let entry = drones.get(state.droneId);
 		const linkChanged = entry?.state.linkStatus !== state.linkStatus;
+		// The mission editor's altitude label follows the drone's terrain data.
+		const terrainChanged = entry?.state.terrain?.terrainStatus !== state.terrain?.terrainStatus;
 		if (!entry) {
 			entry = { segments: [], marker: null, vector: null, symbolKey: null };
 			entry.listItem = createListItem(state.droneId);
@@ -859,8 +854,10 @@
 			loadFenceStatus(state.droneId);
 		}
 		entry.state = state;
-		if (linkChanged) {
+		if (linkChanged || terrainChanged) {
 			missions.refreshDrones();
+		}
+		if (linkChanged) {
 			restyleTrail(entry);
 		}
 
@@ -885,7 +882,7 @@
 			updateCommandControls();
 			renderDroneCard();
 		}
-		if (landingDrones.has(state.droneId) && state.status?.armed === false) {
+		if (landingDrones.has(state.droneId) && state.flightPhase === 'GROUND_SAFE') {
 			landingDrones.delete(state.droneId);
 			showToast('accepted', `${label(state.droneId)} · ${Commands.TYPE_LABELS.LAND}`, 'İndi',
 				'Otopilot inişten sonra motorları kapattı', TOAST_ACCEPTED_MS * 2);
@@ -904,6 +901,7 @@
 			iconSize: [0, 0],
 			iconAnchor: [0, 0],
 			html: `<div class="drone-mark" style="--drone-color: ${droneColor(droneId)}">
+					<div class="drone-leader" hidden></div>
 					<div class="drone-symbol"></div>
 					<svg class="drone-plane" viewBox="0 0 24 24"><path d="${PLANE_PATH}"/></svg>
 					<span class="drone-label"></span>
@@ -920,22 +918,35 @@
 	/** symbolKey -> { svg, anchor, width } of a milsymbol symbol, so it is drawn once per look, not per update. */
 	const symbolCache = new Map();
 
-	/** The APP-6 symbol: friendly UAV, frame in the drone's color, gray once the link is lost. */
-	function militarySymbol(color, lost) {
-		const key = `${color}|${lost}`;
+	/** milsymbol takes frameColor only as a color mode (one color per standard identity); a string is ignored. */
+	function colorMode(color) {
+		return { Civilian: color, Friend: color, Hostile: color, Neutral: color, Unknown: color, Suspect: color };
+	}
+
+	/**
+	 * The APP-6 symbol: friendly UAV frame filled with the drone's color (gray while its data is stale),
+	 * with the fixed-wing airplane (PLANE_PATH, nose up) drawn inside in --uav-ink instead of milsymbol's
+	 * icon. milsymbol draws in its own units (the octagon is 50..150, its center 100,100), which the
+	 * SVG's viewBox maps to SYMBOL_SIZE px; the airplane is added in those units.
+	 */
+	function militarySymbol(color, stale) {
+		const key = `${color}|${stale}`;
 		let symbol = symbolCache.get(key);
 		if (!symbol) {
-			const frame = lost ? Ui.color('--text-3') : color;
+			const ink = Ui.color('--uav-ink');
 			const ms = new window.ms.Symbol(UAV_SIDC, {
 				size: SYMBOL_SIZE,
-				frameColor: frame,
-				iconColor: frame,
-				fillColor: Ui.color('--bg-1'),
-				fillOpacity: 0.9,
+				icon: false,
+				frameColor: colorMode(ink),
+				fillColor: stale ? Ui.color('--text-3') : color,
+				fillOpacity: 1,
 				outlineColor: Ui.color('--bg-0'),
 				outlineWidth: 2,
 			});
-			symbol = { svg: ms.asSVG(), anchor: ms.getAnchor(), width: ms.getSize().width, key };
+			const plane = `<path d="${PLANE_PATH}" fill="${ink}" transform="translate(100 99) scale(${SYMBOL_ICON_SCALE}) `
+				+ 'translate(-12 -12)"/>';
+			const svg = ms.asSVG().replace(/<\/svg>\s*$/, `${plane}</svg>`);
+			symbol = { svg, anchor: ms.getAnchor(), width: ms.getSize().width, key };
 			symbolCache.set(key, symbol);
 		}
 		return symbol;
@@ -949,7 +960,6 @@
 		}
 		const mark = element.querySelector('.drone-mark');
 		const status = state.linkStatus.toLowerCase();
-		const lost = state.linkStatus === 'LOST';
 		const ring = hasCriticalAlarm(state.droneId) ? ' has-critical' : '';
 		const selected = state.droneId === selectedDroneId ? ' selected' : '';
 		mark.className = `drone-mark status-${status}${ring}${selected}`;
@@ -960,7 +970,7 @@
 		const ageEl = mark.querySelector('.drone-age');
 		let labelLeft = 18;
 		if (symbology === 'military' && window.ms) {
-			const symbol = militarySymbol(droneColor(state.droneId), lost);
+			const symbol = militarySymbol(droneColor(state.droneId), isStale(state));
 			if (entry.symbolKey !== symbol.key) {
 				symbolEl.innerHTML = symbol.svg;
 				symbolEl.style.left = `${-symbol.anchor.x}px`;
@@ -977,11 +987,75 @@
 			const heading = state.position?.heading;
 			plane.style.transform = heading == null ? '' : `rotate(${heading}deg)`;
 		}
-		labelEl.style.left = `${labelLeft}px`;
-		ageEl.style.left = `${labelLeft}px`;
+		entry.labelLeft = labelLeft;
 		labelEl.textContent = markerLabel(state);
 		ageEl.textContent = isStale(state) ? formatAge(state.ageMs) : '';
+		placeLabel(entry);
+		scheduleLabelLayout();
 	}
+
+	// --- Labels of overlapping drones ------------------------------------------------
+
+	/** droneId -> { dx, dy, leader } of MissionLogic.labelOffsets, from the last layout. */
+	let labelOffsets = {};
+	let labelLayoutPending = false;
+
+	/** Lays the labels out again at the next frame; many updates in one frame cost one layout. */
+	function scheduleLabelLayout() {
+		if (labelLayoutPending) {
+			return;
+		}
+		labelLayoutPending = true;
+		requestAnimationFrame(() => {
+			labelLayoutPending = false;
+			layoutLabels();
+		});
+	}
+
+	/**
+	 * Stacks the labels of drones whose symbols are closer than 40 px on the screen, each tied to its
+	 * symbol by a thin leader line (MissionLogic.labelOffsets); the others keep their normal place.
+	 */
+	function layoutLabels() {
+		const markers = [];
+		drones.forEach((entry) => {
+			if (entry.marker && entry.marker.getElement() && map.hasLayer(entry.marker)) {
+				const point = map.latLngToLayerPoint(entry.marker.getLatLng());
+				markers.push({ id: entry.state.droneId, x: point.x, y: point.y, labelLeft: entry.labelLeft ?? 18,
+					stale: isStale(entry.state) });
+			}
+		});
+		labelOffsets = MissionLogic.labelOffsets(markers);
+		drones.forEach((entry) => placeLabel(entry));
+	}
+
+	/** Puts the drone's label (and age) where the last layout said, with its leader line when moved. */
+	function placeLabel(entry) {
+		const element = entry.marker?.getElement();
+		if (!element) {
+			return;
+		}
+		const offset = labelOffsets[entry.state.droneId]
+			?? { dx: entry.labelLeft ?? 18, dy: MissionLogic.LABEL_TOP_PX, leader: false };
+		const labelEl = element.querySelector('.drone-label');
+		const ageEl = element.querySelector('.drone-age');
+		const leaderEl = element.querySelector('.drone-leader');
+		labelEl.style.left = `${Math.round(offset.dx)}px`;
+		labelEl.style.top = `${Math.round(offset.dy)}px`;
+		ageEl.style.left = `${Math.round(offset.dx)}px`;
+		ageEl.style.top = `${Math.round(offset.dy + MissionLogic.LABEL_AGE_TOP_PX)}px`;
+		leaderEl.hidden = !offset.leader;
+		if (offset.leader) {
+			// From the symbol's center to the middle of the label's left edge; the symbol covers its start.
+			const x = offset.dx;
+			const y = offset.dy + MissionLogic.LABEL_MID_PX;
+			leaderEl.style.width = `${Math.hypot(x, y)}px`;
+			leaderEl.style.transform = `rotate(${Math.atan2(y, x)}rad)`;
+		}
+	}
+
+	// Zooming changes the symbols' distances on the screen: zoomed in far enough, the labels go back.
+	map.on('zoomend viewreset', scheduleLabelLayout);
 
 	/** "IHA-2 / 098m / 22": name, altitude above home (m, 3 digits), ground speed (m/s). */
 	function markerLabel(state) {
@@ -1146,8 +1220,12 @@
 			offlineReason = `${link}, komut gönderilemez`;
 			// The link state is already next to the name.
 			targetText = 'Komut gönderilemez';
-		} else if (isOnGround(entry.state)) {
-			targetText = ON_GROUND_REASON;
+		} else {
+			// The core's status line, e.g. "Görevde · Şafak Operasyonu" or "Yerde, motorlar kapalı".
+			targetText = entry.state.statusText ?? '';
+			if (entry.state.missionOutdated) {
+				targetText += ' · eski sürüm';
+			}
 		}
 		commandTargetEl.textContent = targetText;
 		commandTargetEl.hidden = targetText === '';
@@ -1159,8 +1237,9 @@
 			const pendingReason = pendingCommand !== null ? 'Önce bekleyen komutu gönderin veya vazgeçin' : null;
 			button.title = reason ?? offlineReason ?? pendingReason ?? button.dataset.title ?? '';
 			button.classList.toggle('grounded', reason !== null);
-			// The primary action (DESIGN.md 5): Havalan on the ground, Göreve devam in the air; the rest are ghosts.
-			const primary = button.dataset.command === (entry && isOnGround(entry.state) ? 'TAKEOFF' : 'RESUME_MISSION');
+			// The primary action (DESIGN.md 5) is the core's primaryCommand: Havalan on the ground, Bekle on a
+			// mission in the air, Göreve devam off it; the rest are ghosts.
+			const primary = entry != null && button.dataset.command === entry.state.primaryCommand;
 			button.classList.toggle('primary', primary);
 			button.classList.toggle('ghost', !primary);
 			if (button.dataset.command === 'TAKEOFF') {
@@ -1180,54 +1259,13 @@
 	}
 
 	/**
-	 * Like the core, only a known value blocks: armed=false or a relative altitude
-	 * below MIN_AIRBORNE_ALT_REL_M. Unknown values let the command through.
-	 */
-	function isOnGround(state) {
-		const altRel = state?.position?.altRel;
-		return state?.status?.armed === false || (altRel != null && altRel < MIN_AIRBORNE_ALT_REL_M);
-	}
-
-	/** Like the core's TAKEOFF check: armed at or above MIN_AIRBORNE_ALT_REL_M. */
-	function isAirborne(state) {
-		const altRel = state?.position?.altRel;
-		return state?.status?.armed === true && altRel != null && altRel >= MIN_AIRBORNE_ALT_REL_M;
-	}
-
-	/** Like the core's DISARM check: high or fast enough to be flying (or rolling). */
-	function isMoving(state) {
-		const altRel = state?.position?.altRel;
-		const speed = state?.velocity?.groundSpeed;
-		return (altRel != null && altRel >= DISARM_MAX_ALT_REL_M)
-			|| (speed != null && speed >= DISARM_MAX_GROUND_SPEED_MS);
-	}
-
-	/**
-	 * Why the drone's latest state does not allow the command, or null. Mirrors the
-	 * core's 409 checks; DISARM is stricter and needs a drone known to be armed.
+	 * Why the drone cannot take the command now, or null: the core's reason from its live state
+	 * (availableCommands, the same table as its 409 checks). A state without the field (an older
+	 * core) blocks nothing; the core still refuses what it must.
 	 */
 	function blockReason(droneId, type) {
-		const state = drones.get(droneId)?.state;
-		if (AIRBORNE_COMMANDS.has(type)) {
-			return isOnGround(state) ? ON_GROUND_REASON : null;
-		}
-		if (type === 'TAKEOFF') {
-			return isAirborne(state) ? ALREADY_AIRBORNE_REASON : null;
-		}
-		if (type === 'RTL') {
-			return state?.status?.armed === false ? RTL_ON_GROUND_REASON : null;
-		}
-		if (type === 'DISARM') {
-			const armed = state?.status?.armed;
-			if (armed === false) {
-				return DISARMED_REASON;
-			}
-			if (armed !== true) {
-				return ARMED_UNKNOWN_REASON;
-			}
-			return isMoving(state) ? DISARM_IN_FLIGHT_REASON : null;
-		}
-		return null;
+		const availability = drones.get(droneId)?.state?.availableCommands?.[type];
+		return availability && !availability.enabled ? (availability.reason ?? 'Şu an verilemez') : null;
 	}
 
 	/** The altitude in the takeoff box, or null when it is not a number within the limits. */
@@ -1512,7 +1550,11 @@
 		toast.status = command.status;
 		const cls = Commands.statusClass(command.status);
 		// The adapter separates the parts of a detail with "; " (e.g. one per PreArm reason).
-		const detail = cls === 'failed' ? command.detail?.split('; ').join('\n') : null;
+		// The core's note (e.g. the terrain fallback) is shown in every state.
+		// The core's Turkish text (detailText) keeps the "; " between the parts.
+		const parts = [cls === 'failed' ? Commands.detailText(command)?.split('; ').join('\n') : null, command.note]
+			.filter(Boolean);
+		const detail = parts.length > 0 ? parts.join('\n') : null;
 		let duration = cls === 'pending' ? TOAST_PENDING_MS : (cls === 'accepted' ? TOAST_ACCEPTED_MS : TOAST_FAILED_MS);
 		if (command.status === 'REJECTED') {
 			duration = TOAST_REJECTED_MS;

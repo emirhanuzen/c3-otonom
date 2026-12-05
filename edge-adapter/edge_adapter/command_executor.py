@@ -41,11 +41,14 @@ MAX_COMMAND_AGE_S = 10  # a command issued longer ago than this is not carried o
 # A refused TAKEOFF reports the "PreArm:" STATUSTEXTs received from this long before
 # the command started until it ended.
 PREARM_WINDOW_S = 3
-# ArduPilot sends the COMMAND_ACK of a refused arm at once but queues the STATUSTEXTs
-# with the reasons, so they arrive after it; they are waited for this long.
-PREARM_GRACE_S = 1
+# After a refused arm the adapter sends MAV_CMD_RUN_PREARM_CHECKS, which makes ArduPilot
+# send its "PreArm:" STATUSTEXTs again (the queued ones of the refusal also arrive after its
+# COMMAND_ACK); they are collected for this long.
+PREARM_COLLECT_S = 2
 PREARM_PREFIX = "PreArm:"
 PREARM_MEMORY = 20      # PreArm messages kept per aircraft
+# The detail's last part when no PreArm message came at all (the core translates it).
+PREARM_NO_REASON = "the autopilot reported no reason, see the MAVProxy console"
 
 AUTOPILOT = mavlink.MAV_COMP_ID_AUTOPILOT1
 
@@ -62,9 +65,21 @@ PARAM_L1_PERIOD = "NAVL1_PERIOD"             # seconds: L1 controller period, sm
 # Terrain following, set once per aircraft when the adapter first hears it (setup_terrain).
 PARAM_TERRAIN_ENABLE = "TERRAIN_ENABLE"
 PARAM_TERRAIN_FOLLOW = "TERRAIN_FOLLOW"
+# Battery failsafe, set once per aircraft when the adapter first hears it (setup_battery):
+# both the low and the critical failsafe return home (ArduPlane BATT_FS_*_ACT 1 = RTL). ArduPilot
+# has no percentage thresholds, so the remaining-capacity ones (mAh) are set from BATT_CAPACITY to
+# the core's alarm levels (otonom.alarm.battery-warning-percent / -critical-percent).
+PARAM_BATT_FS_LOW_ACT = "BATT_FS_LOW_ACT"
+PARAM_BATT_FS_CRT_ACT = "BATT_FS_CRT_ACT"
+PARAM_BATT_CAPACITY = "BATT_CAPACITY"          # mAh
+PARAM_BATT_LOW_MAH = "BATT_LOW_MAH"
+PARAM_BATT_CRT_MAH = "BATT_CRT_MAH"
+BATT_FS_ACTION_RTL = 1
+BATTERY_LOW_PERCENT = 30
+BATTERY_CRITICAL_PERCENT = 15
 # A parameter the firmware may not have: without a PARAM_VALUE within this it is skipped.
 OPTIONAL_PARAM_TIMEOUT_S = 2
-# altFrame of ROUTE / MISSION_UPLOAD -> MAVLink frame of the waypoint items.
+# altFrame of GOTO / ROUTE / MISSION_UPLOAD / LAND -> MAVLink frame of the waypoint items.
 ALT_FRAMES = {
     "RELATIVE": mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
     "TERRAIN": mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT_INT,
@@ -132,7 +147,7 @@ def _utcnow():
 
 class CommandExecutor:
     def __init__(self, reader, reply_timeout_s=REPLY_TIMEOUT_S, max_age_s=MAX_COMMAND_AGE_S,
-                 monotonic=time.monotonic, utcnow=_utcnow, setup_terrain=False):
+                 monotonic=time.monotonic, utcnow=_utcnow, setup_terrain=False, setup_battery=False):
         self.reader = reader
         self.reply_timeout_s = reply_timeout_s
         self.max_age = timedelta(seconds=max_age_s)
@@ -147,6 +162,9 @@ class CommandExecutor:
         # setup_terrain: TERRAIN_ENABLE=1 and TERRAIN_FOLLOW=1 on every aircraft once, when first heard.
         self._setup_terrain = setup_terrain
         self._terrain_setup_done = set()   # drone ids whose setup has started
+        # setup_battery: the battery failsafe (BATT_FS_*) on every aircraft once, after the terrain setup.
+        self._setup_battery = setup_battery
+        self._battery_setup_done = set()
 
     # --- Called from the main loop ----------------------------------------------
     def handle_message(self, body):
@@ -186,8 +204,8 @@ class CommandExecutor:
                 else:
                     self._finish_run(run, CommandStatus.TIMEOUT,
                                      f"no {run.wait.description} within {self.reply_timeout_s:g} s")
-        if self._setup_terrain:
-            self._start_terrain_setups()
+        if self._setup_terrain or self._setup_battery:
+            self._start_setups()
         for drone_id in list(self._queues):
             self._start_next(drone_id)
         for drone_id, until in list(self._link_drop_until.items()):
@@ -255,14 +273,20 @@ class CommandExecutor:
         self._finish_command(run.command, status, detail)
 
     # --- Terrain setup -----------------------------------------------------------
-    def _start_terrain_setups(self):
-        """Start the terrain setup of every aircraft heard from that has none yet and is not busy."""
+    def _start_setups(self):
+        """Start the next setup (terrain, then battery failsafe) of every aircraft heard from that is not busy."""
         for drone_id in sorted(getattr(self.reader, "fleet", {})):
-            if (drone_id in self._terrain_setup_done or drone_id in self._running or self._queues.get(drone_id)
+            if (drone_id in self._running or self._queues.get(drone_id)
                     or self.reader.connection_for(drone_id) is None):
                 continue
-            self._terrain_setup_done.add(drone_id)
-            run = _Run(None, self._terrain_setup(drone_id), internal=(drone_id, "Terrain setup"))
+            if self._setup_terrain and drone_id not in self._terrain_setup_done:
+                self._terrain_setup_done.add(drone_id)
+                run = _Run(None, self._terrain_setup(drone_id), internal=(drone_id, "Terrain setup"))
+            elif self._setup_battery and drone_id not in self._battery_setup_done:
+                self._battery_setup_done.add(drone_id)
+                run = _Run(None, self._battery_setup(drone_id), internal=(drone_id, "Battery failsafe setup"))
+            else:
+                continue
             self._running[drone_id] = run
             self._advance(run, None)
 
@@ -273,6 +297,25 @@ class CommandExecutor:
         detail = f"{enable}, {follow}"
         if "skipped" in detail:
             # Logged as a warning: the aircraft will not follow the terrain.
+            raise _Outcome(CommandStatus.FAILED, detail)
+        return detail
+
+    def _battery_setup(self, drone_id):
+        """BATT_FS_LOW_ACT and BATT_FS_CRT_ACT to RTL, then BATT_LOW_MAH / BATT_CRT_MAH to the alarm
+        percentages of BATT_CAPACITY; each checked with its PARAM_VALUE, a missing one logged and skipped."""
+        parts = []
+        for name in (PARAM_BATT_FS_LOW_ACT, PARAM_BATT_FS_CRT_ACT):
+            parts.append((yield from self._try_set_param(drone_id, name, BATT_FS_ACTION_RTL)))
+        capacity = yield from self._try_read_param(drone_id, PARAM_BATT_CAPACITY)
+        if capacity is None or capacity <= 0:
+            parts.append(f"{PARAM_BATT_CAPACITY} unknown, thresholds skipped")
+        else:
+            for name, percent in ((PARAM_BATT_LOW_MAH, BATTERY_LOW_PERCENT),
+                                  (PARAM_BATT_CRT_MAH, BATTERY_CRITICAL_PERCENT)):
+                parts.append((yield from self._try_set_param(drone_id, name, round(capacity * percent / 100))))
+        detail = ", ".join(parts)
+        if "skipped" in detail:
+            # Logged as a warning: the autopilot's own battery failsafe may not return home.
             raise _Outcome(CommandStatus.FAILED, detail)
         return detail
 
@@ -305,7 +348,8 @@ class CommandExecutor:
             route = yield from self._route(drone_id, params["waypoints"], params.get("altFrame", "RELATIVE"))
             return f"{navigation}{route}"
         if kind is CommandType.LAND:
-            return (yield from self._land(drone_id, params["approach"], params["land"]))
+            return (yield from self._land(drone_id, params["approach"], params["land"],
+                                          params.get("altFrame", "RELATIVE")))
         if kind is CommandType.MISSION_UPLOAD:
             navigation = yield from self._navigation_params(drone_id, params)
             mission = yield from self._mission_upload(drone_id, params["waypoints"], params["loop"],
@@ -365,12 +409,15 @@ class CommandExecutor:
         command = mavlink.MAV_CMD_COMPONENT_ARM_DISARM
         ack = yield from self._command_long_ack(drone_id, command, 1)
         if ack.result != mavlink.MAV_RESULT_ACCEPTED:
-            # Let the queued "PreArm:" STATUSTEXTs arrive; this wait never times out the command.
-            yield _Await("PreArm STATUSTEXT", lambda m: False, timeout_s=PREARM_GRACE_S, optional=True)
+            # Ask the autopilot to run (and report) its pre-arm checks again. Its COMMAND_ACK is not
+            # awaited: the STATUSTEXTs are what matters, and a stray ACK matches no later command.
+            self._connection(drone_id).mav.command_long_send(
+                drone_id, AUTOPILOT, mavlink.MAV_CMD_RUN_PREARM_CHECKS, 0, 0, 0, 0, 0, 0, 0, 0)
+            # Collect the "PreArm:" STATUSTEXTs; this wait never times out the command.
+            yield _Await("PreArm STATUSTEXT", lambda m: False, timeout_s=PREARM_COLLECT_S, optional=True)
             detail = f"arming refused by the aircraft: {_result_name(ack.result)}"
             reasons = self._prearm_reasons(drone_id, prearm_since)
-            if reasons:
-                detail += "; " + "; ".join(reasons)
+            detail += "; " + "; ".join(reasons or [PREARM_NO_REASON])
             raise _Outcome(CommandStatus.REJECTED, detail)
         return f"{altitude}, mode TAKEOFF set, armed"
 
@@ -469,6 +516,18 @@ class CommandExecutor:
         log.info("Drone %s: parameter %s=%g set", drone_id, name, value)
         return f"{name}={value:g}"
 
+    def _try_read_param(self, drone_id, name):
+        """PARAM_REQUEST_READ; the value of its PARAM_VALUE, or None (logged) when none comes in time."""
+        self._connection(drone_id).mav.param_request_read_send(drone_id, AUTOPILOT, name.encode("ascii"), -1)
+        reply = yield _Await(f"PARAM_VALUE for {name}",
+                             lambda m: m.get_type() == "PARAM_VALUE" and _param_id(m) == name,
+                             timeout_s=OPTIONAL_PARAM_TIMEOUT_S, optional=True)
+        if reply is None:
+            log.warning("Drone %s: parameter %s did not answer within %g s (not on this firmware?)",
+                        drone_id, name, OPTIONAL_PARAM_TIMEOUT_S)
+            return None
+        return reply.param_value
+
     def _route(self, drone_id, waypoints, alt_frame="RELATIVE"):
         """Upload the route as the mission, make item 1 current, then switch to AUTO.
 
@@ -506,26 +565,28 @@ class CommandExecutor:
         return (f"{kind} of {len(waypoints)} waypoint(s) uploaded{_frame_text(alt_frame)}, item {start_seq} current, "
                 f"{mode}")
 
-    def _land(self, drone_id, approach, land):
+    def _land(self, drone_id, approach, land, alt_frame="RELATIVE"):
         """Upload a landing: [home, DO_LAND_START, approach waypoint, NAV_LAND], start at DO_LAND_START, AUTO.
 
         DO_LAND_START marks where the landing sequence begins (an RTL with RTL_AUTOLAND or a later
         DO_LAND_START also finds it). It is not a navigation command, so ArduPilot may report the
         approach waypoint (item 2) as current right away; MISSION_CURRENT 1 or 2 both count.
         After the touchdown the autopilot disarms by itself (LAND_DISARMDELAY).
+        alt_frame only changes the approach waypoint; DO_LAND_START and NAV_LAND (alt 0) stay above home.
         """
         approach_lat, approach_lon, approach_alt = approach
         land_lat, land_lon = land
         items = [
             self._home_placeholder(drone_id, (land_lat, land_lon, 0)),
             (mavlink.MAV_CMD_DO_LAND_START, mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT, 0, 0, land_lat, land_lon, 0),
-            _nav_item(mavlink.MAV_CMD_NAV_WAYPOINT, approach),
+            _nav_item(mavlink.MAV_CMD_NAV_WAYPOINT, approach, ALT_FRAMES[alt_frame]),
             # param1: abort altitude, 0 = default; param2: precision land mode, 0 = off.
             (mavlink.MAV_CMD_NAV_LAND, mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT, 0, 0, land_lat, land_lon, 0),
         ]
         mode = yield from self._fly_mission(drone_id, items, LAND_START_SEQ, accepted_seqs=(LAND_START_SEQ,
                                                                                            LAND_START_SEQ + 1))
-        return (f"landing uploaded: approach {approach_lat:.7f}, {approach_lon:.7f} at {approach_alt:g} m, "
+        above = " above the terrain" if alt_frame == "TERRAIN" else ""
+        return (f"landing uploaded: approach {approach_lat:.7f}, {approach_lon:.7f} at {approach_alt:g} m{above}, "
                 f"land {land_lat:.7f}, {land_lon:.7f}, item {LAND_START_SEQ} current, {mode}")
 
     def _fly_mission(self, drone_id, items, start_seq, accepted_seqs=None):

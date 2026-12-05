@@ -47,9 +47,10 @@ class MissionCheckerTest {
 	private final RouteService routeService = mock(RouteService.class);
 	private final MissionChecker checker = new MissionChecker(planner, routeService, MissionProperties.defaults());
 
+	private final List<RouteObstacle> zones = List.of(zone("Kışla", 2500, -500, 3500, 500));
+
 	@BeforeEach
 	void setUp() {
-		List<RouteObstacle> zones = List.of(zone("Kışla", 2500, -500, 3500, 500));
 		when(routeService.obstaclesAlong(anyDouble(), anyDouble(), anyDouble(), anyDouble())).thenReturn(zones);
 	}
 
@@ -206,6 +207,34 @@ class MissionCheckerTest {
 		assertThat(fix.waypoints().get(3).lat()).isCloseTo(LAT0 + 2120 / M_PER_DEG_LAT, within(1e-6));
 		assertThat(fix.waypoints().get(3).alt()).isEqualTo(120.0);
 		assertThat(fix.validation().warnings()).isEmpty();
+	}
+
+	@Test
+	void autofixKeepsOnlyNeededDetoursAndNoneTurnsSharperThan165Degrees() {
+		List<List<MissionWaypointDto>> missions = List.of(
+				List.of(point(0, 0, 100), point(6000, 0, 150)),
+				// Out past the zone and straight back next to the way out.
+				List.of(point(0, 0, 100), point(6000, 0, 150), point(0, 100, 100)),
+				// Just behind the zone, then on along its other side.
+				List.of(point(0, 0, 100), point(3000, -900, 120), point(3000, 900, 120), point(0, 50, 100)),
+				// A loop around it.
+				List.of(point(1000, -1500, 100), point(5000, 1500, 100), point(1000, 1500, 100)));
+		for (List<MissionWaypointDto> mission : missions) {
+			boolean loop = mission.size() == 3 && mission.get(0).lat() < LAT0;
+			MissionChecker.Fix fix = checker.autofix(mission, loop, MAX_WAYPOINTS);
+			List<MissionWaypointDto> fixed = fix.waypoints();
+
+			assertThat(fix.validation().ok()).isTrue();
+			for (int index : fix.added()) {
+				assertThat(MissionGeometry.turnAt(fixed, loop, index)).as("turn at detour %d", index)
+						.isLessThanOrEqualTo(MissionChecker.MAX_DETOUR_TURN_DEG);
+				// Needed: its neighbours cannot see each other.
+				MissionWaypointDto before = fixed.get(index - 1);
+				MissionWaypointDto after = fixed.get(index + 1 < fixed.size() ? index + 1 : 0);
+				assertThat(planner.checkLeg(before.lat(), before.lon(), after.lat(), after.lon(), zones).crossedZones())
+						.as("detour %d is needed", index).isNotEmpty();
+			}
+		}
 	}
 
 	@Test

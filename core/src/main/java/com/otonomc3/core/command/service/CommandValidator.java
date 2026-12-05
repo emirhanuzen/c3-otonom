@@ -6,6 +6,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.otonomc3.core.command.dto.CommandAvailabilityDto;
+import com.otonomc3.core.drone.service.FlightPhase;
+import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
+
 /**
  * Checks the params of a command before it is sent. The edge adapter checks them
  * again; the limits here may be stricter (GOTO alt 30..500 m) because they also
@@ -20,9 +24,9 @@ public final class CommandValidator {
 	public static final double TAKEOFF_DEFAULT_ALT = 60;
 	public static final double LINK_DROP_MIN_SECONDS = 1;
 	public static final double LINK_DROP_MAX_SECONDS = 60;
-	/** A drone below this relative altitude (m) counts as on the ground for the types that require flight. */
-	public static final double MIN_AIRBORNE_ALT_REL = 10;
-	/** DISARM is refused at or above this relative altitude (m)... */
+	/** In the air at or above this height (m); see FlightPhaseResolver, which decides it. */
+	public static final double MIN_AIRBORNE_ALT_REL = com.otonomc3.core.drone.service.FlightPhaseResolver.AIRBORNE_HEIGHT_M;
+	/** DISARM of an armed drone on the ground is refused at or above this height (m)... */
 	public static final double DISARM_MAX_ALT_REL = 5;
 	/** ...or at or above this ground speed (m/s). */
 	public static final double DISARM_MAX_GROUND_SPEED = 3;
@@ -35,6 +39,37 @@ public final class CommandValidator {
 	public static final int ROUTE_MAX_WAYPOINTS = 100;
 
 	private CommandValidator() {
+	}
+
+	/**
+	 * Refuses a command the drone's flight phase does not allow, by the same table as the card's
+	 * buttons (CommandRules); RTL, FENCE_UPLOAD and the FAULT_* types are never refused here
+	 * (CommandRules.API_EXEMPT; the FAULT_* types need otonom.sim.enabled, checked before).
+	 *
+	 * @throws DroneOnGroundException    for a flight command (GOTO, LOITER, RESUME_MISSION, LAND, ROUTE,
+	 *                                   MISSION_UPLOAD) while the drone is on the ground
+	 * @throws DroneInFlightException    for TAKEOFF in the air, or DISARM while not standing on the ground
+	 * @throws CommandNotAllowedException for the other refusals (taking off, landing, unknown flight phase)
+	 */
+	public static void checkAllowed(int droneId, CommandType type, FlightPhase phase, TelemetryMessageDto message) {
+		if (CommandRules.API_EXEMPT.contains(type)) {
+			return;
+		}
+		CommandAvailabilityDto availability = CommandRules.availability(type, phase, message, true);
+		if (availability.enabled()) {
+			return;
+		}
+		Boolean armed = message == null || message.status() == null ? null : message.status().armed();
+		Double altRel = message == null || message.position() == null ? null : message.position().altRel();
+		Double groundSpeed = message == null || message.velocity() == null ? null : message.velocity().groundSpeed();
+		if (CommandRules.needsFlight(type) && phase.onGround()) {
+			throw new DroneOnGroundException(droneId, armed, altRel);
+		}
+		if ((type == CommandType.TAKEOFF && CommandRules.ALREADY_AIRBORNE.equals(availability.reason()))
+				|| (type == CommandType.DISARM && CommandRules.DISARM_IN_FLIGHT.equals(availability.reason()))) {
+			throw new DroneInFlightException(availability.reason(), droneId, type, armed, altRel, groundSpeed);
+		}
+		throw new CommandNotAllowedException(droneId, type, phase, availability.reason());
 	}
 
 	/**

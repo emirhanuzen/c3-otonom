@@ -29,6 +29,10 @@ public interface CommandRepository extends JpaRepository<CommandEntity, UUID> {
 	Optional<CommandEntity> findFirstByDroneIdAndTypeInOrderByIssuedAtDescIdDesc(Integer droneId,
 			Collection<CommandType> types);
 
+	/** Whether the drone was sent one of these types at or after the given time. */
+	boolean existsByDroneIdAndTypeInAndIssuedAtGreaterThanEqual(Integer droneId, Collection<CommandType> types,
+			Instant since);
+
 	@Query("SELECT c.id FROM CommandEntity c WHERE c.status = :status AND c.issuedAt < :issuedBefore")
 	List<UUID> findIdsByStatusIssuedBefore(@Param("status") CommandStatus status,
 			@Param("issuedBefore") Instant issuedBefore);

@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
+import com.otonomc3.core.command.service.CommandDetailTranslator;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
 
@@ -15,6 +16,11 @@ import com.otonomc3.core.command.service.CommandType;
  * @param detail      human-readable reason from the edge adapter or the core; null while PENDING
  * @param completedAt when the command left PENDING; null while PENDING
  * @param issuedBy    always null for now
+ * @param note        the core's note on how the command was sent, for the operator (e.g. the terrain
+ *                    fallback); null when there is none. Added later; clients ignoring it are unaffected
+ * @param detailText  detail in Turkish for the operator (CommandDetailTranslator): each known part
+ *                    translated with its original in parentheses, an unknown part as it is; null while
+ *                    detail is null. Added later; clients ignoring it are unaffected
  */
 public record CommandDto(
 		UUID id,
@@ -25,5 +31,21 @@ public record CommandDto(
 		String detail,
 		Instant issuedAt,
 		Instant completedAt,
-		String issuedBy) {
+		String issuedBy,
+		String note,
+		String detailText) {
+
+	/** detailText translated from detail. */
+	public CommandDto(UUID id, Integer droneId, CommandType type, Map<String, Object> params, CommandStatus status,
+			String detail, Instant issuedAt, Instant completedAt, String issuedBy, String note) {
+		this(id, droneId, type, params, status, detail, issuedAt, completedAt, issuedBy, note,
+				CommandDetailTranslator.translate(detail));
+	}
+
+	/** A command without a note. */
+	public CommandDto(UUID id, Integer droneId, CommandType type, Map<String, Object> params, CommandStatus status,
+			String detail, Instant issuedAt, Instant completedAt, String issuedBy) {
+		this(id, droneId, type, params, status, detail, issuedAt, completedAt, issuedBy, null);
+	}
+
 }

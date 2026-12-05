@@ -55,6 +55,47 @@ class MissionProgressTest {
 	}
 
 	@Test
+	void flyingToTheFirstWaypointIsTheApproachWithItsDistance() {
+		// ~2224 m south of the first waypoint.
+		MissionProgress approach = MissionProgress.of(LINE, false, 1, 38.58, 39.28, 0);
+
+		assertThat(approach.phase()).isEqualTo(MissionProgress.Phase.APPROACH);
+		assertThat(approach.fraction()).isZero();
+		assertThat(approach.toFirstM()).isCloseTo(2224, within(5.0));
+		assertThat(approach.deviationM()).isNull();
+		assertThat(MissionProgress.of(LINE, false, 1, null, null, 0).toFirstM()).isNull();
+	}
+
+	@Test
+	void onTheLegsTheMissionIsActive() {
+		MissionProgress progress = MissionProgress.of(LINE, false, 2, 38.605, 39.28, 0);
+
+		assertThat(progress.phase()).isEqualTo(MissionProgress.Phase.ACTIVE);
+		assertThat(progress.toFirstM()).isNull();
+	}
+
+	@Test
+	void reachingTheLastWaypointOfAnOpenMissionCompletesIt() {
+		// Circling ~100 m from the last waypoint (the NAV_LOITER_UNLIM).
+		MissionProgress circling = MissionProgress.of(LINE, false, 3, 38.6191, 39.28, 0);
+		// Still ~500 m away.
+		MissionProgress arriving = MissionProgress.of(LINE, false, 3, 38.6155, 39.28, 0);
+
+		assertThat(circling.phase()).isEqualTo(MissionProgress.Phase.COMPLETED);
+		assertThat(circling.fraction()).isEqualTo(1.0);
+		assertThat(arriving.phase()).isEqualTo(MissionProgress.Phase.ACTIVE);
+		assertThat(MissionProgress.of(LINE, false, 4, null, null, 0).phase()).isEqualTo(MissionProgress.Phase.COMPLETED);
+	}
+
+	@Test
+	void aLoopIsNeverCompleted() {
+		assertThat(MissionProgress.of(SQUARE, true, 4, 38.60, 39.2928, 0).phase()).isEqualTo(MissionProgress.Phase.ACTIVE);
+		// The way back to the first waypoint after a lap is no approach.
+		assertThat(MissionProgress.of(SQUARE, true, 1, 38.60, 39.2864, 1).phase())
+				.isEqualTo(MissionProgress.Phase.ACTIVE);
+	}
+
+	@Test
 	void withoutPositionTheCurrentLegCountsAsNotStarted() {
 		assertThat(MissionProgress.of(LINE, false, 3, null, null, 0).fraction()).isCloseTo(0.5, within(0.005));
 	}

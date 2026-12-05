@@ -485,11 +485,17 @@ def test_refused_arm_reports_prearm_reasons(executor, reader, clock):
 
     start_takeoff_until_arm(executor, reader, issued_at=clock.utc)
     executor.on_mavlink(DRONE, ack(ARM, mavlink.MAV_RESULT_FAILED))
-    # ArduPilot sends the reasons after the ACK; the result waits for them.
+    # The pre-arm checks are run again, so the autopilot reports its reasons once more.
+    assert reader.sent()[-1] == ("command_long", (DRONE, 1, mavlink.MAV_CMD_RUN_PREARM_CHECKS, 0,
+                                                  0, 0, 0, 0, 0, 0, 0))
+    # ArduPilot sends the reasons after the ACK; the result waits 2 s for them.
     assert executor.take_results() == []
     executor.on_mavlink(DRONE, statustext("PreArm: Throttle not zero"))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_RUN_PREARM_CHECKS))   # its ACK ends nothing
+    clock.advance(1.5)
     executor.on_mavlink(DRONE, statustext("PreArm: GPS not healthy"))  # repeated
-    clock.advance(0.9)
+    executor.on_mavlink(DRONE, statustext("PreArm: Waiting for Terrain data"))
+    clock.advance(0.4)
     executor.tick()
     assert executor.take_results() == []
 
@@ -498,18 +504,28 @@ def test_refused_arm_reports_prearm_reasons(executor, reader, clock):
     result = single_result(executor)
     assert result.status is CommandStatus.REJECTED
     assert result.detail == ("arming refused by the aircraft: MAV_RESULT_FAILED; "
-                             "PreArm: GPS not healthy; PreArm: Throttle not zero")
+                             "PreArm: GPS not healthy; PreArm: Throttle not zero; PreArm: Waiting for Terrain data")
 
 
-def test_refused_arm_without_prearm_messages_is_rejected(executor, reader, clock):
+def test_refused_arm_without_prearm_messages_says_so(executor, reader, clock):
     start_takeoff_until_arm(executor, reader)
     executor.on_mavlink(DRONE, ack(ARM, mavlink.MAV_RESULT_DENIED))
-    clock.advance(1)
+    assert reader.sent()[-1][1][2] == mavlink.MAV_CMD_RUN_PREARM_CHECKS
+    clock.advance(2)
     executor.tick()
 
     result = single_result(executor)
     assert result.status is CommandStatus.REJECTED
-    assert result.detail == "arming refused by the aircraft: MAV_RESULT_DENIED"
+    assert result.detail == ("arming refused by the aircraft: MAV_RESULT_DENIED; "
+                             "the autopilot reported no reason, see the MAVProxy console")
+
+
+def test_accepted_arm_runs_no_prearm_checks(executor, reader):
+    start_takeoff_until_arm(executor, reader)
+    executor.on_mavlink(DRONE, ack(ARM))
+
+    assert single_result(executor).status is CommandStatus.ACCEPTED
+    assert not [args for name, args in reader.sent() if args[2] == mavlink.MAV_CMD_RUN_PREARM_CHECKS]
 
 
 @pytest.mark.parametrize("answered", [0, 1, 2])
@@ -1097,6 +1113,23 @@ def test_mission_with_terrain_frame_uploads_waypoints_above_the_ground(executor,
     assert "uploaded with altitudes above the terrain" in result.detail
 
 
+def test_land_with_terrain_frame_puts_only_the_approach_above_the_ground(executor, reader):
+    executor.handle_message(command("LAND", {**LAND_PARAMS, "altFrame": "TERRAIN"}))
+    request_route_items(executor, 4)
+    items = uploaded_items(reader)
+    assert items[0][3] == mavlink.MAV_FRAME_GLOBAL
+    assert items[1][3] == mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT                  # DO_LAND_START
+    assert items[2][3] == mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT_INT               # approach
+    assert items[3][3] == mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT                  # NAV_LAND, alt 0
+
+    executor.on_mavlink(DRONE, mission_ack(mission_type=MISSION))
+    executor.on_mavlink(DRONE, mission_current(1))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE))
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert "at 60 m above the terrain" in result.detail
+
+
 def test_route_with_terrain_frame(executor, reader):
     executor.handle_message(command("ROUTE", {"waypoints": ROUTE_POINTS, "altFrame": "TERRAIN"}))
     request_route_items(executor, 4)
@@ -1187,6 +1220,64 @@ def test_command_waits_for_the_terrain_setup(setup_executor, reader):
     setup_executor.on_mavlink(DRONE, param_value("TERRAIN_ENABLE", 1))
     setup_executor.on_mavlink(DRONE, param_value("TERRAIN_FOLLOW", 1))
     assert reader.sent()[-1][0] == "command_long"
+
+
+@pytest.fixture
+def battery_executor(reader, clock):
+    reader.fleet = {DRONE: object()}
+    return CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc, setup_battery=True)
+
+
+def sent_param_reads(reader, drone=DRONE):
+    return [args[2].decode() for name, args in reader.sent(drone) if name == "param_request_read"]
+
+
+def test_battery_setup_sets_rtl_failsafe_and_thresholds_from_the_capacity(battery_executor, reader, caplog):
+    caplog.set_level("INFO")
+    battery_executor.tick()
+    battery_executor.on_mavlink(DRONE, param_value("BATT_FS_LOW_ACT", 1))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_FS_CRT_ACT", 1))
+    assert sent_param_reads(reader) == ["BATT_CAPACITY"]
+    battery_executor.on_mavlink(DRONE, param_value("BATT_CAPACITY", 3300))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_LOW_MAH", 990))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_CRT_MAH", 495))
+
+    assert sent_param_sets(reader) == [("BATT_FS_LOW_ACT", 1.0), ("BATT_FS_CRT_ACT", 1.0),
+                                       ("BATT_LOW_MAH", 990.0), ("BATT_CRT_MAH", 495.0)]
+    assert battery_executor.take_results() == []
+    assert ("Battery failsafe setup of drone 3: BATT_FS_LOW_ACT=1, BATT_FS_CRT_ACT=1, BATT_LOW_MAH=990, "
+            "BATT_CRT_MAH=495 (ACCEPTED)") in caplog.text
+    battery_executor.tick()
+    assert len(sent_param_sets(reader)) == 4                  # only once per aircraft
+
+
+def test_battery_setup_without_capacity_skips_the_thresholds_and_warns(battery_executor, reader, clock, caplog):
+    battery_executor.tick()
+    battery_executor.on_mavlink(DRONE, param_value("BATT_FS_LOW_ACT", 1))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_FS_CRT_ACT", 1))
+    clock.advance(2)
+    battery_executor.tick()                                   # BATT_CAPACITY never answered
+    assert sent_param_sets(reader) == [("BATT_FS_LOW_ACT", 1.0), ("BATT_FS_CRT_ACT", 1.0)]
+    assert "BATT_CAPACITY unknown, thresholds skipped (FAILED)" in caplog.text
+
+
+def test_battery_setup_logs_a_parameter_that_does_not_take_the_value(battery_executor, reader, caplog):
+    battery_executor.tick()
+    battery_executor.on_mavlink(DRONE, param_value("BATT_FS_LOW_ACT", 0))
+    assert "parameter BATT_FS_LOW_ACT is 0, expected 1; skipped" in caplog.text
+    assert sent_param_sets(reader)[-1] == ("BATT_FS_CRT_ACT", 1.0)   # the rest of the setup goes on
+
+
+def test_battery_setup_follows_the_terrain_setup(reader, clock):
+    reader.fleet = {DRONE: object()}
+    both = CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc,
+                           setup_terrain=True, setup_battery=True)
+    both.tick()
+    both.on_mavlink(DRONE, param_value("TERRAIN_ENABLE", 1))
+    both.on_mavlink(DRONE, param_value("TERRAIN_FOLLOW", 1))
+    assert sent_param_sets(reader)[-1] == ("TERRAIN_FOLLOW", 1.0)
+    both.tick()
+    assert sent_param_sets(reader)[-1] == ("BATT_FS_LOW_ACT", 1.0)
 
 
 def test_goto_with_terrain_frame_sends_do_reposition_above_the_terrain(executor, reader):

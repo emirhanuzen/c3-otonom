@@ -1,6 +1,7 @@
 package com.otonomc3.core.mission.service;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -95,7 +96,10 @@ public class MissionChecker {
 
 	/**
 	 * Inserts the route planner's detour into every blocked leg; the new waypoints get the higher
-	 * altitude of the leg's two ends. Waypoints inside a zone are never moved.
+	 * altitude of the leg's two ends. Waypoints inside a zone are never moved. The detour points are
+	 * then thinned out by visibility ({@link #simplifyDetours}): one whose two neighbours see each other
+	 * without crossing a zone's clearance is removed, the sharpest turn first, so no needless point and
+	 * no turn sharper than {@link #MAX_DETOUR_TURN_DEG} that a straight leg could avoid is left.
 	 *
 	 * @param maxWaypoints the mission's waypoint limit, which the fixed mission must keep
 	 * @throws MissionNotFixableException when a waypoint is inside a zone, a leg has no safe detour,
@@ -145,6 +149,7 @@ public class MissionChecker {
 				fixed.add(new MissionWaypointDto(point.get(0), point.get(1), alt));
 			}
 		}
+		simplifyDetours(fixed, added, loop);
 		if (smoothCorners) {
 			MissionGeometry.Smoothed smoothed = MissionGeometry.smoothCorners(fixed, loop, properties.sharpTurnDeg(),
 					properties.turnRadiusM(), new HashSet<>(added));
@@ -156,6 +161,42 @@ public class MissionChecker {
 					+ maxWaypoints + " nokta olabilir", List.of());
 		}
 		return new Fix(fixed, added, validate(fixed, loop, null));
+	}
+
+	/** A detour point turning sharper than this (degrees) is one the simplification must remove if it can. */
+	public static final double MAX_DETOUR_TURN_DEG = 165;
+
+	/**
+	 * Removes, one at a time, the detour point (index in added) with the sharpest turn whose two
+	 * neighbours are joined by a clear leg, until none can go. The mission's own waypoints stay.
+	 * Changes both lists in place.
+	 */
+	private void simplifyDetours(List<MissionWaypointDto> fixed, List<Integer> added, boolean loop) {
+		boolean removed = true;
+		while (removed && !added.isEmpty()) {
+			removed = false;
+			List<Integer> candidates = new ArrayList<>(added);
+			candidates.sort(Comparator.comparingDouble((Integer index) -> {
+				Double turn = MissionGeometry.turnAt(fixed, loop, index);
+				return turn == null ? 0 : turn;
+			}).reversed());
+			for (int index : candidates) {
+				int n = fixed.size();
+				Integer next = index + 1 < n ? Integer.valueOf(index + 1) : (loop ? Integer.valueOf(0) : null);
+				if (index == 0 || next == null) {
+					continue;
+				}
+				MissionWaypointDto before = fixed.get(index - 1);
+				if (!check(before.lat(), before.lon(), fixed.get(next)).crossedZones().isEmpty()) {
+					continue;
+				}
+				fixed.remove(index);
+				added.remove(Integer.valueOf(index));
+				added.replaceAll(i -> i > index ? i - 1 : i);
+				removed = true;
+				break;
+			}
+		}
 	}
 
 	/** [from, to] index pairs of the legs between the waypoints, the loop's closing leg last. */

@@ -39,6 +39,8 @@ import com.otonomc3.core.config.SimProperties;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
 import com.otonomc3.core.drone.service.DroneNotFoundException;
+import com.otonomc3.core.drone.service.FlightPhaseResolver;
+import com.otonomc3.core.drone.service.Telemetry;
 import com.otonomc3.core.landing.service.LandingBlockedException;
 import com.otonomc3.core.landing.service.LandingPlan;
 import com.otonomc3.core.landing.service.LandingService;
@@ -132,11 +134,15 @@ class CommandServiceTest {
 	}
 
 	private CommandService service(boolean simEnabled) {
+		return service(simEnabled, MissionProperties.defaults());
+	}
+
+	private CommandService service(boolean simEnabled, MissionProperties missionProperties) {
 		return new CommandService(repository, publisher, liveStateService, geofenceChecker, routeService,
 				droneMissionService, landingService, messagingTemplate,
 				eventPublisher, JsonMapper.builder().build(), clock,
 				new CommandProperties(Duration.ofSeconds(12), Duration.ofSeconds(5)), new SimProperties(simEnabled),
-				MissionProperties.defaults());
+				missionProperties, new FlightPhaseResolver());
 	}
 
 	// --- issuing ---------------------------------------------------------------------
@@ -148,7 +154,9 @@ class CommandServiceTest {
 		assertThat(command.status()).isEqualTo(CommandStatus.PENDING);
 		assertThat(command.issuedAt()).isEqualTo(T0);
 		assertThat(command.params()).containsEntry("alt", 120.0);
-		assertThat(table.get(command.id()).getParams()).isEqualTo("{\"lat\":38.6063,\"lon\":39.2914,\"alt\":120.0}");
+		assertThat(table.get(command.id()).getParams())
+				.isEqualTo("{\"lat\":38.6063,\"lon\":39.2914,\"alt\":120.0,\"altFrame\":\"TERRAIN\"}");
+		assertThat(command.note()).isNull();
 
 		ArgumentCaptor<CommandMessageDto> message = ArgumentCaptor.forClass(CommandMessageDto.class);
 		verify(publisher).publish(message.capture());
@@ -241,7 +249,7 @@ class CommandServiceTest {
 
 		assertThat(command.type()).isEqualTo(CommandType.LAND);
 		assertThat(command.params()).isEqualTo(Map.of("approach", List.of(38.6017, 39.285, 60.0),
-				"land", List.of(38.6125, 39.285)));
+				"land", List.of(38.6125, 39.285), "altFrame", "TERRAIN"));
 		ArgumentCaptor<CommandMessageDto> message = ArgumentCaptor.forClass(CommandMessageDto.class);
 		verify(publisher).publish(message.capture());
 		assertThat(message.getValue().params()).containsKeys("approach", "land");
@@ -413,10 +421,24 @@ class CommandServiceTest {
 		verify(publisher).publish(any());
 	}
 
+	@ParameterizedTest
+	@EnumSource(value = CommandType.class, names = { "GOTO", "LOITER", "RESUME_MISSION", "LAND", "TAKEOFF", "DISARM" })
+	void commandsToADroneInAnUnknownFlightPhaseAreAConflict(CommandType type) throws Exception {
+		// Neither the armed state nor any height or speed is known.
+		when(liveStateService.find(1)).thenReturn(Optional.of(state(1, null, null, null)));
+
+		assertThatThrownBy(() -> service(false).issue(1, type, type == CommandType.GOTO ? GOTO_PARAMS : null))
+				.isInstanceOf(CommandNotAllowedException.class)
+				.hasMessage("İHA'nın uçuş durumu bilinmiyor");
+		verify(repository, never()).save(any());
+		verify(publisher, never()).publish(any());
+	}
+
 	@Test
-	void flightCommandWithUnknownArmedStateAndAltitudeIsSent() throws Exception {
-		// state(1, ONLINE) has no status and no position.
-		assertThat(service(false).issue(1, CommandType.GOTO, GOTO_PARAMS).status()).isEqualTo(CommandStatus.PENDING);
+	void rtlToADroneInAnUnknownFlightPhaseIsSent() throws Exception {
+		when(liveStateService.find(1)).thenReturn(Optional.of(state(1, null, null, null)));
+
+		assertThat(service(false).issue(1, CommandType.RTL, null).status()).isEqualTo(CommandStatus.PENDING);
 	}
 
 	@Test
@@ -503,7 +525,11 @@ class CommandServiceTest {
 
 	@Test
 	void takeoffWithUnknownPositionIsSent() throws Exception {
-		// state(1, ONLINE) has no position: the checker leaves it out of its result.
+		// Disarmed without a position: the checker leaves it out of its result.
+		TelemetryMessageDto message = new TelemetryMessageDto(2, UUID.randomUUID(), 1, 1L, T0, null, null, null, null,
+				new TelemetryMessageDto.Status("MANUAL", false));
+		when(liveStateService.find(1)).thenReturn(Optional.of(new DroneLiveState(message, T0, Duration.ZERO,
+				LinkStatus.ONLINE)));
 		when(geofenceChecker.query(any(), any())).thenReturn(Map.of());
 
 		assertThat(service(false).issue(1, CommandType.TAKEOFF, null).status()).isEqualTo(CommandStatus.PENDING);
@@ -557,8 +583,13 @@ class CommandServiceTest {
 	}
 
 	@Test
-	void disarmWithUnknownAltitudeAndSpeedIsSent() throws Exception {
-		assertThat(service(false).issue(1, CommandType.DISARM, null).status()).isEqualTo(CommandStatus.PENDING);
+	void disarmOfAnArmedDroneWithUnknownAltitudeAndSpeedIsAConflict() {
+		// Armed, but nothing tells whether it stands on the ground: the phase is UNKNOWN.
+		when(liveStateService.find(1)).thenReturn(Optional.of(state(1, true, null, null)));
+
+		assertThatThrownBy(() -> service(false).issue(1, CommandType.DISARM, null))
+				.isInstanceOf(CommandNotAllowedException.class)
+				.hasMessage("İHA'nın uçuş durumu bilinmiyor");
 	}
 
 	@ParameterizedTest
@@ -569,6 +600,56 @@ class CommandServiceTest {
 		assertThatThrownBy(() -> service(false).issue(1, type, type == CommandType.GOTO ? GOTO_PARAMS : null))
 				.isInstanceOf(DroneOnGroundException.class)
 				.hasMessage("İHA yerde, önce kalkış yapılmalı");
+	}
+
+	// --- flight phases (FlightPhaseResolver + CommandRules) ----------------------------
+
+	@Test
+	void loiterOverAValleyBelowHomeIsSent() throws Exception {
+		// 60 m below the takeoff point, 250 m above the valley floor.
+		when(liveStateService.find(1)).thenReturn(Optional.of(Telemetry.drone().armed(true).altRel(-60.0).agl(250.0)
+				.groundSpeed(4.0).state()));
+
+		assertThat(service(false).issue(1, CommandType.LOITER, null).status()).isEqualTo(CommandStatus.PENDING);
+	}
+
+	@Test
+	void flightCommandWhileTakingOffIsAConflictWithTheReason() throws Exception {
+		when(liveStateService.find(1)).thenReturn(Optional.of(Telemetry.drone().mode("TAKEOFF").armed(true).altRel(25.0)
+				.state()));
+
+		assertThatThrownBy(() -> service(false).issue(1, CommandType.GOTO, GOTO_PARAMS))
+				.isInstanceOf(CommandNotAllowedException.class)
+				.hasMessage("Kalkış sürüyor, İHA görev irtifasına çıkmadı");
+		assertThatThrownBy(() -> service(false).issue(1, CommandType.TAKEOFF, null))
+				.isInstanceOf(CommandNotAllowedException.class)
+				.hasMessage("Kalkış zaten sürüyor");
+		verify(publisher, never()).publish(any());
+	}
+
+	@Test
+	void flightCommandWhileLandingIsAConflictButRtlGoes() throws Exception {
+		when(liveStateService.find(1)).thenReturn(Optional.of(Telemetry.drone().mode("QLAND").armed(true).altRel(40.0)
+				.state()));
+
+		assertThatThrownBy(() -> service(false).issue(1, CommandType.LOITER, null))
+				.isInstanceOf(CommandNotAllowedException.class).hasMessage("İHA iniş yapıyor");
+		assertThat(service(false).issue(1, CommandType.RTL, null).status()).isEqualTo(CommandStatus.PENDING);
+	}
+
+	@Test
+	void disarmOfADisarmedDroneIsAConflict() {
+		when(liveStateService.find(1)).thenReturn(Optional.of(state(1, false, 0.0, 0.0)));
+
+		assertThatThrownBy(() -> service(false).issue(1, CommandType.DISARM, null))
+				.isInstanceOf(CommandNotAllowedException.class).hasMessage("Motorlar zaten kapalı");
+	}
+
+	@Test
+	void callerNoteIsStoredBeforeTheCoresOwn() throws Exception {
+		CommandDto command = service(false).issue(1, CommandType.RTL, null, "Otomatik");
+
+		assertThat(command.note()).isEqualTo("Otomatik");
 	}
 
 	// --- validation ------------------------------------------------------------------
@@ -740,10 +821,25 @@ class CommandServiceTest {
 		return new DroneLiveState(message, T0, Duration.ZERO, LinkStatus.ONLINE);
 	}
 
+	/**
+	 * Armed and 120 m above the ground (AIRBORNE), without a position; with terrain data (terrainStatus
+	 * OK), so the default TERRAIN frame is kept.
+	 */
 	private static DroneLiveState state(int droneId, LinkStatus linkStatus) {
 		TelemetryMessageDto message = new TelemetryMessageDto(2, UUID.randomUUID(), droneId, 1L, T0,
-				null, null, null, null, null);
+				null, null, null, null, new TelemetryMessageDto.Status("GUIDED", true), null, null,
+				new TelemetryMessageDto.Terrain(1000.0, 120.0, TelemetryMessageDto.TERRAIN_OK), null);
 		return new DroneLiveState(message, T0, Duration.ZERO, linkStatus);
+	}
+
+	/** Drone 1, ONLINE and in the air, with the given terrainStatus. */
+	private static DroneLiveState stateWithTerrain(String terrainStatus) {
+		boolean ok = TelemetryMessageDto.TERRAIN_OK.equals(terrainStatus);
+		TelemetryMessageDto message = new TelemetryMessageDto(2, UUID.randomUUID(), 1, 1L, T0,
+				new TelemetryMessageDto.Position(38.6, 39.3, 990.0, 120.0, 90.0), null, null, null,
+				new TelemetryMessageDto.Status("GUIDED", true), null, null,
+				new TelemetryMessageDto.Terrain(ok ? 1000.0 : null, ok ? 120.0 : null, terrainStatus), null);
+		return new DroneLiveState(message, T0, Duration.ZERO, LinkStatus.ONLINE);
 	}
 
 	private static final class StepClock extends Clock {
@@ -790,10 +886,130 @@ class CommandServiceTest {
 	}
 
 	@Test
-	void otherCommandsGetNoNavigationParameters() throws Exception {
+	void gotoGetsTheAltitudeFrameButNoNavigationParameters() throws Exception {
 		CommandDto command = service(false).issue(1, CommandType.GOTO, Map.of("lat", 38.6063, "lon", 39.2914, "alt", 120));
 
+		assertThat(command.params()).containsEntry("altFrame", "TERRAIN").doesNotContainKeys("wpRadius", "l1Period");
+	}
+
+	@Test
+	void commandsWithoutAltitudesGetNoAltitudeFrame() throws Exception {
+		CommandDto command = service(false).issue(1, CommandType.RTL, Map.of());
+
 		assertThat(command.params()).doesNotContainKeys("altFrame", "wpRadius", "l1Period");
+		assertThat(command.note()).isNull();
+	}
+
+	// --- altitude frame: TERRAIN only with terrain data ----------------------------
+
+	@ParameterizedTest
+	@EnumSource(value = CommandType.class, names = {"GOTO", "ROUTE", "MISSION_UPLOAD", "LAND"})
+	void terrainStatusOkKeepsTheTerrainFrameWithoutANote(CommandType type) throws Exception {
+		when(liveStateService.find(1)).thenReturn(Optional.of(stateWithTerrain("OK")));
+
+		CommandDto command = issueWithAltitudes(service(false), type);
+
+		assertThat(command.params()).containsEntry("altFrame", "TERRAIN");
+		assertThat(command.note()).isNull();
+		assertThat(publishedParams()).containsEntry("altFrame", "TERRAIN");
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = CommandType.class, names = {"GOTO", "ROUTE", "MISSION_UPLOAD", "LAND"})
+	void terrainPendingFallsBackToRelativeWithANote(CommandType type) throws Exception {
+		assertFallsBackToRelative(type, stateWithTerrain("PENDING"));
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = CommandType.class, names = {"GOTO", "ROUTE", "MISSION_UPLOAD", "LAND"})
+	void terrainUnavailableFallsBackToRelativeWithANote(CommandType type) throws Exception {
+		assertFallsBackToRelative(type, stateWithTerrain("UNAVAILABLE"));
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = CommandType.class, names = {"GOTO", "ROUTE", "MISSION_UPLOAD", "LAND"})
+	void noTerrainReportFallsBackToRelativeWithANote(CommandType type) throws Exception {
+		// An adapter older than the terrain object sends none at all.
+		assertFallsBackToRelative(type, state(1, true, 120.0));
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = CommandType.class, names = {"GOTO", "ROUTE", "MISSION_UPLOAD", "LAND"})
+	void nullTerrainStatusFallsBackToRelativeWithANote(CommandType type) throws Exception {
+		assertFallsBackToRelative(type, stateWithTerrain(null));
+	}
+
+	@Test
+	void gotoSentAsARouteAlsoFallsBack() throws Exception {
+		when(liveStateService.find(1)).thenReturn(Optional.of(stateWithTerrain("PENDING")));
+		when(routeService.plan(any(), anyDouble(), anyDouble())).thenReturn(new RoutePlan(false,
+				List.of(List.of(38.605, 39.30), List.of(38.61, 39.29)), 2500, List.of("Kışla")));
+
+		CommandDto command = service(false).issue(1, CommandType.GOTO, Map.of("lat", 38.61, "lon", 39.29, "alt", 120));
+
+		assertThat(command.type()).isEqualTo(CommandType.ROUTE);
+		assertThat(command.params()).containsEntry("altFrame", "RELATIVE").containsEntry("wpRadius", 40.0);
+		assertThat(command.note()).isEqualTo(CommandService.TERRAIN_FALLBACK_NOTE);
+	}
+
+	@Test
+	void relativeSettingNeedsNoTerrainAndGetsNoNote() throws Exception {
+		when(liveStateService.find(1)).thenReturn(Optional.of(stateWithTerrain("UNAVAILABLE")));
+		MissionProperties relative = new MissionProperties(MissionProperties.AltitudeFrame.RELATIVE, 40, 15, 120, 120);
+
+		CommandDto command = issueWithAltitudes(service(false, relative), CommandType.GOTO);
+
+		assertThat(command.params()).containsEntry("altFrame", "RELATIVE");
+		assertThat(command.note()).isNull();
+	}
+
+	@Test
+	void theNoteStaysWithTheCommandResult() throws Exception {
+		when(liveStateService.find(1)).thenReturn(Optional.of(stateWithTerrain("UNAVAILABLE")));
+		CommandService service = service(false);
+		CommandDto command = issueWithAltitudes(service, CommandType.GOTO);
+
+		service.applyResult(result(command.id(), "ACCEPTED", "repositioning", T0.plusSeconds(1)));
+
+		CommandDto done = service.find(command.id());
+		assertThat(done.status()).isEqualTo(CommandStatus.ACCEPTED);
+		assertThat(done.note()).isEqualTo("Arazi verisi yok, kalkışa göre irtifa kullanıldı");
+		ArgumentCaptor<CommandDto> broadcast = ArgumentCaptor.forClass(CommandDto.class);
+		verify(messagingTemplate, times(2)).convertAndSend(eq("/topic/commands"), broadcast.capture());
+		assertThat(broadcast.getAllValues()).extracting(CommandDto::note)
+				.containsOnly(CommandService.TERRAIN_FALLBACK_NOTE);
+	}
+
+	private void assertFallsBackToRelative(CommandType type, DroneLiveState state) throws Exception {
+		when(liveStateService.find(1)).thenReturn(Optional.of(state));
+
+		CommandDto command = issueWithAltitudes(service(false), type);
+
+		assertThat(command.params()).containsEntry("altFrame", "RELATIVE");
+		assertThat(command.note()).isEqualTo(CommandService.TERRAIN_FALLBACK_NOTE);
+		assertThat(table.get(command.id()).getNote()).isEqualTo(CommandService.TERRAIN_FALLBACK_NOTE);
+		assertThat(publishedParams()).containsEntry("altFrame", "RELATIVE");
+	}
+
+	/** A command of the type with valid params; LAND is planned by the (mocked) LandingService. */
+	private CommandDto issueWithAltitudes(CommandService service, CommandType type) {
+		List<List<Double>> two = List.of(List.of(38.61, 39.28, 100.0), List.of(38.62, 39.29, 100.0));
+		return switch (type) {
+			case GOTO -> service.issue(1, type, Map.of("lat", 38.6063, "lon", 39.2914, "alt", 120));
+			case ROUTE, MISSION_UPLOAD -> service.issue(1, type, Map.of("waypoints", two));
+			case LAND -> {
+				when(landingService.plan(any())).thenReturn(new LandingPlan(38.6125, 39.285,
+						LandingPlan.HomeSource.AUTOPILOT, 38.6017, 39.285, 60, 0));
+				yield service.issue(1, type, null);
+			}
+			default -> throw new IllegalArgumentException(type.name());
+		};
+	}
+
+	private Map<String, Object> publishedParams() throws Exception {
+		ArgumentCaptor<CommandMessageDto> message = ArgumentCaptor.forClass(CommandMessageDto.class);
+		verify(publisher).publish(message.capture());
+		return message.getValue().params();
 	}
 
 }

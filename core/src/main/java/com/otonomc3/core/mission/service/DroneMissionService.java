@@ -1,6 +1,7 @@
 package com.otonomc3.core.mission.service;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -19,6 +20,7 @@ import com.otonomc3.core.command.persistence.CommandEntity;
 import com.otonomc3.core.command.persistence.CommandRepository;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
+import com.otonomc3.core.mission.dto.MissionValidationDto;
 import com.otonomc3.core.mission.dto.MissionWaypointDto;
 import com.otonomc3.core.mission.persistence.DroneMissionEntity;
 import com.otonomc3.core.mission.persistence.DroneMissionRepository;
@@ -55,17 +57,19 @@ public class DroneMissionService {
 	private final MissionRepository missionRepository;
 	private final CommandRepository commandRepository;
 	private final MissionCodec codec;
+	private final MissionChecker checker;
 	private final Clock clock;
 
 	/** droneId -> the missionSeq last looked at, so an unchanged one costs no query. */
 	private final Map<Integer, Integer> seenSeq = new ConcurrentHashMap<>();
 
 	public DroneMissionService(DroneMissionRepository repository, MissionRepository missionRepository,
-			CommandRepository commandRepository, MissionCodec codec, Clock clock) {
+			CommandRepository commandRepository, MissionCodec codec, MissionChecker checker, Clock clock) {
 		this.repository = repository;
 		this.missionRepository = missionRepository;
 		this.commandRepository = commandRepository;
 		this.codec = codec;
+		this.checker = checker;
 		this.clock = clock;
 	}
 
@@ -82,15 +86,38 @@ public class DroneMissionService {
 		return params;
 	}
 
-	/** Records the assignment (replacing the drone's previous one), without a known item yet. */
-	public void assign(int droneId, long missionId) {
+	/**
+	 * Records the assignment (replacing the drone's previous one), without a known item yet.
+	 *
+	 * @param missionVersion the mission's updatedAt, the version that is uploaded
+	 */
+	public void assign(int droneId, long missionId, Instant missionVersion) {
 		DroneMissionEntity entity = repository.findById(droneId).orElseGet(DroneMissionEntity::new);
 		entity.setDroneId(droneId);
 		entity.setMissionId(missionId);
 		entity.setAssignedAt(clock.instant().truncatedTo(ChronoUnit.MICROS));
 		entity.setLastSeq(null);
+		entity.setMissionVersion(missionVersion);
 		repository.save(entity);
 		seenSeq.remove(droneId);
+	}
+
+	/** Records that this version of the drone's assigned mission was uploaded again; the assignment stays. */
+	public void uploaded(int droneId, Instant missionVersion) {
+		repository.findById(droneId).ifPresent(entity -> {
+			entity.setMissionVersion(missionVersion);
+			repository.save(entity);
+		});
+		seenSeq.remove(droneId);
+	}
+
+	public Optional<DroneMissionEntity> find(int droneId) {
+		return repository.findById(droneId);
+	}
+
+	/** The item to fly a mission of this many waypoints from: the last known one, else 1. */
+	public static int startSeq(Integer lastSeq, int waypointCount) {
+		return lastSeq != null && lastSeq >= 1 && lastSeq <= waypointCount ? lastSeq : 1;
 	}
 
 	public List<DroneMissionEntity> findAll() {
@@ -100,7 +127,10 @@ public class DroneMissionService {
 	/**
 	 * For RESUME_MISSION: the params of the MISSION_UPLOAD that puts the drone's assigned mission
 	 * back on board, from its last known item (1 when none is known), or empty when the drone has
-	 * no assigned mission or it is still on board (then a plain RESUME_MISSION goes).
+	 * no assigned mission or it is still on board (then a plain RESUME_MISSION goes). The mission's
+	 * current version is uploaded, so it is checked against the zones first.
+	 *
+	 * @throws MissionBlockedException when the current version does not pass the check
 	 */
 	public Optional<Map<String, Object>> resumeUpload(int droneId) {
 		Optional<DroneMissionEntity> assignment = repository.findById(droneId);
@@ -112,10 +142,13 @@ public class DroneMissionService {
 			return Optional.empty();
 		}
 		List<MissionWaypointDto> waypoints = codec.read(mission.get().getWaypoints());
-		Integer lastSeq = assignment.get().getLastSeq();
-		int startSeq = lastSeq != null && lastSeq >= 1 && lastSeq <= waypoints.size() ? lastSeq : 1;
+		MissionValidationDto validation = checker.validate(waypoints, mission.get().isLoop(), null);
+		if (!validation.ok()) {
+			throw new MissionBlockedException(validation);
+		}
+		int startSeq = startSeq(assignment.get().getLastSeq(), waypoints.size());
 		// The upload changes what is on board; the next missionSeq is looked at again.
-		seenSeq.remove(droneId);
+		uploaded(droneId, mission.get().getUpdatedAt());
 		log.info("RESUME_MISSION of drone {} uploads its assigned mission {} again from item {}", droneId,
 				mission.get().getId(), startSeq);
 		return Optional.of(uploadParams(waypoints, mission.get().isLoop(), startSeq));

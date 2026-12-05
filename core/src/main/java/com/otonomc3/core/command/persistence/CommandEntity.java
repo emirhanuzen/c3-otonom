@@ -20,7 +20,7 @@ import lombok.Setter;
 import org.hibernate.annotations.ColumnTransformer;
 import org.springframework.data.domain.Persistable;
 
-/** One issued command; the schema is in db/migration/V3__create_command.sql. */
+/** One issued command; the schema is in db/migration/V3__create_command.sql and V7__command_note.sql. */
 @Entity
 @Table(name = "command")
 @Getter
@@ -60,6 +60,10 @@ public class CommandEntity implements Persistable<UUID> {
 
 	@Column(name = "completed_at", columnDefinition = "timestamptz")
 	private Instant completedAt;
+
+	/** The core's note on how the command was sent, for the operator (Turkish); null when there is none. */
+	@Column(name = "note", columnDefinition = "text")
+	private String note;
 
 	/** Who issued the command; always null until users are introduced. */
 	@Column(name = "issued_by", columnDefinition = "text")

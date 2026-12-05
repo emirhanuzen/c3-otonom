@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.command.service.CommandCompletedEvent;
+import com.otonomc3.core.command.service.CommandDetailTranslator;
 import com.otonomc3.core.command.service.CommandService;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
@@ -235,7 +236,8 @@ public class FenceSyncService {
 			log.warn("Drone {}: fence {} upload {}: {}", fence.droneId, plan.version(), command.status(),
 					command.detail());
 			fence.failed = true;
-			fence.lastError = command.status() + (command.detail() == null ? "" : ": " + command.detail());
+			String text = command.detailText() != null ? command.detailText() : command.detail();
+			fence.lastError = CommandDetailTranslator.status(command.status()) + (text == null ? "" : ": " + text);
 		}
 		publish(fence);
 		if (fence.recomputeAfterUpload) {

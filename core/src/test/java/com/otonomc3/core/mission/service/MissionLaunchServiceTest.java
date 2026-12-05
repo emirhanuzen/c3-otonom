@@ -112,11 +112,13 @@ class MissionLaunchServiceTest {
 		when(missionService.assign(MISSION, DRONE)).thenReturn(upload);
 		service.launch(MISSION, DRONE);
 
-		service.onCommandCompleted(completed(upload, CommandStatus.REJECTED, "mission upload refused by the aircraft"));
+		service.onCommandCompleted(completed(upload, CommandStatus.REJECTED,
+				"mission upload refused by the aircraft: MAV_MISSION_ERROR"));
 
 		MissionLaunchDto launch = service.findAll().getFirst();
 		assertThat(launch.status()).isEqualTo(MissionLaunchStatus.FAILED);
-		assertThat(launch.reason()).isEqualTo("Görev yüklenemedi (REJECTED): mission upload refused by the aircraft");
+		assertThat(launch.reason()).isEqualTo("Görev yüklenemedi (reddedildi): Görev yüklemesi otopilot tarafından "
+				+ "reddedildi: MAV_MISSION_ERROR (mission upload refused by the aircraft: MAV_MISSION_ERROR)");
 	}
 
 	// --- from the ground ----------------------------------------------------------------
@@ -205,7 +207,10 @@ class MissionLaunchServiceTest {
 
 		MissionLaunchDto launch = service.findAll().getFirst();
 		assertThat(launch.status()).isEqualTo(MissionLaunchStatus.FAILED);
-		assertThat(launch.reason()).startsWith("Kalkış reddedildi (REJECTED): arming refused");
+		// The adapter's detail in Turkish (CommandDetailTranslator), the original in parentheses.
+		assertThat(launch.reason()).isEqualTo("Kalkış başarısız (reddedildi): Otopilot motorları kurmayı (arm) "
+				+ "reddetti: başarısız (arming refused by the aircraft: MAV_RESULT_FAILED); GPS konumu yok ya da "
+				+ "zayıf (3B fix bekleniyor) (PreArm: GPS not healthy)");
 		verify(missionService, never()).assign(anyLong(), anyInt());
 	}
 

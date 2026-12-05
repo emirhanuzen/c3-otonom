@@ -51,6 +51,7 @@ class MissionProgressServiceTest {
 	private final MutableClock clock = new MutableClock(T0);
 	private MissionProgressService service;
 	private DroneMissionEntity assignment;
+	private MissionEntity mission;
 
 	@BeforeEach
 	void setUp() {
@@ -59,7 +60,7 @@ class MissionProgressServiceTest {
 		assignment.setDroneId(DRONE);
 		assignment.setMissionId(MISSION);
 		assignment.setAssignedAt(T0.minusSeconds(60));
-		MissionEntity mission = new MissionEntity();
+		mission = new MissionEntity();
 		mission.setId(MISSION);
 		mission.setName("Şafak Operasyonu");
 		mission.setWaypoints(codec.write(SQUARE));
@@ -130,6 +131,69 @@ class MissionProgressServiceTest {
 		MissionProgress progress = service.progress(message(DRONE, 1, 38.0, 39.0)).orElseThrow();
 
 		assertThat(progress.fraction()).isCloseTo(0.25, within(0.005));
+		// Replaced before it was completed.
+		assertThat(progress.phase()).isEqualTo(MissionProgress.Phase.STOPPED);
+	}
+
+	@Test
+	void followsTheMissionSeqOfEveryNewMessage() {
+		MissionProgress first = service.progress(message(DRONE, 2, 38.605, 39.28)).orElseThrow();
+		MissionProgress second = service.progress(message(DRONE, 3, 38.61, 39.2864)).orElseThrow();
+		MissionProgress third = service.progress(message(DRONE, 4, 38.605, 39.2928)).orElseThrow();
+
+		assertThat(first.fraction()).isCloseTo(0.125, within(0.005));
+		assertThat(second.fraction()).isCloseTo(0.375, within(0.005));
+		assertThat(third.fraction()).isCloseTo(0.625, within(0.005));
+	}
+
+	@Test
+	void flyingToTheFirstWaypointIsTheApproach() {
+		// ~1112 m south of the first waypoint.
+		MissionProgress progress = service.progress(message(DRONE, 1, 38.59, 39.28)).orElseThrow();
+
+		assertThat(progress.phase()).isEqualTo(MissionProgress.Phase.APPROACH);
+		assertThat(progress.toFirstM()).isCloseTo(1112, within(5.0));
+		assertThat(progress.fraction()).isZero();
+	}
+
+	@Test
+	void leavingAutoStopsTheMission() {
+		MissionProgress progress = service.progress(message(DRONE, "RTL", 2, 38.605, 39.28)).orElseThrow();
+
+		assertThat(progress.phase()).isEqualTo(MissionProgress.Phase.STOPPED);
+		assertThat(progress.fraction()).isCloseTo(0.125, within(0.005));
+		// An unknown mode stops nothing.
+		assertThat(service.progress(message(DRONE, null, 2, 38.605, 39.28)).orElseThrow().phase())
+				.isEqualTo(MissionProgress.Phase.ACTIVE);
+	}
+
+	@Test
+	void aCompletedMissionStaysCompletedAfterAnRtlAndWhenReplaced() {
+		mission.setLoop(false);
+		service.progress(message(DRONE, 3, 38.61, 39.2864));
+
+		MissionProgress done = service.progress(message(DRONE, 4, 38.6005, 39.2928)).orElseThrow();
+		MissionProgress rtl = service.progress(message(DRONE, "RTL", 4, 38.605, 39.285)).orElseThrow();
+		when(droneMissions.isAssignedMissionOnBoard(DRONE)).thenReturn(false);
+		assignment.setLastSeq(4);
+		clock.advanceSeconds(2);
+		MissionProgress replaced = service.progress(message(DRONE, 1, 38.0, 39.0)).orElseThrow();
+
+		assertThat(done.phase()).isEqualTo(MissionProgress.Phase.COMPLETED);
+		assertThat(rtl.phase()).isEqualTo(MissionProgress.Phase.COMPLETED);
+		assertThat(replaced.phase()).isEqualTo(MissionProgress.Phase.COMPLETED);
+		assertThat(replaced.fraction()).isEqualTo(1.0);
+	}
+
+	@Test
+	void aNewAssignmentIsNotCompletedAnyMore() {
+		mission.setLoop(false);
+		service.progress(message(DRONE, 4, 38.6005, 39.2928));
+		assignment.setAssignedAt(T0);
+		clock.advanceSeconds(2);
+
+		assertThat(service.progress(message(DRONE, 1, 38.59, 39.28)).orElseThrow().phase())
+				.isEqualTo(MissionProgress.Phase.APPROACH);
 	}
 
 	@Test
@@ -152,9 +216,13 @@ class MissionProgressServiceTest {
 	}
 
 	private static TelemetryMessageDto message(int droneId, Integer seq, double lat, double lon) {
+		return message(droneId, "AUTO", seq, lat, lon);
+	}
+
+	private static TelemetryMessageDto message(int droneId, String mode, Integer seq, double lat, double lon) {
 		return new TelemetryMessageDto(2, SESSION, droneId, 1L, T0,
 				new TelemetryMessageDto.Position(lat, lon, 1100.0, 100.0, 0.0), null, null, null,
-				new TelemetryMessageDto.Status("AUTO", true, null, null, seq));
+				new TelemetryMessageDto.Status(mode, true, null, null, seq));
 	}
 
 	private static final class MutableClock extends Clock {

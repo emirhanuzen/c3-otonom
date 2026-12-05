@@ -32,4 +32,11 @@ public class DroneMissionEntity {
 	@Column(name = "last_seq")
 	private Integer lastSeq;
 
+	/**
+	 * The mission's updated_at when it was uploaded to the drone (V8); differs from the mission's
+	 * current one after an edit. Null: unknown (assigned before the column existed).
+	 */
+	@Column(name = "mission_version", columnDefinition = "timestamptz")
+	private Instant missionVersion;
+
 }

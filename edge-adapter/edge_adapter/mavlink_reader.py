@@ -41,6 +41,9 @@ FENCE_STATUS_INTERVAL_US = 1_000_000
 HOME_POSITION_INTERVAL_US = 5_000_000
 # TERRAIN_REPORT (telemetry terrain) is not in every firmware's standard streams; asked for once a second.
 TERRAIN_REPORT_INTERVAL_US = 1_000_000
+# MISSION_CURRENT (telemetry status.missionSeq, the core's mission progress) comes with the extended
+# status stream; it is also asked for explicitly, so the progress never depends on that stream's rate.
+MISSION_CURRENT_INTERVAL_US = 1_000_000
 
 RECONNECT_INTERVAL_S = 5  # seconds between two connection attempts of one aircraft
 # pymavlink does not raise when SITL closes the TCP socket, recv() just keeps
@@ -148,6 +151,10 @@ class MavlinkReader:
             msg.get_srcSystem(), msg.get_srcComponent(),
             mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
             mavutil.mavlink.MAVLINK_MSG_ID_TERRAIN_REPORT, TERRAIN_REPORT_INTERVAL_US, 0, 0, 0, 0, 0)
+        link.conn.mav.command_long_send(
+            msg.get_srcSystem(), msg.get_srcComponent(),
+            mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
+            mavutil.mavlink.MAVLINK_MSG_ID_MISSION_CURRENT, MISSION_CURRENT_INTERVAL_US, 0, 0, 0, 0, 0)
         link.stream_requested = True
         log.info("Aircraft %d answered on %s, telemetry stream requested at %d Hz",
                  msg.get_srcSystem(), link.connection_string, self.stream_rate_hz)

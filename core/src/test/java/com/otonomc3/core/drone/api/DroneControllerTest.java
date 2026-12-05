@@ -13,7 +13,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.otonomc3.core.config.SimProperties;
 import com.otonomc3.core.drone.service.DroneLiveState;
+import com.otonomc3.core.drone.service.DroneStateAssembler;
+import com.otonomc3.core.drone.service.FlightPhaseResolver;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
 import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.mission.service.MissionProgress;
@@ -21,13 +24,27 @@ import com.otonomc3.core.mission.service.MissionProgressService;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(DroneController.class)
+@Import({ DroneStateAssembler.class, FlightPhaseResolver.class, DroneControllerTest.Config.class })
 class DroneControllerTest {
+
+	@TestConfiguration
+	static class Config {
+
+		@Bean
+		SimProperties simProperties() {
+			return new SimProperties(false);
+		}
+
+	}
 
 	private static final UUID SESSION = UUID.fromString("6f1c2a4e-9b1d-4c3e-8a7f-2d5e6b7c8d9e");
 	private static final Instant TS = Instant.parse("2026-10-31T12:00:00Z");
@@ -67,7 +84,20 @@ class DroneControllerTest {
 				.andExpect(jsonPath("$.attitude.roll").value(-12.5))
 				.andExpect(jsonPath("$.attitude.pitch").value(3.0))
 				.andExpect(jsonPath("$.missionProgress").value(0.37))
-				.andExpect(jsonPath("$.missionLap").value(2));
+				.andExpect(jsonPath("$.missionLap").value(2))
+				.andExpect(jsonPath("$.missionPhase").value("ACTIVE"));
+	}
+
+	@Test
+	void carriesTheApproachToTheFirstWaypoint() throws Exception {
+		when(service.find(1)).thenReturn(Optional.of(state(1, LinkStatus.ONLINE, Duration.ofMillis(300))));
+		when(missionProgress.progress(any())).thenReturn(Optional.of(
+				new MissionProgress(0, null, null, MissionProgress.Phase.APPROACH, 2400.0)));
+
+		mvc.perform(get("/api/drones/1"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.missionPhase").value("APPROACH"))
+				.andExpect(jsonPath("$.missionToFirstM").value(2400.0));
 	}
 
 	@Test

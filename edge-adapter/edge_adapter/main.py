@@ -79,8 +79,9 @@ def run():
     commands = CommandChannel(config.rabbitmq_host, config.rabbitmq_port,
                               config.rabbitmq_user, config.rabbitmq_password,
                               max_backoff_s=config.rabbitmq_max_backoff_s)
-    # setup_terrain: TERRAIN_ENABLE=1 and TERRAIN_FOLLOW=1 on every aircraft when it is first heard.
-    executor = CommandExecutor(reader, setup_terrain=True)
+    # setup_terrain: TERRAIN_ENABLE=1 and TERRAIN_FOLLOW=1 on every aircraft when it is first heard;
+    # setup_battery: then its battery failsafe returns home (BATT_FS_*_ACT, BATT_*_MAH).
+    executor = CommandExecutor(reader, setup_terrain=True, setup_battery=True)
     terrain = TerrainWatch()
     # COMMAND_ACK / PARAM_VALUE read by reader.poll() go straight to the waiting commands.
     reader.add_listener(executor.on_mavlink)

@@ -13,6 +13,7 @@ import com.otonomc3.core.alarm.rule.AlarmCondition;
 import com.otonomc3.core.alarm.rule.AlarmSeverity;
 import com.otonomc3.core.config.WebSocketConfig;
 import org.springframework.data.domain.Limit;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
 import org.springframework.stereotype.Service;
 
@@ -25,16 +26,24 @@ import org.springframework.stereotype.Service;
 @Service
 public class AlarmService {
 
+	/** An alarm was raised, or its severity changed (sent after its change is stored and announced). */
+	public record AlarmRaisedEvent(AlarmDto alarm) {
+	}
+
+
 	public static final String TOPIC = WebSocketConfig.TOPIC_PREFIX + "/alarms";
 
 	private final AlarmRepository repository;
 	private final SimpMessageSendingOperations messagingTemplate;
 	private final Clock clock;
+	private final ApplicationEventPublisher eventPublisher;
 
-	public AlarmService(AlarmRepository repository, SimpMessageSendingOperations messagingTemplate, Clock clock) {
+	public AlarmService(AlarmRepository repository, SimpMessageSendingOperations messagingTemplate, Clock clock,
+			ApplicationEventPublisher eventPublisher) {
 		this.repository = repository;
 		this.messagingTemplate = messagingTemplate;
 		this.clock = clock;
+		this.eventPublisher = eventPublisher;
 	}
 
 	public AlarmDto raise(int droneId, AlarmCondition condition, Instant now) {
@@ -45,7 +54,9 @@ public class AlarmService {
 		entity.setMessage(condition.message());
 		entity.setRaisedAt(now);
 		entity.setUpdatedAt(now);
-		return publish(AlarmEventType.RAISED, AlarmDto.from(repository.save(entity)));
+		AlarmDto alarm = publish(AlarmEventType.RAISED, AlarmDto.from(repository.save(entity)));
+		eventPublisher.publishEvent(new AlarmRaisedEvent(alarm));
+		return alarm;
 	}
 
 	/**
@@ -60,6 +71,17 @@ public class AlarmService {
 		} else {
 			repository.updateSeverity(alarmId, condition.severity(), condition.message(), now);
 		}
+		AlarmDto alarm = publish(AlarmEventType.UPDATED, load(alarmId));
+		eventPublisher.publishEvent(new AlarmRaisedEvent(alarm));
+		return alarm;
+	}
+
+	/**
+	 * Adds a note to the end of an active alarm's message (e.g. what the core did about it) and sends
+	 * it as UPDATED. Sends no AlarmRaisedEvent, so a listener writing a note cannot call itself again.
+	 */
+	public AlarmDto appendMessage(long alarmId, String suffix) {
+		repository.appendMessage(alarmId, suffix, clock.instant());
 		return publish(AlarmEventType.UPDATED, load(alarmId));
 	}
 

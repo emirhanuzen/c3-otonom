@@ -8,6 +8,7 @@ import java.util.PriorityQueue;
 import java.util.function.Predicate;
 
 import com.otonomc3.core.config.RouteProperties;
+import org.locationtech.jts.algorithm.Orientation;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.GeometryFactory;
@@ -33,9 +34,14 @@ import org.springframework.stereotype.Component;
  * <li>a target inside (or on) an obstacle is refused, then a start inside one;</li>
  * <li>a straight line that touches no obstacle is the route;</li>
  * <li>otherwise A* (heuristic: straight distance to the target) runs on the visibility graph
- * whose nodes are the start, the target and the obstacles' vertices (outer and pocket rings), and whose edges are the
- * segments that do not pass through any obstacle. A segment may run along an obstacle's
- * boundary: it is tested against the obstacles shrunk by {@link #EDGE_TOLERANCE_M}.</li>
+ * whose nodes are the start, the target and one detour point per convex corner of each zone, and
+ * whose edges are the segments that do not pass through any obstacle (tested against the obstacles
+ * shrunk by {@link #EDGE_TOLERANCE_M}). The detour point lies outside the corner on the bisector of
+ * its two edges, as far out as keeps both edges {@link #CORNER_MARGIN_M} more than the clearance away
+ * (the mitre of the widened zone), so a route turns once per corner instead of following the
+ * rounded buffer point by point. Points that fall inside another zone's obstacle are dropped;</li>
+ * <li>when these points give no route (e.g. very sharp corners, or a target in a pocket between
+ * zones), A* runs again on the obstacles' own vertices (outer and pocket rings).</li>
  * </ol>
  * The planner is pure computation; the zones come from the caller.
  */
@@ -48,6 +54,10 @@ public class RoutePlanner {
 	static final double EDGE_TOLERANCE_M = 0.5;
 	/** Segments per quarter circle of the widened corners. */
 	static final int QUADRANT_SEGMENTS = 4;
+	/** A corner's detour point keeps this much (m) more than the clearance from the corner's edges. */
+	static final double CORNER_MARGIN_M = 1;
+	/** Corners sharper than this give no detour point: the mitre would be too far out (1 / sin(15°) ≈ 3.9 × the clearance). */
+	static final double MIN_CORNER_DEG = 30;
 
 	private static final GeometryFactory GEOMETRY = new GeometryFactory();
 
@@ -88,7 +98,11 @@ public class RoutePlanner {
 		}
 
 		List<Polygon> obstacles = merge(widened);
-		List<Coordinate> path = shortestPath(start, target, obstacles);
+		List<Coordinate> path = shortestPath(start, target, obstacles,
+				cornerPoints(zones.stream().map(zone -> local(zone, projection)).toList()));
+		if (path == null) {
+			path = shortestPath(start, target, obstacles, ringVertices(obstacles));
+		}
 		if (path == null) {
 			throw new RouteBlockedException(RouteBlockedException.Reason.NO_ROUTE, List.of());
 		}
@@ -125,12 +139,76 @@ public class RoutePlanner {
 				names(widened, zone -> zone.area().covers(targetPoint)));
 	}
 
-	/** The zone in the local plane, widened by the clearance, simplified, without holes. */
-	private Named widen(RouteObstacle zone, LocalProjection projection) {
+	/** The zone's exterior ring in the local plane. */
+	private static Polygon local(RouteObstacle zone, LocalProjection projection) {
 		Coordinate[] shell = Arrays.stream(zone.area().getExteriorRing().getCoordinates())
 				.map(projection::toLocal)
 				.toArray(Coordinate[]::new);
-		Polygon local = GEOMETRY.createPolygon(shell);
+		return GEOMETRY.createPolygon(shell);
+	}
+
+	/**
+	 * One detour point per convex corner of each zone: on the bisector of the corner's two edges,
+	 * pointing out of the zone, at the distance that keeps both edges clearance + CORNER_MARGIN_M away
+	 * ((clearance + margin) / sin(half the corner's angle)). Concave corners, straight vertices and
+	 * corners sharper than MIN_CORNER_DEG give none.
+	 */
+	private List<Coordinate> cornerPoints(List<Polygon> zones) {
+		double offset = clearanceM + CORNER_MARGIN_M;
+		List<Coordinate> points = new ArrayList<>();
+		for (Polygon zone : zones) {
+			Coordinate[] ring = zone.getExteriorRing().getCoordinates();
+			boolean ccw = Orientation.isCCW(ring);
+			int n = ring.length - 1;
+			for (int i = 0; i < n; i++) {
+				Coordinate previous = ring[(i - 1 + n) % n];
+				Coordinate corner = ring[i];
+				Coordinate next = ring[(i + 1) % n];
+				double[] toPrevious = unit(corner, previous);
+				double[] toNext = unit(corner, next);
+				if (toPrevious == null || toNext == null) {
+					continue;
+				}
+				double cross = toNext[0] * toPrevious[1] - toNext[1] * toPrevious[0];
+				// Counter-clockwise ring: the interior is on the left, so a convex corner turns left.
+				boolean convex = ccw ? cross > 0 : cross < 0;
+				double angle = Math.acos(Math.clamp(toPrevious[0] * toNext[0] + toPrevious[1] * toNext[1], -1, 1));
+				if (!convex || angle < Math.toRadians(MIN_CORNER_DEG) || angle > Math.toRadians(179)) {
+					continue;
+				}
+				double bx = -(toPrevious[0] + toNext[0]);
+				double by = -(toPrevious[1] + toNext[1]);
+				double length = Math.hypot(bx, by);
+				double distance = offset / Math.sin(angle / 2);
+				points.add(new Coordinate(corner.x + bx / length * distance, corner.y + by / length * distance));
+			}
+		}
+		return points;
+	}
+
+	/** The unit vector from a to b; null when they are the same point. */
+	private static double[] unit(Coordinate a, Coordinate b) {
+		double dx = b.x - a.x;
+		double dy = b.y - a.y;
+		double length = Math.hypot(dx, dy);
+		return length < 1e-9 ? null : new double[] { dx / length, dy / length };
+	}
+
+	/** The vertices of the obstacles' outer and pocket rings. */
+	private static List<Coordinate> ringVertices(List<Polygon> obstacles) {
+		List<Coordinate> nodes = new ArrayList<>();
+		for (Polygon obstacle : obstacles) {
+			addRing(nodes, obstacle.getExteriorRing().getCoordinates());
+			for (int i = 0; i < obstacle.getNumInteriorRing(); i++) {
+				addRing(nodes, obstacle.getInteriorRingN(i).getCoordinates());
+			}
+		}
+		return nodes;
+	}
+
+	/** The zone in the local plane, widened by the clearance, simplified, without holes. */
+	private Named widen(RouteObstacle zone, LocalProjection projection) {
+		Polygon local = local(zone, projection);
 		Geometry buffered = local.buffer(clearanceM, QUADRANT_SEGMENTS, BufferParameters.CAP_ROUND);
 		Geometry simplified = TopologyPreservingSimplifier.simplify(buffered, clearanceM * SIMPLIFY_RATIO);
 		return new Named(zone.name(), fillHoles(simplified));
@@ -160,19 +238,20 @@ public class RoutePlanner {
 		return union == null ? GEOMETRY.createMultiPolygon() : union;
 	}
 
-	/** A* on the visibility graph; null when the target cannot be reached. */
-	private static List<Coordinate> shortestPath(Coordinate start, Coordinate target, List<Polygon> obstacles) {
+	/** A* on the visibility graph over these detour points; null when the target cannot be reached. */
+	private static List<Coordinate> shortestPath(Coordinate start, Coordinate target, List<Polygon> obstacles,
+			List<Coordinate> detourPoints) {
+		Geometry shrunk = GEOMETRY.createMultiPolygon(obstacles.toArray(Polygon[]::new)).buffer(-EDGE_TOLERANCE_M);
+		PreparedGeometry blocked = PreparedGeometryFactory.prepare(shrunk);
 		List<Coordinate> nodes = new ArrayList<>();
 		nodes.add(start);
 		nodes.add(target);
-		for (Polygon obstacle : obstacles) {
-			addRing(nodes, obstacle.getExteriorRing().getCoordinates());
-			for (int i = 0; i < obstacle.getNumInteriorRing(); i++) {
-				addRing(nodes, obstacle.getInteriorRingN(i).getCoordinates());
+		for (Coordinate point : detourPoints) {
+			// A point inside an obstacle (another zone's) can be reached from nowhere.
+			if (!blocked.intersects(GEOMETRY.createPoint(point))) {
+				nodes.add(point);
 			}
 		}
-		Geometry shrunk = GEOMETRY.createMultiPolygon(obstacles.toArray(Polygon[]::new)).buffer(-EDGE_TOLERANCE_M);
-		PreparedGeometry blocked = PreparedGeometryFactory.prepare(shrunk);
 
 		int count = nodes.size();
 		double[] cost = new double[count];

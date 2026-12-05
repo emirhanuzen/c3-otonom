@@ -30,6 +30,7 @@ class CommandType(enum.Enum):
     MISSION_UPLOAD = "MISSION_UPLOAD"
     # params: approach ([lat, lon, alt], alt in metres above home), land ([lat, lon]); uploaded as the
     # mission [home, DO_LAND_START, approach waypoint, NAV_LAND] and flown in AUTO from DO_LAND_START.
+    # Optional altFrame (as for ROUTE): the frame of the approach waypoint's alt.
     LAND = "LAND"
     TAKEOFF = "TAKEOFF"                          # params: alt (30..300 m above home, default 60)
     DISARM = "DISARM"                            # stop the motors; refused by the autopilot in flight
@@ -237,7 +238,10 @@ def _land(params):
     if alt < 0:
         raise InvalidParams(f"approach alt must not be negative, was {alt}")
     land = _vertex(params.get("land"), "land")
-    return {"approach": (lat, lon, alt), "land": land}
+    alt_frame = params.get("altFrame", "RELATIVE")
+    if alt_frame not in ALT_FRAMES:
+        raise InvalidParams(f"altFrame must be one of {', '.join(ALT_FRAMES)}, was {alt_frame!r}")
+    return {"approach": (lat, lon, alt), "land": land, "altFrame": alt_frame}
 
 
 def _vertex(value, name):

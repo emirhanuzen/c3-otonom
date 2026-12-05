@@ -8,7 +8,8 @@
  * one only draws it in the editor: the map keeps its position and zoom; the row's target button
  * ("Göreve git") fits the map to the mission. Under each mission, every drone it is assigned to
  * shows its progress ("IHA-2 · 4/12 · %37" and a thin bar), from the core's missionProgress
- * (by distance) and missionLap of the live drone state.
+ * (by distance), missionLap and missionPhase of the live drone state ("1. noktaya gidiyor · 2,4 km"
+ * before the first waypoint, "Tamamlandı", "Durduruldu").
  * Choosing a mission, "Yeni görev" or "İçe aktar (.waypoints)" opens the editor:
  * a map click adds a waypoint, a numbered marker is dragged to move it and clicked to change
  * its altitude or delete it. Every change is checked with POST /api/missions/validate: blocked
@@ -17,7 +18,8 @@
  * summary, their waypoints get an orange ring. With "Köşe yumuşatma" on, "Otomatik düzelt" also adds
  * two points after each sharp corner (smoothCorners=true).
  * The altitudes are "yerden" (above the ground) or "kalkışa göre" (above home), as
- * GET /api/missions/settings (otonom.mission.altitude-frame) says.
+ * GET /api/missions/settings (otonom.mission.altitude-frame) says; with TERRAIN, a chosen drone whose
+ * terrainStatus is not OK gets "kalkışa göre, arazi verisi yok", as the core falls back for it.
  * "Otomatik düzelt" shows the detours of POST /api/missions/autofix and saves them once
  * confirmed; "İHA'ya ata" sends the stored mission to the chosen drone
  * (POST /api/missions/{id}/assign) after a confirmation inside the panel.
@@ -104,9 +106,24 @@ window.OtonomMissions = (() => {
 
 	/**
 	 * The parts of a progress line: "4/12", "Tur 2" (looped missions only) and "%37". null parts are left out.
-	 * progress: { seq, count, lap, fraction } of progress().
+	 * Outside the mission's legs one text stands instead (Logic.progressPhaseText): "1. noktaya gidiyor ·
+	 * 2,4 km" before the first waypoint, "Tamamlandı", "Durduruldu".
+	 * progress: { seq, count, lap, fraction, phase, toFirstM } of progress().
 	 */
 	function progressParts(progress) {
+		const phaseText = Logic.progressPhaseText(progress);
+		if (phaseText !== null && progress.phase === 'APPROACH') {
+			const parts = ['<span class="mission-phase">1. noktaya gidiyor</span>'];
+			if (progress.toFirstM != null) {
+				const { value, unit } = Logic.distanceParts(progress.toFirstM);
+				parts.push(`<span title="İHA'nın görevin 1. noktasına uzaklığı"><span class="num">${value}</span>`
+					+ `<span class="unit">${unit}</span></span>`);
+			}
+			return parts;
+		}
+		if (phaseText !== null) {
+			return [`<span class="mission-phase">${phaseText}</span>`];
+		}
 		return [
 			progress.seq != null ? `<span class="num">${progress.seq}/${progress.count}</span>`
 				: `<span class="num">–/${progress.count}</span>`,
@@ -125,7 +142,8 @@ window.OtonomMissions = (() => {
 	 * hooks.isMapBusy(): true while another tool owns map clicks (GOTO target, zone drawing).
 	 * hooks.onEditStart(): called when the editor opens, so map.js can cancel those tools and fold
 	 * the other panel sections; hooks.onEditEnd(): called when it closes.
-	 * hooks.drones(): [{ droneId, label, online, onGround }] for the assign and launch lists.
+	 * hooks.drones(): [{ droneId, label, online, onGround, flightPhase, missionOutdated }] for the assign and launch
+	 * lists; onGround and flightPhase come from the core's flightPhase (FlightPhaseResolver).
 	 * hooks.droneColor(id), hooks.droneLabel(id), hooks.dronePosition(id) (L.LatLng or null).
 	 * hooks.onCommand(command): the CommandDto of an assignment, for map.js's toasts.
 	 * hooks.selectedDroneId(): the drone selected on the map, or null ("Seçili İHA'nın yanına taşı").
@@ -225,8 +243,12 @@ window.OtonomMissions = (() => {
 				renderPanel();
 			}
 		}).catch((error) => console.error('Görev ayarları alınamadı:', error));
-		/** "yerden" or "kalkışa göre": what the waypoint altitudes are measured from. */
-		const altitudeReference = () => (settings.altitudeFrame === 'TERRAIN' ? 'yerden' : 'kalkışa göre');
+		/** What the waypoint altitudes are measured from, for the drone chosen in the editor. */
+		const altitudeReference = () => {
+			const droneId = Number(droneEl.value);
+			const state = droneId ? hooks.droneState(droneId) : null;
+			return Logic.altitudeLabel(settings.altitudeFrame, state);
+		};
 		const autofixEl = sectionEl.querySelector('.mission-autofix');
 		const saveEl = sectionEl.querySelector('.mission-save');
 		const deleteEl = sectionEl.querySelector('.mission-delete');
@@ -267,7 +289,8 @@ window.OtonomMissions = (() => {
 		assignEl.addEventListener('click', askAssign);
 		launchEl.addEventListener('click', askLaunch);
 		confirmYesEl.addEventListener('click', () => editor?.confirm?.onYes());
-		confirmEl.querySelector('.confirm-no').addEventListener('click', cancelConfirm);
+		const confirmNoEl = confirmEl.querySelector('.confirm-no');
+		confirmNoEl.addEventListener('click', cancelConfirm);
 
 		// --- Missions and assignments --------------------------------------------------
 
@@ -398,6 +421,10 @@ window.OtonomMissions = (() => {
 				const state = hooks.droneState(droneId) ?? { droneId };
 				const info = progress(state);
 				const parts = info ? (info.launch ? [Ui.escapeHtml(info.launch)] : progressParts(info)) : [];
+				// The drone flies a version of the mission from before its last edit.
+				if (assignments.get(droneId)?.outdated) {
+					parts.push('eski sürüm');
+				}
 				const html = [Ui.escapeHtml(hooks.droneLabel(droneId)), ...parts].join(' · ');
 				const text = row.querySelector('.text');
 				if (text.innerHTML !== html) {
@@ -637,7 +664,7 @@ window.OtonomMissions = (() => {
 		}
 
 		/**
-		 * The drone's mission for its card and the list: { name, seq, count, lap, fraction, launch }, or null
+		 * The drone's mission for its card and the list: { name, seq, count, lap, fraction, phase, toFirstM, launch }, or null
 		 * without an assigned mission. While a launch runs (or shortly after it failed) launch is its step's
 		 * text ("Kalkıyor..."). fraction (0..1, by distance) and lap come from the core (missionProgress,
 		 * missionLap) and are null while unknown.
@@ -647,7 +674,7 @@ window.OtonomMissions = (() => {
 			const assignment = assignments.get(state.droneId);
 			if (launch) {
 				return { name: launch.missionName, seq: null, count: assignment?.waypointCount ?? 0, lap: null,
-					fraction: null, launch: launchLabel(launch.status) };
+					fraction: null, phase: null, toFirstM: null, launch: launchLabel(launch.status) };
 			}
 			if (!assignment) {
 				return null;
@@ -661,7 +688,10 @@ window.OtonomMissions = (() => {
 				seq: current ?? null,
 				count,
 				lap: state.missionLap ?? null,
-				fraction: state.missionProgress ?? null,
+				// The percentage starts at the first waypoint: before it the line says how far that is.
+				fraction: state.missionPhase === 'APPROACH' ? null : state.missionProgress ?? null,
+				phase: state.missionPhase ?? null,
+				toFirstM: state.missionToFirstM ?? null,
 				launch: null,
 			};
 		}
@@ -1208,6 +1238,7 @@ window.OtonomMissions = (() => {
 				confirmTextEl.textContent = editor.confirm.text;
 				confirmYesEl.textContent = editor.confirm.yesLabel;
 				confirmYesEl.disabled = editor.busy;
+				confirmNoEl.textContent = editor.confirm.noLabel ?? 'Vazgeç';
 			}
 			errorEl.hidden = !editor.error;
 			errorEl.textContent = editor.error ?? '';
@@ -1265,8 +1296,8 @@ window.OtonomMissions = (() => {
 			}
 		}
 
-		function askConfirm(text, yesLabel, onYes) {
-			editor.confirm = { text, yesLabel, onYes };
+		function askConfirm(text, yesLabel, onYes, noLabel) {
+			editor.confirm = { text, yesLabel, onYes, noLabel };
 			map.closePopup();
 			renderPanel();
 			confirmYesEl.focus();
@@ -1340,7 +1371,35 @@ window.OtonomMissions = (() => {
 				editor.info = 'Kaydedildi';
 				load();
 			});
+			if (saved) {
+				warnFlyingOldVersion(saved.id);
+			}
 			return saved;
+		}
+
+		/**
+		 * After an edit: the drones that fly this mission keep its old version until it is uploaded
+		 * again. Asks whether to upload the new one (the core checks it against the zones first, 409
+		 * when it does not pass) or to go on with the old one. A drone on the ground is left alone: its
+		 * next launch uploads the new version anyway.
+		 */
+		function warnFlyingOldVersion(missionId) {
+			const flying = hooks.drones().filter((drone) => drone.flightPhase != null && !drone.onGround
+				&& assignments.get(drone.droneId)?.missionId === missionId);
+			if (flying.length === 0) {
+				return;
+			}
+			const names = flying.map((drone) => drone.label).join(', ');
+			askConfirm(`${names} bu görevin eski sürümünü uçuyor.`, 'Yeniden yükle', () => {
+				editor.confirm = null;
+				run(async () => {
+					for (const drone of flying) {
+						await postJson(`/api/missions/${missionId}/reload`, { droneId: drone.droneId });
+					}
+					editor.info = `${names}: güncel sürüm yükleniyor`;
+					load();
+				});
+			}, 'Eski sürümle devam');
 		}
 
 		/** Shows the detours on the map and saves them once confirmed. */

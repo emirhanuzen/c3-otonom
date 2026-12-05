@@ -41,6 +41,7 @@ import com.otonomc3.core.mission.dto.MissionRequestDto;
 import com.otonomc3.core.mission.dto.MissionValidationDto;
 import com.otonomc3.core.mission.dto.MissionWaypointDto;
 import com.otonomc3.core.mission.dto.MissionsChangedDto;
+import com.otonomc3.core.mission.persistence.DroneMissionEntity;
 import com.otonomc3.core.mission.persistence.MissionEntity;
 import com.otonomc3.core.mission.persistence.MissionRepository;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
@@ -250,7 +251,7 @@ class MissionServiceTest {
 				.extracting(e -> ((MissionBlockedException) e).getValidation())
 				.isEqualTo(blocked);
 		verify(commandService, never()).issue(anyInt(), any(), any());
-		verify(droneMissions, never()).assign(anyInt(), anyLong());
+		verify(droneMissions, never()).assign(anyInt(), anyLong(), any());
 	}
 
 	@Test
@@ -271,7 +272,7 @@ class MissionServiceTest {
 				"waypoints", List.of(List.of(38.61, 39.28, 100.0), List.of(38.62, 39.29, 120.0), List.of(38.63, 39.30, 100.0)),
 				"loop", true,
 				"startSeq", 1));
-		verify(droneMissions).assign(1, created.id());
+		verify(droneMissions).assign(1, created.id(), created.updatedAt());
 	}
 
 	@Test
@@ -284,7 +285,56 @@ class MissionServiceTest {
 
 		service.assign(created.id(), 1);
 
-		verify(droneMissions, never()).assign(anyInt(), anyLong());
+		verify(droneMissions, never()).assign(anyInt(), anyLong(), any());
+	}
+
+	// --- reload of an edited mission ---------------------------------------------------
+
+	@Test
+	void reloadUploadsTheCurrentVersionFromTheLastItemAndRecordsIt() {
+		MissionDto created = service.create(new MissionRequestDto("Artı", ARTI, false));
+		DroneMissionEntity assignment = new DroneMissionEntity();
+		assignment.setDroneId(1);
+		assignment.setMissionId(created.id());
+		assignment.setLastSeq(2);
+		when(droneMissions.find(1)).thenReturn(Optional.of(assignment));
+		when(checker.validate(ARTI, false, null)).thenReturn(new MissionValidationDto(true, List.of(), List.of()));
+		CommandDto pending = command(CommandStatus.PENDING);
+		when(commandService.issue(eq(1), eq(CommandType.MISSION_UPLOAD), any())).thenReturn(pending);
+
+		assertThat(service.reload(created.id(), 1)).isSameAs(pending);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<Map<String, Object>> params = ArgumentCaptor.forClass(Map.class);
+		verify(commandService).issue(eq(1), eq(CommandType.MISSION_UPLOAD), params.capture());
+		assertThat(params.getValue()).containsEntry("startSeq", 2);
+		verify(droneMissions).uploaded(1, created.updatedAt());
+		verify(droneMissions, never()).assign(anyInt(), anyLong(), any());
+	}
+
+	@Test
+	void reloadOfAVersionThatCrossesAZoneIsRefused() {
+		MissionDto created = service.create(new MissionRequestDto("Artı", ARTI, false));
+		DroneMissionEntity assignment = new DroneMissionEntity();
+		assignment.setDroneId(1);
+		assignment.setMissionId(created.id());
+		when(droneMissions.find(1)).thenReturn(Optional.of(assignment));
+		MissionValidationDto blocked = new MissionValidationDto(false,
+				List.of(new MissionLegDto(0, 1, true, List.of("Kışla"))), List.of());
+		when(checker.validate(ARTI, false, null)).thenReturn(blocked);
+
+		assertThatThrownBy(() -> service.reload(created.id(), 1)).isInstanceOf(MissionBlockedException.class);
+		verify(commandService, never()).issue(anyInt(), any(), any());
+		verify(droneMissions, never()).uploaded(anyInt(), any());
+	}
+
+	@Test
+	void reloadOfAMissionNotAssignedToTheDroneIsRefused() {
+		MissionDto created = service.create(new MissionRequestDto("Artı", ARTI, false));
+		when(droneMissions.find(1)).thenReturn(Optional.empty());
+
+		assertThatThrownBy(() -> service.reload(created.id(), 1))
+				.isInstanceOf(InvalidMissionException.class).hasMessage("Görev bu İHA'ya atanmamış");
 	}
 
 	// --- QGC import -------------------------------------------------------------------

@@ -9,9 +9,17 @@ public class DroneNotOnlineException extends RuntimeException {
 	private final LinkStatus linkStatus;
 
 	public DroneNotOnlineException(int droneId, LinkStatus linkStatus) {
-		super("Drone " + droneId + " is " + linkStatus + "; a command would not reach it");
+		super("İHA " + droneId + " bağlantısı " + linkText(linkStatus) + "; komut ulaşmaz");
 		this.droneId = droneId;
 		this.linkStatus = linkStatus;
+	}
+
+	private static String linkText(LinkStatus linkStatus) {
+		return switch (linkStatus) {
+			case STALE -> "gecikmeli (STALE)";
+			case LOST -> "kopuk (LOST)";
+			case null, default -> String.valueOf(linkStatus);
+		};
 	}
 
 	public int getDroneId() {

@@ -114,7 +114,7 @@ def test_first_heartbeat_requests_the_stream_and_fence_status():
     reader._handle(link, heartbeat, now=1.0)
 
     names = [name for name, _ in link.conn.mav.sent]
-    assert names == ["request_data_stream", "command_long", "command_long", "command_long"]
+    assert names == ["request_data_stream", "command_long", "command_long", "command_long", "command_long"]
     interval = link.conn.mav.sent[1][1]
     assert interval[2] == mavlink.MAV_CMD_SET_MESSAGE_INTERVAL
     assert interval[4] == mavlink.MAVLINK_MSG_ID_FENCE_STATUS
@@ -125,6 +125,9 @@ def test_first_heartbeat_requests_the_stream_and_fence_status():
     terrain = link.conn.mav.sent[3][1]
     assert (terrain[2], terrain[4], terrain[5]) == (mavlink.MAV_CMD_SET_MESSAGE_INTERVAL,
                                                     mavlink.MAVLINK_MSG_ID_TERRAIN_REPORT, 1_000_000)
+    mission_current = link.conn.mav.sent[4][1]
+    assert (mission_current[2], mission_current[4], mission_current[5]) == (
+        mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, mavlink.MAVLINK_MSG_ID_MISSION_CURRENT, 1_000_000)
 
 
 def test_replies_from_other_components_are_ignored():
@@ -162,3 +165,24 @@ def test_connection_for_returns_the_link_the_aircraft_is_heard_on():
 
     link.conn = None   # the link dropped
     assert reader.connection_for(3) is None
+
+
+def test_mission_current_reaches_the_telemetry_snapshot_and_follows_every_change():
+    """MISSION_CURRENT -> reader state -> mapper -> JSON status.missionSeq, updated with each new message."""
+    import json
+    from datetime import datetime, timezone
+
+    from edge_adapter.mavlink_mapper import to_telemetry
+    from edge_adapter.schema import build_snapshot, to_json
+
+    reader, link = make_reader()
+    timestamp = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
+
+    def mission_seq():
+        telemetry = to_telemetry(3, reader.fleet[3])
+        return json.loads(to_json(build_snapshot(telemetry, "s", 1, timestamp)))["status"]["missionSeq"]
+
+    reader._handle(link, from_aircraft(mavlink.MAVLink_mission_current_message(seq=1)), now=1.0)
+    assert mission_seq() == 1
+    reader._handle(link, from_aircraft(mavlink.MAVLink_mission_current_message(seq=2)), now=2.0)
+    assert mission_seq() == 2

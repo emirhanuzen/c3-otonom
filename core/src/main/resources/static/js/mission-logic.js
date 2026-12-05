@@ -1,7 +1,8 @@
 'use strict';
 
 /*
- * The decisions of the mission editor (missions.js) that need no map and no DOM, so they can be
+ * The decisions of the mission editor (missions.js), and of the drone labels and mission progress
+ * lines (map.js, missions.js), that need no map and no DOM, so they can be
  * tested on their own (src/test/resources/js/mission-logic.test.js, run by MissionLogicJsTest).
  * Exposed as window.OtonomMissionLogic (globalThis.OtonomMissionLogic outside a browser).
  *
@@ -89,6 +90,32 @@
 	}
 
 	/**
+	 * What the core will measure the drone's waypoint altitudes from (CommandService.altitudeFrame):
+	 * the setting (otonom.mission.altitude-frame), but TERRAIN only while the drone's terrainStatus is OK.
+	 * Without a drone the setting is shown, since it is what a drone with terrain data gets.
+	 *
+	 * @param settingFrame 'TERRAIN' or 'RELATIVE'
+	 * @param state        the drone's live state (DroneStateResponseDto), or null when no drone is chosen
+	 */
+	function altitudeFrame(settingFrame, state) {
+		if (settingFrame !== 'TERRAIN') {
+			return 'RELATIVE';
+		}
+		if (state == null) {
+			return 'TERRAIN';
+		}
+		return state.terrain?.terrainStatus === 'OK' ? 'TERRAIN' : 'RELATIVE';
+	}
+
+	/** The altitude label of the editor: "yerden", "kalkışa göre", or why TERRAIN fell back. */
+	function altitudeLabel(settingFrame, state) {
+		if (altitudeFrame(settingFrame, state) === 'TERRAIN') {
+			return 'yerden';
+		}
+		return settingFrame === 'TERRAIN' ? 'kalkışa göre, arazi verisi yok' : 'kalkışa göre';
+	}
+
+	/**
 	 * Why "Kaydet", "İHA'ya ata" and "Görevi başlat" are disabled (null: enabled).
 	 *
 	 * @param state { id, dirty, name, count, busy, confirming, droneId, validation, launching }
@@ -115,7 +142,116 @@
 		return { save, assign, launch };
 	}
 
+	// --- Drone labels on the map (map.js) ----------------------------------------------------
+
+	/** Symbols closer than this (px, on the screen) count as overlapping; their labels are stacked. */
+	const LABEL_CLUSTER_PX = 40;
+	/** The label's normal place below the symbol's center (map.css .drone-label top). */
+	const LABEL_TOP_PX = 2;
+	/** Height of a label (16 px line, padding, border) plus the gap to the next one in a stack. */
+	const LABEL_STEP_PX = 22;
+	/** Extra height of a stale drone's label: the data's age is written below it (.drone-age). */
+	const LABEL_AGE_PX = 14;
+	/** The age line's top below the label's top (map.css: .drone-age top 21 px, .drone-label top 2 px). */
+	const LABEL_AGE_TOP_PX = 19;
+	/** The middle of a label's height, where its leader line ends. */
+	const LABEL_MID_PX = 10;
+
+	/**
+	 * Where each drone's label goes, relative to its symbol's position. A drone whose symbol is at
+	 * least LABEL_CLUSTER_PX from every other keeps its label in the normal place ({ dx: labelLeft,
+	 * dy: LABEL_TOP_PX, leader: false }). Symbols closer than that (also through each other: A near B,
+	 * B near C) form a group; the group's labels go into one column right of its rightmost symbol,
+	 * stacked from the topmost symbol down in the order of the symbols' heights on the screen, and each
+	 * is tied to its symbol by a leader line. Zooming in spreads the symbols, so the labels go back.
+	 *
+	 * @param markers [{ id, x, y, labelLeft, stale }]: screen position (px) of each symbol, how far right
+	 *                of it its label normally starts, and whether the age line is shown below the label
+	 * @return { [id]: { dx, dy, leader } }
+	 */
+	function labelOffsets(markers) {
+		const parent = markers.map((_, i) => i);
+		const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+		for (let i = 0; i < markers.length; i++) {
+			for (let j = i + 1; j < markers.length; j++) {
+				if (Math.hypot(markers[i].x - markers[j].x, markers[i].y - markers[j].y) < LABEL_CLUSTER_PX) {
+					parent[find(i)] = find(j);
+				}
+			}
+		}
+		const groups = new Map();
+		markers.forEach((marker, i) => {
+			const root = find(i);
+			if (!groups.has(root)) {
+				groups.set(root, []);
+			}
+			groups.get(root).push(marker);
+		});
+		const offsets = {};
+		groups.forEach((group) => {
+			if (group.length === 1) {
+				const [marker] = group;
+				offsets[marker.id] = { dx: marker.labelLeft, dy: LABEL_TOP_PX, leader: false };
+				return;
+			}
+			group.sort((a, b) => a.y - b.y || a.x - b.x || String(a.id).localeCompare(String(b.id)));
+			const column = Math.max(...group.map((m) => m.x + m.labelLeft));
+			let top = group[0].y + LABEL_TOP_PX;
+			group.forEach((marker) => {
+				offsets[marker.id] = { dx: column - marker.x, dy: top - marker.y, leader: true };
+				top += LABEL_STEP_PX + (marker.stale ? LABEL_AGE_PX : 0);
+			});
+		});
+		return offsets;
+	}
+
+	// --- Mission progress line (missions.js) --------------------------------------------------
+
+	/** { value: '2,4', unit: 'km' }, or metres below a kilometre ({ value: '850', unit: 'm' }). */
+	function distanceParts(metres) {
+		if (metres < 1000) {
+			return { value: String(Math.round(metres)), unit: 'm' };
+		}
+		return { value: (metres / 1000).toFixed(1).replace('.', ','), unit: 'km' };
+	}
+
+	/** "2,4 km", or "850 m" below a kilometre. */
+	function formatDistance(metres) {
+		const { value, unit } = distanceParts(metres);
+		return `${value} ${unit}`;
+	}
+
+	/**
+	 * The text that replaces the "4/12 · %37" of a mission's progress line in its phase (the core's
+	 * missionPhase), or null while the drone flies the mission (the line shows item and percentage):
+	 * APPROACH "1. noktaya gidiyor · 2,4 km" (toFirstM unknown: without the distance), COMPLETED
+	 * "Tamamlandı", STOPPED "Durduruldu".
+	 *
+	 * @param progress { phase, toFirstM }
+	 */
+	function progressPhaseText(progress) {
+		switch (progress?.phase) {
+			case 'APPROACH':
+				return progress.toFirstM == null ? '1. noktaya gidiyor'
+					: `1. noktaya gidiyor · ${formatDistance(progress.toFirstM)}`;
+			case 'COMPLETED':
+				return 'Tamamlandı';
+			case 'STOPPED':
+				return 'Durduruldu';
+			default:
+				return null;
+		}
+	}
+
 	root.OtonomMissionLogic = {
+		labelOffsets,
+		LABEL_CLUSTER_PX,
+		LABEL_TOP_PX,
+		LABEL_AGE_TOP_PX,
+		LABEL_MID_PX,
+		distanceParts,
+		formatDistance,
+		progressPhaseText,
 		M_PER_DEG_LAT,
 		offsetWaypoints,
 		centroid,
@@ -125,5 +261,7 @@
 		startsMissionDrag,
 		validationProblem,
 		actionReasons,
+		altitudeFrame,
+		altitudeLabel,
 	};
 })(typeof window !== 'undefined' ? window : globalThis);

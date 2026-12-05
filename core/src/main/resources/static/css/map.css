@@ -76,6 +76,8 @@
 	--uav-6: #0ea5e9;
 	--uav-7: #d946ef;
 	--uav-8: #6366f1;
+	/* Frame and airplane of the filled APP-6 drone symbol: dark on every drone color and on the stale gray. */
+	--uav-ink: #0b0e12;
 
 	/* Derived from the tokens above. */
 	--bg-3: color-mix(in srgb, var(--bg-2) 86%, var(--text-1));
@@ -927,7 +929,7 @@ body.drawer-open .leaflet-top.leaflet-left {
 	cursor: pointer;
 }
 
-/* APP-6 symbol (milsymbol): its SVG is placed so its anchor is on the position (map.js). */
+/* APP-6 symbol (milsymbol, 36 px, filled with the drone's color): its SVG is placed so its anchor is on the position (map.js). */
 .drone-symbol {
 	position: absolute;
 	line-height: 0;
@@ -978,6 +980,24 @@ body.drawer-open .leaflet-top.leaflet-left {
 	line-height: 16px;
 	white-space: nowrap;
 	pointer-events: none;
+}
+
+/*
+ * Leader line from the symbol to its label, shown only while the labels of nearby drones are stacked
+ * (map.js layoutLabels); it starts at the symbol's center, under the symbol, and is turned by map.js.
+ */
+.drone-leader {
+	position: absolute;
+	left: 0;
+	top: 0;
+	height: 1px;
+	background: var(--text-2);
+	transform-origin: 0 0;
+	pointer-events: none;
+}
+
+.drone-leader[hidden] {
+	display: none;
 }
 
 /* Age of the last data next to a stale symbol ("12 sn"). */

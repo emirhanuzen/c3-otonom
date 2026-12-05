@@ -6,7 +6,7 @@ import com.otonomc3.core.drone.dto.DroneStateResponseDto;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
 import com.otonomc3.core.drone.service.DroneNotFoundException;
-import com.otonomc3.core.mission.service.MissionProgressService;
+import com.otonomc3.core.drone.service.DroneStateAssembler;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.ArraySchema;
@@ -31,11 +31,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class DroneController {
 
 	private final DroneLiveStateService service;
-	private final MissionProgressService missionProgress;
+	private final DroneStateAssembler assembler;
 
-	public DroneController(DroneLiveStateService service, MissionProgressService missionProgress) {
+	public DroneController(DroneLiveStateService service, DroneStateAssembler assembler) {
 		this.service = service;
-		this.missionProgress = missionProgress;
+		this.assembler = assembler;
 	}
 
 	@Operation(summary = "Bütün İHA'ların canlı durumu",
@@ -68,7 +68,7 @@ public class DroneController {
 	}
 
 	private DroneStateResponseDto toDto(DroneLiveState state) {
-		return DroneStateResponseDto.from(state, missionProgress.progress(state.message()).orElse(null));
+		return assembler.assemble(state);
 	}
 
 }

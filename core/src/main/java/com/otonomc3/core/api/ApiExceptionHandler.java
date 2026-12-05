@@ -2,6 +2,7 @@ package com.otonomc3.core.api;
 
 import com.otonomc3.core.alarm.service.AlarmNotFoundException;
 import com.otonomc3.core.alarm.service.InvalidAlarmQueryException;
+import com.otonomc3.core.command.service.CommandNotAllowedException;
 import com.otonomc3.core.command.service.CommandNotFoundException;
 import com.otonomc3.core.command.service.CommandValidator;
 import com.otonomc3.core.command.service.DroneInFlightException;
@@ -105,6 +106,16 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		problem.setProperty("armed", e.getArmed());
 		problem.setProperty("altRel", e.getAltRel());
 		problem.setProperty("groundSpeed", e.getGroundSpeed());
+		return problem;
+	}
+
+	@ExceptionHandler(CommandNotAllowedException.class)
+	ProblemDetail handleCommandNotAllowed(CommandNotAllowedException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+		problem.setTitle("Command not allowed in this flight phase");
+		problem.setProperty("droneId", e.getDroneId());
+		problem.setProperty("commandType", e.getType());
+		problem.setProperty("flightPhase", e.getPhase());
 		return problem;
 	}
 

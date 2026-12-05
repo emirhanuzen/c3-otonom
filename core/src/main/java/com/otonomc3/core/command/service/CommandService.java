@@ -21,11 +21,14 @@ import com.otonomc3.core.command.persistence.CommandEntity;
 import com.otonomc3.core.command.persistence.CommandRepository;
 import com.otonomc3.core.config.CommandProperties;
 import com.otonomc3.core.config.MissionProperties;
+import com.otonomc3.core.config.MissionProperties.AltitudeFrame;
 import com.otonomc3.core.config.SimProperties;
 import com.otonomc3.core.config.WebSocketConfig;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
 import com.otonomc3.core.drone.service.DroneNotFoundException;
+import com.otonomc3.core.drone.service.FlightPhase;
+import com.otonomc3.core.drone.service.FlightPhaseResolver;
 import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.geofence.service.GeofenceChecker;
 import com.otonomc3.core.geofence.service.GeofenceStatus;
@@ -64,6 +67,11 @@ public class CommandService {
 	public static final String TOPIC = WebSocketConfig.TOPIC_PREFIX + "/commands";
 	public static final int DEFAULT_LIMIT = 50;
 	public static final int MAX_LIMIT = 500;
+	/** The note of a command whose altitudes fell back from TERRAIN to RELATIVE (see altitudeFrame). */
+	public static final String TERRAIN_FALLBACK_NOTE = "Arazi verisi yok, kalkışa göre irtifa kullanıldı";
+	/** The commands whose altitudes go with an altFrame param. */
+	private static final Set<CommandType> ALTITUDE_COMMANDS = EnumSet.of(CommandType.GOTO, CommandType.ROUTE,
+			CommandType.MISSION_UPLOAD, CommandType.LAND);
 
 	private static final Set<CommandStatus> ONLY_PENDING = EnumSet.of(CommandStatus.PENDING);
 	private static final Set<CommandStatus> RESULT_MAY_REPLACE = EnumSet.of(CommandStatus.PENDING, CommandStatus.TIMEOUT);
@@ -84,13 +92,14 @@ public class CommandService {
 	private final Duration resultTimeout;
 	private final boolean simEnabled;
 	private final MissionProperties missionProperties;
+	private final FlightPhaseResolver phaseResolver;
 
 	public CommandService(CommandRepository repository, CommandPublisher publisher,
 			DroneLiveStateService liveStateService, GeofenceChecker geofenceChecker, RouteService routeService,
 			DroneMissionService droneMissionService, LandingService landingService,
 			SimpMessageSendingOperations messagingTemplate, ApplicationEventPublisher eventPublisher,
 			JsonMapper jsonMapper, Clock clock, CommandProperties properties, SimProperties simProperties,
-			MissionProperties missionProperties) {
+			MissionProperties missionProperties, FlightPhaseResolver phaseResolver) {
 		this.repository = repository;
 		this.publisher = publisher;
 		this.liveStateService = liveStateService;
@@ -105,6 +114,7 @@ public class CommandService {
 		this.resultTimeout = properties.resultTimeout();
 		this.simEnabled = simProperties.enabled();
 		this.missionProperties = missionProperties;
+		this.phaseResolver = phaseResolver;
 	}
 
 	/**
@@ -115,11 +125,11 @@ public class CommandService {
 	 * @throws SimDisabledException     for a FAULT_* type while simulation is disabled
 	 * @throws DroneNotFoundException   when no live state is known for the drone
 	 * @throws DroneNotOnlineException  when the drone's link is not ONLINE
-	 * @throws DroneOnGroundException   for GOTO, LOITER or RESUME_MISSION while the drone's latest
-	 *                                  telemetry says it is disarmed or below 10 m relative altitude
-	 *                                  (RTL, FENCE_UPLOAD and the FAULT_* types are exempt)
-	 * @throws DroneInFlightException   for TAKEOFF while armed at or above 10 m relative altitude, or for
-	 *                                  DISARM at or above 5 m relative altitude or 3 m/s ground speed
+	 * @throws DroneOnGroundException   for a flight command while the drone is on the ground (its flight
+	 *                                  phase, FlightPhaseResolver; the table is CommandRules, applied by
+	 *                                  CommandValidator.checkAllowed; RTL, FENCE_UPLOAD and FAULT_* are exempt)
+	 * @throws DroneInFlightException   for TAKEOFF in the air, or DISARM while not standing on the ground
+	 * @throws CommandNotAllowedException for the other refusals of CommandRules (taking off, landing, unknown flight phase)
 	 * @throws TakeoffInNoFlyZoneException for TAKEOFF while the drone is inside an effective no-fly zone
 	 * @throws RouteBlockedException    for GOTO when no safe route to the target exists; a GOTO whose
 	 *                                  straight line crosses a zone is sent as a ROUTE around it
@@ -129,8 +139,19 @@ public class CommandService {
 	 *
 	 * <p>A RESUME_MISSION of a drone whose assigned mission is not on board (a ROUTE or GOTO came
 	 * after it) is sent as a MISSION_UPLOAD of that mission from its last known item instead.
+	 *
+	 * <p>GOTO, ROUTE, MISSION_UPLOAD and LAND carry altFrame: otonom.mission.altitude-frame, but RELATIVE
+	 * for a drone without terrain data; such a command gets {@link #TERRAIN_FALLBACK_NOTE} as its note.
 	 */
 	public CommandDto issue(int droneId, CommandType requestedType, Map<String, Object> rawParams) {
+		return issue(droneId, requestedType, rawParams, null);
+	}
+
+	/**
+	 * Like {@link #issue(int, CommandType, Map)}, with a note of the caller for the operator (e.g. why the
+	 * core sent the command by itself), put before the core's own note.
+	 */
+	public CommandDto issue(int droneId, CommandType requestedType, Map<String, Object> rawParams, String callerNote) {
 		CommandType type = requestedType;
 		// A LAND's params are planned below; what the request carried is not used.
 		Map<String, Object> params = type == CommandType.LAND ? Map.of() : CommandValidator.validate(type, rawParams);
@@ -141,14 +162,10 @@ public class CommandService {
 		if (state.linkStatus() != LinkStatus.ONLINE) {
 			throw new DroneNotOnlineException(droneId, state.linkStatus());
 		}
-		if (type.requiresAirborne()) {
-			checkAirborne(state);
-		}
+		FlightPhase phase = phaseResolver.resolve(state);
+		CommandValidator.checkAllowed(droneId, type, phase, state.message());
 		if (type == CommandType.TAKEOFF) {
-			checkTakeoff(state);
-		}
-		if (type == CommandType.DISARM) {
-			checkDisarm(state);
+			checkTakeoffZone(state);
 		}
 		if (type == CommandType.GOTO) {
 			// Planned now, right before sending: the zones may have changed since a preview.
@@ -172,8 +189,19 @@ public class CommandService {
 			}
 		}
 
-		if (type == CommandType.ROUTE || type == CommandType.MISSION_UPLOAD) {
-			params = withNavigation(params);
+		String note = null;
+		if (ALTITUDE_COMMANDS.contains(type)) {
+			AltitudeFrame frame = altitudeFrame(state);
+			if (frame != missionProperties.altitudeFrame()) {
+				log.info("Drone {} has no terrain data (terrainStatus {}): its {} uses altitudes above home",
+						droneId, terrainStatus(state.message()), type);
+				note = TERRAIN_FALLBACK_NOTE;
+			}
+			params = new LinkedHashMap<>(params);
+			params.put("altFrame", frame.name());
+			if (type == CommandType.ROUTE || type == CommandType.MISSION_UPLOAD) {
+				params = withNavigation(params);
+			}
 		}
 
 		CommandEntity entity = new CommandEntity();
@@ -183,6 +211,7 @@ public class CommandService {
 		entity.setParams(jsonMapper.writeValueAsString(params));
 		entity.setStatus(CommandStatus.PENDING);
 		entity.setIssuedAt(clock.instant());
+		entity.setNote(callerNote == null ? note : note == null ? callerNote : callerNote + ". " + note);
 		CommandDto pending = broadcast(toDto(repository.save(entity)));
 
 		try {
@@ -199,13 +228,30 @@ public class CommandService {
 	}
 
 	/**
+	 * What the altitudes of the drone's GOTO, ROUTE, MISSION_UPLOAD or LAND are measured from (the altFrame
+	 * param): otonom.mission.altitude-frame, except that TERRAIN needs the drone's latest telemetry to say
+	 * terrainStatus OK. PENDING, UNAVAILABLE or no terrain report at all falls back to RELATIVE (above
+	 * home), since the autopilot cannot fly terrain altitudes without terrain data.
+	 */
+	AltitudeFrame altitudeFrame(DroneLiveState state) {
+		if (missionProperties.altitudeFrame() != AltitudeFrame.TERRAIN) {
+			return missionProperties.altitudeFrame();
+		}
+		return TelemetryMessageDto.TERRAIN_OK.equals(terrainStatus(state.message()))
+				? AltitudeFrame.TERRAIN : AltitudeFrame.RELATIVE;
+	}
+
+	private static String terrainStatus(TelemetryMessageDto message) {
+		return message == null || message.terrain() == null ? null : message.terrain().terrainStatus();
+	}
+
+	/**
 	 * The params of a ROUTE or MISSION_UPLOAD with how the edge adapter flies them (otonom.mission.*):
-	 * altFrame (TERRAIN: the altitudes are above the ground; RELATIVE: above home), wpRadius (WP_RADIUS)
-	 * and l1Period (NAVL1_PERIOD). An adapter older than these params ignores them.
+	 * wpRadius (WP_RADIUS) and l1Period (NAVL1_PERIOD); altFrame is put by issue. An adapter older than
+	 * these params ignores them.
 	 */
 	private Map<String, Object> withNavigation(Map<String, Object> params) {
 		Map<String, Object> result = new LinkedHashMap<>(params);
-		result.put("altFrame", missionProperties.altitudeFrame().name());
 		result.put("wpRadius", missionProperties.wpRadiusM());
 		result.put("l1Period", missionProperties.l1Period());
 		return result;
@@ -219,56 +265,13 @@ public class CommandService {
 		return waypoints;
 	}
 
-	/**
-	 * Only a known value can refuse the command: an unknown (null) armed state or
-	 * altitude lets it through, like the alarm rules, which never trigger on unknown values.
-	 */
-	private static void checkAirborne(DroneLiveState state) {
-		TelemetryMessageDto message = state.message();
-		Boolean armed = armed(message);
-		Double altRel = altRel(message);
-		if (Boolean.FALSE.equals(armed) || (altRel != null && altRel < CommandValidator.MIN_AIRBORNE_ALT_REL)) {
-			throw new DroneOnGroundException(state.droneId(), armed, altRel);
-		}
-	}
-
-	/** Like checkAirborne, unknown values never refuse the command. */
-	private void checkTakeoff(DroneLiveState state) {
-		TelemetryMessageDto message = state.message();
-		Boolean armed = armed(message);
-		Double altRel = altRel(message);
-		if (Boolean.TRUE.equals(armed) && altRel != null && altRel >= CommandValidator.MIN_AIRBORNE_ALT_REL) {
-			throw new DroneInFlightException(DroneInFlightException.ALREADY_AIRBORNE, state.droneId(),
-					CommandType.TAKEOFF, armed, altRel, groundSpeed(message));
-		}
+	/** A takeoff inside an effective no-fly zone is refused; a drone without a known position is let through. */
+	private void checkTakeoffZone(DroneLiveState state) {
 		// A drone without a known position is left out of the query's result and let through.
 		GeofenceStatus zones = geofenceChecker.query(List.of(state), clock.instant()).get(state.droneId());
 		if (zones != null && !zones.insideZones().isEmpty()) {
 			throw new TakeoffInNoFlyZoneException(state.droneId(), zones.insideZones());
 		}
-	}
-
-	private static void checkDisarm(DroneLiveState state) {
-		TelemetryMessageDto message = state.message();
-		Double altRel = altRel(message);
-		Double groundSpeed = groundSpeed(message);
-		if ((altRel != null && altRel >= CommandValidator.DISARM_MAX_ALT_REL)
-				|| (groundSpeed != null && groundSpeed >= CommandValidator.DISARM_MAX_GROUND_SPEED)) {
-			throw new DroneInFlightException(DroneInFlightException.DISARM_IN_FLIGHT, state.droneId(),
-					CommandType.DISARM, armed(message), altRel, groundSpeed);
-		}
-	}
-
-	private static Boolean armed(TelemetryMessageDto message) {
-		return message.status() == null ? null : message.status().armed();
-	}
-
-	private static Double altRel(TelemetryMessageDto message) {
-		return message.position() == null ? null : message.position().altRel();
-	}
-
-	private static Double groundSpeed(TelemetryMessageDto message) {
-		return message.velocity() == null ? null : message.velocity().groundSpeed();
 	}
 
 	/** Applies a result from the edge adapter; unknown commands and invalid statuses are logged and skipped. */
@@ -350,7 +353,7 @@ public class CommandService {
 	private CommandDto toDto(CommandEntity entity) {
 		return new CommandDto(entity.getId(), entity.getDroneId(), entity.getType(),
 				jsonMapper.readValue(entity.getParams(), PARAMS_TYPE), entity.getStatus(), entity.getDetail(),
-				entity.getIssuedAt(), entity.getCompletedAt(), entity.getIssuedBy());
+				entity.getIssuedAt(), entity.getCompletedAt(), entity.getIssuedBy(), entity.getNote());
 	}
 
 	/** A final status from the contract, or null; PENDING is not a result. */

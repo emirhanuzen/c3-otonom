@@ -218,7 +218,8 @@
 			document.getElementById('battery-note').hidden = !command.detail?.includes(BATTERY_RESET_NOT_SUPPORTED);
 		}
 		fillHistoryRow(item.row, command.issuedAt, command.droneId, Commands.typeLabel(command),
-			Commands.statusClass(command.status), Commands.statusLabel(command.status), command.detail);
+			Commands.statusClass(command.status), Commands.statusLabel(command.status),
+			[Commands.detailText(command), command.note].filter(Boolean).join(' · '));
 	}
 
 	/** A command the core refused (400/403/404/409) never gets an id; it is listed once. */

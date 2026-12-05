@@ -69,6 +69,19 @@ class CommandControllerTest {
 	}
 
 	@Test
+	void theCommandsNoteIsInTheAnswer() throws Exception {
+		Map<String, Object> params = Map.of("lat", 38.6063, "lon", 39.2914, "alt", 120.0, "altFrame", "RELATIVE");
+		when(service.issue(eq(1), eq(CommandType.GOTO), any())).thenReturn(new CommandDto(ID, 1, CommandType.GOTO,
+				params, CommandStatus.PENDING, null, ISSUED, null, null, CommandService.TERRAIN_FALLBACK_NOTE));
+
+		mvc.perform(post("/api/drones/1/commands").contentType(MediaType.APPLICATION_JSON)
+						.content("{\"type\":\"GOTO\",\"params\":{\"lat\":38.6063,\"lon\":39.2914,\"alt\":120}}"))
+				.andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.params.altFrame").value("RELATIVE"))
+				.andExpect(jsonPath("$.note").value("Arazi verisi yok, kalkışa göre irtifa kullanıldı"));
+	}
+
+	@Test
 	void unknownDroneIs404() throws Exception {
 		when(service.issue(eq(9), eq(CommandType.RTL), any())).thenThrow(new DroneNotFoundException(9));
 

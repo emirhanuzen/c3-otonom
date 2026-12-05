@@ -1,7 +1,9 @@
 package com.otonomc3.core.mission.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
@@ -22,6 +24,8 @@ import com.otonomc3.core.command.persistence.CommandEntity;
 import com.otonomc3.core.command.persistence.CommandRepository;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
+import com.otonomc3.core.mission.dto.MissionLegDto;
+import com.otonomc3.core.mission.dto.MissionValidationDto;
 import com.otonomc3.core.mission.dto.MissionWaypointDto;
 import com.otonomc3.core.mission.persistence.DroneMissionEntity;
 import com.otonomc3.core.mission.persistence.DroneMissionRepository;
@@ -42,6 +46,8 @@ class DroneMissionServiceTest {
 
 	private static final Instant T0 = Instant.parse("2026-11-09T12:00:00Z");
 	private static final int DRONE = 1;
+	/** When the mission was last edited: its current version. */
+	private static final Instant EDITED = Instant.parse("2026-11-09T11:30:00Z");
 	private static final long MISSION = 5;
 	private static final List<MissionWaypointDto> WAYPOINTS = List.of(
 			new MissionWaypointDto(38.61, 39.28, 100.0), new MissionWaypointDto(38.62, 39.29, 100.0),
@@ -56,18 +62,25 @@ class DroneMissionServiceTest {
 	@Mock
 	private CommandRepository commandRepository;
 
+	/** Every mission version passes the check unless a test says otherwise. */
+	@Mock
+	private MissionChecker checker;
+
 	private final MissionCodec codec = new MissionCodec(JsonMapper.builder().build());
 	private DroneMissionService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new DroneMissionService(repository, missionRepository, commandRepository, codec,
+		service = new DroneMissionService(repository, missionRepository, commandRepository, codec, checker,
 				Clock.fixed(T0, ZoneOffset.UTC));
+		lenient().when(checker.validate(any(), anyBoolean(), any()))
+				.thenReturn(new MissionValidationDto(true, List.of(), List.of()));
 		MissionEntity mission = new MissionEntity();
 		mission.setId(MISSION);
 		mission.setName("Artı");
 		mission.setWaypoints(codec.write(WAYPOINTS));
 		mission.setLoop(true);
+		mission.setUpdatedAt(EDITED);
 		lenient().when(missionRepository.findById(MISSION)).thenReturn(Optional.of(mission));
 	}
 
@@ -123,6 +136,32 @@ class DroneMissionServiceTest {
 	}
 
 	@Test
+	void resumeUploadsTheCurrentVersionAndRecordsIt() {
+		DroneMissionEntity assignment = assigned(2);
+		assignment.setMissionVersion(EDITED.minusSeconds(600));
+		latestMissionCommand(CommandType.ROUTE, CommandStatus.ACCEPTED);
+
+		assertThat(service.resumeUpload(DRONE)).isPresent();
+
+		assertThat(assignment.getMissionVersion()).isEqualTo(EDITED);
+		verify(repository).save(assignment);
+	}
+
+	@Test
+	void resumeOfACurrentVersionThatCrossesAZoneIsRefused() {
+		assigned(2);
+		latestMissionCommand(CommandType.ROUTE, CommandStatus.ACCEPTED);
+		MissionValidationDto blocked = new MissionValidationDto(false,
+				List.of(new MissionLegDto(0, 1, true, List.of("Kışla"))), List.of());
+		when(checker.validate(any(), anyBoolean(), any())).thenReturn(blocked);
+
+		assertThatThrownBy(() -> service.resumeUpload(DRONE))
+				.isInstanceOf(MissionBlockedException.class)
+				.extracting(e -> ((MissionBlockedException) e).getValidation()).isEqualTo(blocked);
+		verify(repository, never()).save(any());
+	}
+
+	@Test
 	void resumeWithoutAssignedMissionIsAPlainResume() {
 		when(repository.findById(DRONE)).thenReturn(Optional.empty());
 
@@ -136,13 +175,14 @@ class DroneMissionServiceTest {
 	void assignReplacesTheDronesAssignmentWithoutKnownSeq() {
 		DroneMissionEntity previous = assigned(7);
 
-		service.assign(DRONE, 9);
+		service.assign(DRONE, 9, T0.minusSeconds(60));
 
 		ArgumentCaptor<DroneMissionEntity> saved = ArgumentCaptor.forClass(DroneMissionEntity.class);
 		verify(repository).save(saved.capture());
 		assertThat(saved.getValue()).isSameAs(previous);
 		assertThat(saved.getValue().getMissionId()).isEqualTo(9L);
 		assertThat(saved.getValue().getAssignedAt()).isEqualTo(T0);
+		assertThat(saved.getValue().getMissionVersion()).isEqualTo(T0.minusSeconds(60));
 		assertThat(saved.getValue().getLastSeq()).isNull();
 	}
 

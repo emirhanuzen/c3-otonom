@@ -69,6 +69,42 @@ class RoutePlannerTest {
 	}
 
 	@Test
+	void detourPointsLieOnTheCornersBisectorsJustOutsideTheClearance() {
+		List<RouteObstacle> zones = List.of(zone("Kışla", 2500, -500, 3500, 500));
+
+		RoutePlan route = plan(6000, 0, zones);
+
+		// One point per corner (no points along the rounded buffer), then the target.
+		assertThat(route.waypoints()).hasSize(3);
+		double offset = CLEARANCE_M + RoutePlanner.CORNER_MARGIN_M;
+		for (Coordinate point : List.of(local(route.waypoints().get(0)), local(route.waypoints().get(1)))) {
+			Coordinate corner = new Coordinate(point.x < 3000 ? 2500 : 3500, point.y < 0 ? -500 : 500);
+			// On the 45° bisector of the square's corner, clearance + margin from both of its edges.
+			assertThat(Math.abs(point.x - corner.x)).isCloseTo(offset, within(0.05));
+			assertThat(Math.abs(point.y - corner.y)).isCloseTo(offset, within(0.05));
+			assertThat(Math.signum(point.x - corner.x)).isEqualTo(point.x < 3000 ? -1.0 : 1.0);
+		}
+		assertClear(route, zones);
+	}
+
+	@Test
+	void anObtuseCornerGetsItsMitrePoint() {
+		// A triangle pointing south: its bottom corner (3000, -800) is the only one the route needs.
+		List<RouteObstacle> zones = List.of(zone("Üçgen", new double[][] {
+				{ 2000, 2000 }, { 3000, -800 }, { 4000, 2000 }, { 2000, 2000 } }));
+
+		RoutePlan route = plan(6000, 0, zones);
+
+		assertThat(route.waypoints()).hasSize(2);
+		Coordinate point = local(route.waypoints().getFirst());
+		double halfAngle = Math.atan2(1000, 2800);
+		assertThat(point.x).isCloseTo(3000, within(0.05));
+		assertThat(-800 - point.y).isCloseTo((CLEARANCE_M + RoutePlanner.CORNER_MARGIN_M) / Math.sin(halfAngle),
+				within(0.05));
+		assertClear(route, zones);
+	}
+
+	@Test
 	void goesAroundTwoZones() {
 		List<RouteObstacle> zones = List.of(
 				zone("Batı", 1500, -400, 2300, 900),

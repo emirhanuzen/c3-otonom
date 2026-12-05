@@ -24,6 +24,7 @@ import com.otonomc3.core.mission.dto.MissionRequestDto;
 import com.otonomc3.core.mission.dto.MissionValidationDto;
 import com.otonomc3.core.mission.dto.MissionWaypointDto;
 import com.otonomc3.core.mission.dto.MissionsChangedDto;
+import com.otonomc3.core.mission.persistence.DroneMissionEntity;
 import com.otonomc3.core.mission.persistence.MissionEntity;
 import com.otonomc3.core.mission.persistence.MissionRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -198,8 +199,37 @@ public class MissionService {
 		CommandDto command = commandService.issue(droneId, CommandType.MISSION_UPLOAD,
 				DroneMissionService.uploadParams(waypoints, entity.isLoop(), 1));
 		if (command.status() != CommandStatus.FAILED) {
-			droneMissions.assign(droneId, id);
+			droneMissions.assign(droneId, id, entity.getUpdatedAt());
 			log.info("Mission {} assigned to drone {} with command {}", id, droneId, command.id());
+			broadcast();
+		}
+		return command;
+	}
+
+	/**
+	 * Uploads the current version of a mission again to the drone it is assigned to, from the item the
+	 * drone last flew (1 when none is known); the assignment (and its laps) stays. For a mission edited
+	 * while the drone flies it.
+	 *
+	 * @throws InvalidMissionException  when the mission is not the drone's assigned one
+	 * @throws MissionBlockedException  when the current version does not pass the check against the zones
+	 */
+	public CommandDto reload(long id, int droneId) {
+		MissionEntity entity = entity(id);
+		DroneMissionEntity assignment = droneMissions.find(droneId)
+				.filter(a -> a.getMissionId() == id)
+				.orElseThrow(() -> new InvalidMissionException("Görev bu İHA'ya atanmamış"));
+		List<MissionWaypointDto> waypoints = codec.read(entity.getWaypoints());
+		MissionValidationDto validation = checker.validate(waypoints, entity.isLoop(), null);
+		if (!validation.ok()) {
+			throw new MissionBlockedException(validation);
+		}
+		int startSeq = DroneMissionService.startSeq(assignment.getLastSeq(), waypoints.size());
+		CommandDto command = commandService.issue(droneId, CommandType.MISSION_UPLOAD,
+				DroneMissionService.uploadParams(waypoints, entity.isLoop(), startSeq));
+		if (command.status() != CommandStatus.FAILED) {
+			droneMissions.uploaded(droneId, entity.getUpdatedAt());
+			log.info("Mission {} reloaded to drone {} from item {} with command {}", id, droneId, startSeq, command.id());
 			broadcast();
 		}
 		return command;
@@ -214,7 +244,8 @@ public class MissionService {
 					MissionEntity mission = missions.get(assignment.getMissionId());
 					return new MissionAssignmentDto(assignment.getDroneId(), mission.getId(), mission.getName(),
 							codec.read(mission.getWaypoints()).size(), mission.isLoop(), assignment.getAssignedAt(),
-							assignment.getLastSeq());
+							assignment.getLastSeq(), assignment.getMissionVersion(),
+							MissionAssignmentDto.outdated(assignment.getMissionVersion(), mission.getUpdatedAt()));
 				})
 				.toList();
 	}

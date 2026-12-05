@@ -1,0 +1,92 @@
+package com.otonomc3.core.drone.service;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+
+import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
+
+/** Builds telemetry for the flight phase tests: drone 1 with only the given values known. */
+public final class Telemetry {
+
+	public static final Instant T0 = Instant.parse("2026-12-01T12:00:00Z");
+
+	private String mode = "AUTO";
+	private Boolean armed;
+	private Double altRel;
+	private Double agl;
+	private String terrainStatus;
+	private Double groundSpeed;
+	private Double airSpeed;
+	private Integer battery;
+
+	public static Telemetry drone() {
+		return new Telemetry();
+	}
+
+	public Telemetry mode(String value) {
+		mode = value;
+		return this;
+	}
+
+	public Telemetry armed(Boolean value) {
+		armed = value;
+		return this;
+	}
+
+	public Telemetry altRel(Double value) {
+		altRel = value;
+		return this;
+	}
+
+	/** Above the ground with terrain data OK. */
+	public Telemetry agl(Double value) {
+		agl = value;
+		terrainStatus = TelemetryMessageDto.TERRAIN_OK;
+		return this;
+	}
+
+	public Telemetry terrainStatus(String value) {
+		terrainStatus = value;
+		return this;
+	}
+
+	public Telemetry groundSpeed(Double value) {
+		groundSpeed = value;
+		return this;
+	}
+
+	public Telemetry airSpeed(Double value) {
+		airSpeed = value;
+		return this;
+	}
+
+	public Telemetry battery(Integer percent) {
+		battery = percent;
+		return this;
+	}
+
+	public TelemetryMessageDto message() {
+		TelemetryMessageDto.Position position = altRel == null ? null
+				: new TelemetryMessageDto.Position(38.6, 39.3, 1000.0 + altRel, altRel, 90.0);
+		TelemetryMessageDto.Velocity velocity = groundSpeed == null && airSpeed == null ? null
+				: new TelemetryMessageDto.Velocity(groundSpeed, airSpeed, 0.0);
+		TelemetryMessageDto.Terrain terrain = terrainStatus == null ? null
+				: new TelemetryMessageDto.Terrain(agl == null ? null : 900.0, agl, terrainStatus);
+		TelemetryMessageDto.Status status = armed == null && mode == null ? null
+				: new TelemetryMessageDto.Status(mode, armed);
+		TelemetryMessageDto.Battery batteryValue = battery == null ? null
+				: new TelemetryMessageDto.Battery(battery, 11.1);
+		return new TelemetryMessageDto(2, UUID.nameUUIDFromBytes(new byte[] { 1 }), 1, 1L, T0, position, velocity,
+				batteryValue, null, status, null, null, terrain, null);
+	}
+
+	public DroneLiveState state() {
+		return state(LinkStatus.ONLINE);
+	}
+
+	public DroneLiveState state(LinkStatus linkStatus) {
+		return new DroneLiveState(message(), T0, Duration.ZERO, linkStatus);
+	}
+
+}

@@ -218,7 +218,7 @@ class FenceSyncServiceTest {
 
 		FenceStatusDto status = service.status(DRONE);
 		assertThat(status.status()).isEqualTo(FenceSyncStatus.FAILED);
-		assertThat(status.lastError()).startsWith("TIMEOUT: ");
+		assertThat(status.lastError()).startsWith("zaman aşımı: ");
 		assertThat(issued).hasSize(1);                         // not retried right away
 
 		service.syncAll();

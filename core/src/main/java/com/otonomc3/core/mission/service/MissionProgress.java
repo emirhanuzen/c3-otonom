@@ -19,16 +19,45 @@ import com.otonomc3.core.mission.dto.MissionWaypointDto;
  * @param lap        the lap being flown (1 = first) of a looped mission; null for other missions
  * @param deviationM metres from the current leg; null without a position or while no leg is flown
  *                   (before the first waypoint, after the last one of an open mission)
+ * @param phase      where the drone is in the mission (see {@link Phase})
+ * @param toFirstM   metres from the drone to the first waypoint while it flies there (APPROACH); null
+ *                   otherwise or without a position
  */
-public record MissionProgress(double fraction, Integer lap, Double deviationM) {
+public record MissionProgress(double fraction, Integer lap, Double deviationM, Phase phase, Double toFirstM) {
 
-	/** Without a deviation. */
+	/**
+	 * APPROACH: flying to the first waypoint, before the mission's first leg (the fraction stays 0 until
+	 * it is reached); ACTIVE: on the mission's legs; COMPLETED: an open mission's last waypoint reached;
+	 * STOPPED: the mission is not flown any more (the drone left AUTO, or another mission, route or GOTO
+	 * replaced it on board) before it was completed.
+	 */
+	public enum Phase {
+		APPROACH, ACTIVE, COMPLETED, STOPPED
+	}
+
+	/** An ACTIVE progress without a deviation. */
 	public MissionProgress(double fraction, Integer lap) {
 		this(fraction, lap, null);
 	}
 
+	/** An ACTIVE progress. */
+	public MissionProgress(double fraction, Integer lap, Double deviationM) {
+		this(fraction, lap, deviationM, Phase.ACTIVE, null);
+	}
+
+	/** The same progress in another phase (the distance to the first waypoint only belongs to APPROACH). */
+	public MissionProgress withPhase(Phase newPhase) {
+		return new MissionProgress(newPhase == Phase.COMPLETED ? 1 : fraction, lap, deviationM, newPhase,
+				newPhase == Phase.APPROACH ? toFirstM : null);
+	}
+
 	/** Mean Earth radius (m). */
 	private static final double EARTH_RADIUS_M = 6_371_008.8;
+	/**
+	 * Within this of an open mission's last waypoint (a NAV_LOITER_UNLIM, circled at the autopilot's loiter
+	 * radius, 60 m by default) while flying to it, the mission counts as completed.
+	 */
+	static final double COMPLETED_RADIUS_M = 150;
 
 	/**
 	 * The progress of a drone that flies to mission item {@code seq} (MAVLink MISSION_CURRENT:
@@ -61,10 +90,12 @@ public record MissionProgress(double fraction, Integer lap, Double deviationM) {
 					offLeg(waypoints.get(n - 1), waypoints.get(0), lat, lon));
 		}
 		if (seq <= 1) {
-			return new MissionProgress(0, lap);
+			Double toFirst = lat == null || lon == null ? null
+					: distance(new MissionWaypointDto(lat, lon, 0.0), waypoints.getFirst());
+			return new MissionProgress(0, lap, null, Phase.APPROACH, toFirst);
 		}
 		if (seq > n) {
-			return new MissionProgress(1, lap);
+			return new MissionProgress(1, lap, null, loop ? Phase.ACTIVE : Phase.COMPLETED, null);
 		}
 		int target = seq - 1;
 		double done = 0;
@@ -72,8 +103,11 @@ public record MissionProgress(double fraction, Integer lap, Double deviationM) {
 			done += legs[i];
 		}
 		double current = legs[target - 1] * along(waypoints.get(target - 1), waypoints.get(target), lat, lon);
-		return new MissionProgress(clamp((done + current) / total), lap,
+		MissionProgress progress = new MissionProgress(clamp((done + current) / total), lap,
 				offLeg(waypoints.get(target - 1), waypoints.get(target), lat, lon));
+		boolean atTheEnd = !loop && seq == n && lat != null && lon != null
+				&& distance(new MissionWaypointDto(lat, lon, 0.0), waypoints.get(n - 1)) <= COMPLETED_RADIUS_M;
+		return atTheEnd ? progress.withPhase(Phase.COMPLETED) : progress;
 	}
 
 	/** Leg i goes from waypoint i to i + 1; a loop's last leg closes the mission. */
