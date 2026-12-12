@@ -2,7 +2,6 @@ package com.otonomc3.core.alarm.dto;
 
 import java.time.Instant;
 
-import com.otonomc3.core.alarm.persistence.AlarmEntity;
 import com.otonomc3.core.alarm.rule.AlarmSeverity;
 import com.otonomc3.core.alarm.rule.AlarmType;
 
@@ -29,21 +28,4 @@ public record AlarmDto(
 		String acknowledgedBy,
 		boolean active,
 		boolean acknowledged) {
-
-	public static AlarmDto from(AlarmEntity entity) {
-		return new AlarmDto(
-				entity.getId(),
-				entity.getDroneId(),
-				entity.getType(),
-				entity.getSeverity(),
-				entity.getMessage(),
-				entity.getRaisedAt(),
-				entity.getUpdatedAt(),
-				entity.getClearedAt(),
-				entity.getAcknowledgedAt(),
-				entity.getAcknowledgedBy(),
-				entity.getClearedAt() == null,
-				entity.getAcknowledgedAt() != null);
-	}
-
 }

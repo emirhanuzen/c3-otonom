@@ -41,6 +41,7 @@ import com.otonomc3.core.mission.dto.MissionRequestDto;
 import com.otonomc3.core.mission.dto.MissionValidationDto;
 import com.otonomc3.core.mission.dto.MissionWaypointDto;
 import com.otonomc3.core.mission.dto.MissionsChangedDto;
+import com.otonomc3.core.mission.mapper.MissionMapperImpl;
 import com.otonomc3.core.mission.persistence.DroneMissionEntity;
 import com.otonomc3.core.mission.persistence.MissionEntity;
 import com.otonomc3.core.mission.persistence.MissionRepository;
@@ -90,7 +91,7 @@ class MissionServiceTest {
 	@BeforeEach
 	void setUp() {
 		service = new MissionService(repository, codec, checker, droneMissions, commandService, liveStateService,
-				messagingTemplate, Clock.fixed(T0, ZoneOffset.UTC));
+				messagingTemplate, Clock.fixed(T0, ZoneOffset.UTC), new MissionMapperImpl(codec));
 		lenient().when(repository.save(any())).thenAnswer(invocation -> {
 			MissionEntity entity = invocation.getArgument(0);
 			if (entity.getId() == null) {

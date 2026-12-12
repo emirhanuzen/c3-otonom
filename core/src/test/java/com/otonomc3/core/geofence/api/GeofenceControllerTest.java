@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Optional;
 
 import com.otonomc3.core.geofence.dto.GeoJsonPolygonDto;
+import com.otonomc3.core.geofence.mapper.GeofenceMapperImpl;
 import com.otonomc3.core.geofence.persistence.GeofenceEntity;
 import com.otonomc3.core.geofence.persistence.GeofenceRepository;
 import com.otonomc3.core.geofence.service.GeofenceImportDisabledException;
@@ -46,7 +47,7 @@ import org.springframework.test.web.servlet.MockMvc;
  * database's answer (ST_IsValid, area) is played by the mocked repository.
  */
 @WebMvcTest(GeofenceController.class)
-@Import({ GeofenceService.class, GeofenceControllerTest.FixedClock.class })
+@Import({ GeofenceService.class, GeofenceMapperImpl.class, GeofenceControllerTest.FixedClock.class })
 class GeofenceControllerTest {
 
 	private static final Instant NOW = Instant.parse("2026-11-08T12:00:00Z");

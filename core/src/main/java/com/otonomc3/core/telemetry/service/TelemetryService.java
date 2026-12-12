@@ -13,14 +13,11 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import com.otonomc3.core.config.TelemetryProperties;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
+import com.otonomc3.core.telemetry.mapper.TelemetryMapper;
 import com.otonomc3.core.telemetry.persistence.TelemetryKey;
 import com.otonomc3.core.telemetry.persistence.TelemetryEntity;
 import com.otonomc3.core.telemetry.persistence.TelemetryRepository;
 import lombok.extern.slf4j.Slf4j;
-import org.locationtech.jts.geom.Coordinate;
-import org.locationtech.jts.geom.GeometryFactory;
-import org.locationtech.jts.geom.Point;
-import org.locationtech.jts.geom.PrecisionModel;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -35,19 +32,20 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class TelemetryService {
 
-	private static final GeometryFactory WGS84 = new GeometryFactory(new PrecisionModel(), 4326);
-
 	private final TelemetryRepository repository;
 	private final TelemetryStats stats;
 	private final Duration lateThreshold;
+	private final TelemetryMapper mapper;
 
 	/** Highest seq seen per adapter session of each drone. Kept in memory only. */
 	private final Map<SessionKey, Long> lastSeq = new ConcurrentHashMap<>();
 
-	public TelemetryService(TelemetryRepository repository, TelemetryStats stats, TelemetryProperties properties) {
+	public TelemetryService(TelemetryRepository repository, TelemetryStats stats, TelemetryProperties properties,
+			TelemetryMapper mapper) {
 		this.repository = repository;
 		this.stats = stats;
 		this.lateThreshold = properties.lateThreshold();
+		this.mapper = mapper;
 	}
 
 	/**
@@ -77,7 +75,8 @@ public class TelemetryService {
 		List<TelemetryEntity> records = new ArrayList<>(unique.size());
 		for (Map.Entry<TelemetryKey, TelemetryMessageDto> entry : unique.entrySet()) {
 			if (!existing.contains(entry.getKey())) {
-				records.add(toRecord(entry.getValue(), receivedAt));
+				TelemetryMessageDto message = entry.getValue();
+				records.add(mapper.toEntity(message, receivedAt, isLate(message, receivedAt)));
 			}
 		}
 		if (!records.isEmpty()) {
@@ -134,53 +133,7 @@ public class TelemetryService {
 		return new TelemetryKey(message.droneId(), message.sessionId(), message.seq());
 	}
 
-	private TelemetryEntity toRecord(TelemetryMessageDto message, Instant receivedAt) {
-		TelemetryEntity record = new TelemetryEntity();
-		record.setDroneId(message.droneId());
-		record.setSessionId(message.sessionId());
-		record.setSeq(message.seq());
-		record.setTimestamp(message.timestamp());
-		record.setReceivedAt(receivedAt);
-		record.setLate(isLate(message, receivedAt));
 
-		TelemetryMessageDto.Position position = message.position();
-		if (position != null) {
-			record.setPosition(toPoint(position.lat(), position.lon()));
-			record.setAltMsl(position.altMsl());
-			record.setAltRel(position.altRel());
-			record.setHeading(position.heading());
-		}
-		TelemetryMessageDto.Velocity velocity = message.velocity();
-		if (velocity != null) {
-			record.setGroundSpeed(velocity.groundSpeed());
-			record.setAirSpeed(velocity.airSpeed());
-			record.setClimbRate(velocity.climbRate());
-		}
-		TelemetryMessageDto.Battery battery = message.battery();
-		if (battery != null) {
-			record.setBatteryPercent(battery.percent());
-			record.setBatteryVoltage(battery.voltage());
-		}
-		TelemetryMessageDto.Gps gps = message.gps();
-		if (gps != null) {
-			record.setGpsFixType(gps.fixType());
-			record.setGpsSatellites(gps.satellites());
-		}
-		TelemetryMessageDto.Status status = message.status();
-		if (status != null) {
-			record.setMode(status.mode());
-			record.setArmed(status.armed());
-		}
-		return record;
-	}
-
-	/** x = longitude, y = latitude, as PostGIS expects. Null unless both are known. */
-	private static Point toPoint(Double lat, Double lon) {
-		if (lat == null || lon == null) {
-			return null;
-		}
-		return WGS84.createPoint(new Coordinate(lon, lat));
-	}
 
 	private record SessionKey(int droneId, UUID sessionId) {
 	}

@@ -8,6 +8,7 @@ import com.otonomc3.core.command.service.CommandRules;
 import com.otonomc3.core.command.service.CommandType;
 import com.otonomc3.core.config.SimProperties;
 import com.otonomc3.core.drone.dto.DroneStateResponseDto;
+import com.otonomc3.core.drone.mapper.DroneMapper;
 import com.otonomc3.core.mission.service.MissionProgress;
 import com.otonomc3.core.mission.service.MissionProgressService;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
@@ -41,12 +42,14 @@ public class DroneStateAssembler {
 	private final FlightPhaseResolver phaseResolver;
 	private final MissionProgressService missionProgress;
 	private final SimProperties simProperties;
+	private final DroneMapper mapper;
 
 	public DroneStateAssembler(FlightPhaseResolver phaseResolver, MissionProgressService missionProgress,
-			SimProperties simProperties) {
+			SimProperties simProperties, DroneMapper mapper) {
 		this.phaseResolver = phaseResolver;
 		this.missionProgress = missionProgress;
 		this.simProperties = simProperties;
+		this.mapper = mapper;
 	}
 
 	public DroneStateResponseDto assemble(DroneLiveState state) {
@@ -59,7 +62,7 @@ public class DroneStateAssembler {
 				message, simProperties.enabled());
 		String mode = message.status() == null ? null : message.status().mode();
 		boolean onMission = mission != null && progress != null && FLYING_MISSION.contains(progress.phase());
-		return DroneStateResponseDto.from(state, progress, new DroneStateResponseDto.View(phase, available,
+		return mapper.toDto(state, progress, new DroneStateResponseDto.View(phase, available,
 				statusText(phase, mode, onMission ? mission.name() : null), primaryCommand(phase, onMission),
 				mission == null ? null : mission.name(), mission != null && mission.outdated()));
 	}

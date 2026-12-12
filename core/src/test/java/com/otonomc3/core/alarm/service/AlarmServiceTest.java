@@ -19,6 +19,7 @@ import java.util.Optional;
 import com.otonomc3.core.alarm.dto.AlarmDto;
 import com.otonomc3.core.alarm.dto.AlarmEventDto;
 import com.otonomc3.core.alarm.dto.AlarmEventType;
+import com.otonomc3.core.alarm.mapper.AlarmMapperImpl;
 import com.otonomc3.core.alarm.persistence.AlarmEntity;
 import com.otonomc3.core.alarm.persistence.AlarmRepository;
 import com.otonomc3.core.alarm.rule.AlarmCondition;
@@ -55,7 +56,8 @@ class AlarmServiceTest {
 
 	@BeforeEach
 	void setUp() {
-		service = new AlarmService(repository, messagingTemplate, Clock.fixed(ACK_AT, ZoneOffset.UTC), eventPublisher);
+		service = new AlarmService(repository, messagingTemplate, Clock.fixed(ACK_AT, ZoneOffset.UTC), eventPublisher,
+				new AlarmMapperImpl());
 	}
 
 	@Test

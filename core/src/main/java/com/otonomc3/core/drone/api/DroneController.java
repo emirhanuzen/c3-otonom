@@ -3,7 +3,6 @@ package com.otonomc3.core.drone.api;
 import java.util.List;
 
 import com.otonomc3.core.drone.dto.DroneStateResponseDto;
-import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
 import com.otonomc3.core.drone.service.DroneNotFoundException;
 import com.otonomc3.core.drone.service.DroneStateAssembler;
@@ -45,7 +44,7 @@ public class DroneController {
 			content = @Content(array = @ArraySchema(schema = @Schema(implementation = DroneStateResponseDto.class))))
 	@GetMapping
 	public List<DroneStateResponseDto> findAll() {
-		return service.findAll().stream().map(this::toDto).toList();
+		return service.findAll().stream().map(assembler::assemble).toList();
 	}
 
 	@Operation(summary = "Tek İHA'nın canlı durumu",
@@ -63,12 +62,8 @@ public class DroneController {
 			@Parameter(description = "İHA'nın kimliği (telemetri mesajındaki droneId)", example = "1")
 			@PathVariable int droneId) {
 		return service.find(droneId)
-				.map(this::toDto)
+				.map(assembler::assemble)
 				.orElseThrow(() -> new DroneNotFoundException(droneId));
-	}
-
-	private DroneStateResponseDto toDto(DroneLiveState state) {
-		return assembler.assemble(state);
 	}
 
 }

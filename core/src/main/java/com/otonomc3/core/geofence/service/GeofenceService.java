@@ -13,6 +13,7 @@ import com.otonomc3.core.config.WebSocketConfig;
 import com.otonomc3.core.geofence.dto.GeoJsonPolygonDto;
 import com.otonomc3.core.geofence.dto.GeofenceFeatureCollectionDto;
 import com.otonomc3.core.geofence.dto.GeofenceFeatureDto;
+import com.otonomc3.core.geofence.mapper.GeofenceMapper;
 import com.otonomc3.core.geofence.persistence.GeofenceEntity;
 import com.otonomc3.core.geofence.persistence.GeofenceRepository;
 import org.locationtech.jts.geom.Polygon;
@@ -45,16 +46,18 @@ public class GeofenceService {
 	private final SimpMessageSendingOperations messagingTemplate;
 	private final ApplicationEventPublisher eventPublisher;
 	private final Clock clock;
+	private final GeofenceMapper mapper;
 
 	/** Ids of the effective zones as last sent; null before the first check. Guarded by this. */
 	private List<Long> lastEffectiveIds;
 
 	public GeofenceService(GeofenceRepository repository, SimpMessageSendingOperations messagingTemplate,
-			ApplicationEventPublisher eventPublisher, Clock clock) {
+			ApplicationEventPublisher eventPublisher, Clock clock, GeofenceMapper mapper) {
 		this.repository = repository;
 		this.messagingTemplate = messagingTemplate;
 		this.eventPublisher = eventPublisher;
 		this.clock = clock;
+		this.mapper = mapper;
 	}
 
 	/**
@@ -64,7 +67,7 @@ public class GeofenceService {
 	 */
 	public GeofenceFeatureCollectionDto findAll(Instant at) {
 		return GeofenceFeatureCollectionDto.of(repository.findAllByOrderByIdAsc().stream()
-				.map(entity -> GeofenceFeatureDto.from(entity, at))
+				.map(entity -> mapper.toFeature(entity, at))
 				.toList());
 	}
 
@@ -94,7 +97,7 @@ public class GeofenceService {
 		entity.setValidUntil(validUntil);
 		Instant now = clock.instant();
 		entity.setCreatedAt(now);
-		GeofenceFeatureDto created = GeofenceFeatureDto.from(repository.save(entity), now);
+		GeofenceFeatureDto created = mapper.toFeature(repository.save(entity), now);
 		publish();
 		return created;
 	}
@@ -132,7 +135,7 @@ public class GeofenceService {
 			entity.setValidUntil(instant(changes.get("validUntil"), "validUntil"));
 		}
 		checkValidity(entity.getValidFrom(), entity.getValidUntil());
-		GeofenceFeatureDto updated = GeofenceFeatureDto.from(repository.save(entity), clock.instant());
+		GeofenceFeatureDto updated = mapper.toFeature(repository.save(entity), clock.instant());
 		publish();
 		return updated;
 	}

@@ -2,7 +2,6 @@ package com.otonomc3.core.geofence.dto;
 
 import java.time.Instant;
 
-import com.otonomc3.core.geofence.persistence.GeofenceEntity;
 import com.otonomc3.core.geofence.service.GeofenceKind;
 import com.otonomc3.core.geofence.service.GeofenceSource;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -18,13 +17,6 @@ public record GeofenceFeatureDto(
 		Properties properties) {
 
 	public static final String TYPE = "Feature";
-
-	/** @param at the time {@code effective} is computed for */
-	public static GeofenceFeatureDto from(GeofenceEntity entity, Instant at) {
-		return new GeofenceFeatureDto(TYPE, entity.getId(), GeoJsonPolygonDto.from(entity.getArea()),
-				new Properties(entity.getId(), entity.getName(), entity.isActive(), entity.getKind(),
-						entity.getSource(), entity.getValidFrom(), entity.getValidUntil(), entity.isEffective(at)));
-	}
 
 	/**
 	 * @param active     switched by the operator; an inactive zone is never effective

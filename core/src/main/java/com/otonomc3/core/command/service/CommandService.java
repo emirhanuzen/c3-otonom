@@ -15,6 +15,7 @@ import java.util.UUID;
 import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.command.dto.CommandMessageDto;
 import com.otonomc3.core.command.dto.CommandResultMessageDto;
+import com.otonomc3.core.command.mapper.CommandMapper;
 import com.otonomc3.core.command.messaging.CommandPublishException;
 import com.otonomc3.core.command.messaging.CommandPublisher;
 import com.otonomc3.core.command.persistence.CommandEntity;
@@ -44,7 +45,6 @@ import org.springframework.data.domain.Limit;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -75,8 +75,6 @@ public class CommandService {
 
 	private static final Set<CommandStatus> ONLY_PENDING = EnumSet.of(CommandStatus.PENDING);
 	private static final Set<CommandStatus> RESULT_MAY_REPLACE = EnumSet.of(CommandStatus.PENDING, CommandStatus.TIMEOUT);
-	private static final TypeReference<Map<String, Object>> PARAMS_TYPE = new TypeReference<>() {
-	};
 
 	private final CommandRepository repository;
 	private final CommandPublisher publisher;
@@ -93,13 +91,14 @@ public class CommandService {
 	private final boolean simEnabled;
 	private final MissionProperties missionProperties;
 	private final FlightPhaseResolver phaseResolver;
+	private final CommandMapper mapper;
 
 	public CommandService(CommandRepository repository, CommandPublisher publisher,
 			DroneLiveStateService liveStateService, GeofenceChecker geofenceChecker, RouteService routeService,
 			DroneMissionService droneMissionService, LandingService landingService,
 			SimpMessageSendingOperations messagingTemplate, ApplicationEventPublisher eventPublisher,
 			JsonMapper jsonMapper, Clock clock, CommandProperties properties, SimProperties simProperties,
-			MissionProperties missionProperties, FlightPhaseResolver phaseResolver) {
+			MissionProperties missionProperties, FlightPhaseResolver phaseResolver, CommandMapper mapper) {
 		this.repository = repository;
 		this.publisher = publisher;
 		this.liveStateService = liveStateService;
@@ -115,6 +114,7 @@ public class CommandService {
 		this.simEnabled = simProperties.enabled();
 		this.missionProperties = missionProperties;
 		this.phaseResolver = phaseResolver;
+		this.mapper = mapper;
 	}
 
 	/**
@@ -212,7 +212,7 @@ public class CommandService {
 		entity.setStatus(CommandStatus.PENDING);
 		entity.setIssuedAt(clock.instant());
 		entity.setNote(callerNote == null ? note : note == null ? callerNote : callerNote + ". " + note);
-		CommandDto pending = broadcast(toDto(repository.save(entity)));
+		CommandDto pending = broadcast(mapper.toDto(repository.save(entity)));
 
 		try {
 			publisher.publish(new CommandMessageDto(CommandMessageDto.SCHEMA_VERSION, entity.getId(), droneId, type,
@@ -318,12 +318,12 @@ public class CommandService {
 			throw new InvalidCommandException("limit must be between 1 and " + MAX_LIMIT + ", was " + max);
 		}
 		return repository.findByDroneIdOrderByIssuedAtDescIdDesc(droneId, Limit.of(max)).stream()
-				.map(this::toDto)
+				.map(mapper::toDto)
 				.toList();
 	}
 
 	public CommandDto find(UUID commandId) {
-		return repository.findById(commandId).map(this::toDto)
+		return repository.findById(commandId).map(mapper::toDto)
 				.orElseThrow(() -> new CommandNotFoundException(commandId));
 	}
 
@@ -333,7 +333,7 @@ public class CommandService {
 		if (repository.complete(id, status, detail, completedAt, from) == 0) {
 			return null;
 		}
-		CommandDto completed = repository.findById(id).map(this::toDto).map(this::broadcast).orElse(null);
+		CommandDto completed = repository.findById(id).map(mapper::toDto).map(this::broadcast).orElse(null);
 		if (completed != null) {
 			try {
 				eventPublisher.publishEvent(new CommandCompletedEvent(completed));
@@ -348,12 +348,6 @@ public class CommandService {
 	private CommandDto broadcast(CommandDto command) {
 		messagingTemplate.convertAndSend(TOPIC, command);
 		return command;
-	}
-
-	private CommandDto toDto(CommandEntity entity) {
-		return new CommandDto(entity.getId(), entity.getDroneId(), entity.getType(),
-				jsonMapper.readValue(entity.getParams(), PARAMS_TYPE), entity.getStatus(), entity.getDetail(),
-				entity.getIssuedAt(), entity.getCompletedAt(), entity.getIssuedBy(), entity.getNote());
 	}
 
 	/** A final status from the contract, or null; PENDING is not a result. */

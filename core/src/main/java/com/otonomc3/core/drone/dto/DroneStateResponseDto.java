@@ -8,7 +8,6 @@ import com.otonomc3.core.command.dto.CommandAvailabilityDto;
 import com.otonomc3.core.command.service.CommandType;
 import com.otonomc3.core.drone.service.FlightPhase;
 
-import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.mission.service.MissionProgress;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
@@ -88,54 +87,9 @@ public record DroneStateResponseDto(
 		@Schema(description = "Görev, İHA'ya yüklendikten sonra düzenlendi: İHA eski sürümü uçuyor", example = "false")
 		boolean missionOutdated) {
 
-	/** What the core works out for the card besides the telemetry (DroneStateAssembler). */
+	/** What the core works out for the card besides the telemetry (DroneStateAssembler); DroneMapper copies it in. */
 	public record View(FlightPhase flightPhase, Map<CommandType, CommandAvailabilityDto> availableCommands,
 			String statusText, CommandType primaryCommand, String missionName, boolean missionOutdated) {
-
-		public static final View NONE = new View(null, null, null, null, null, false);
-	}
-
-	/** Without a mission progress. */
-	public static DroneStateResponseDto from(DroneLiveState state) {
-		return from(state, null);
-	}
-
-	/** @param progress null without an assigned mission */
-	public static DroneStateResponseDto from(DroneLiveState state, MissionProgress progress) {
-		return from(state, progress, View.NONE);
-	}
-
-	/** @param progress null without an assigned mission */
-	public static DroneStateResponseDto from(DroneLiveState state, MissionProgress progress, View view) {
-		TelemetryMessageDto message = state.message();
-		return new DroneStateResponseDto(
-				message.droneId(),
-				state.linkStatus(),
-				state.lastSeenAt(),
-				state.age().toMillis(),
-				message.sessionId(),
-				message.seq(),
-				message.timestamp(),
-				message.position(),
-				message.velocity(),
-				message.battery(),
-				message.gps(),
-				message.status(),
-				message.home(),
-				message.attitude(),
-				progress == null ? null : progress.fraction(),
-				progress == null ? null : progress.lap(),
-				message.terrain(),
-				message.navigation(),
-				progress == null ? null : progress.deviationM(),
-				progress == null ? null : progress.phase(),
-				progress == null ? null : progress.toFirstM(),
-				view.flightPhase(),
-				view.availableCommands(),
-				view.statusText(),
-				view.primaryCommand(),
-				view.missionName(),
-				view.missionOutdated());
 	}
 
 }

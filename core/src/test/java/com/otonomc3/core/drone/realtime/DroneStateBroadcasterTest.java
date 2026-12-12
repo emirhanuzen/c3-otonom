@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.otonomc3.core.drone.dto.DroneStateResponseDto;
+import com.otonomc3.core.drone.mapper.DroneMapperImpl;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
 import com.otonomc3.core.drone.service.LinkStatus;
@@ -55,7 +56,8 @@ class DroneStateBroadcasterTest {
 	@BeforeEach
 	void setUp() {
 		broadcaster = new DroneStateBroadcaster(service, messagingTemplate,
-				new DroneStateAssembler(new FlightPhaseResolver(), missionProgress, new SimProperties(false)));
+				new DroneStateAssembler(new FlightPhaseResolver(), missionProgress, new SimProperties(false),
+				new DroneMapperImpl()));
 	}
 
 	@Test

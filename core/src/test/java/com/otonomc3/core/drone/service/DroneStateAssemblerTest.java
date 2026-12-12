@@ -10,6 +10,7 @@ import java.util.Optional;
 import com.otonomc3.core.command.service.CommandType;
 import com.otonomc3.core.config.SimProperties;
 import com.otonomc3.core.drone.dto.DroneStateResponseDto;
+import com.otonomc3.core.drone.mapper.DroneMapperImpl;
 import com.otonomc3.core.mission.service.MissionProgress;
 import com.otonomc3.core.mission.service.MissionProgressService;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,7 +30,8 @@ class DroneStateAssemblerTest {
 
 	@BeforeEach
 	void setUp() {
-		assembler = new DroneStateAssembler(new FlightPhaseResolver(), missionProgress, new SimProperties(false));
+		assembler = new DroneStateAssembler(new FlightPhaseResolver(), missionProgress, new SimProperties(false),
+				new DroneMapperImpl());
 		lenient().when(missionProgress.progress(any())).thenReturn(Optional.empty());
 		lenient().when(missionProgress.assigned(1)).thenReturn(Optional.empty());
 	}

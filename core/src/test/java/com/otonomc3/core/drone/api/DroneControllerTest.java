@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.otonomc3.core.config.SimProperties;
+import com.otonomc3.core.drone.mapper.DroneMapperImpl;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneStateAssembler;
 import com.otonomc3.core.drone.service.FlightPhaseResolver;
@@ -33,7 +34,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(DroneController.class)
-@Import({ DroneStateAssembler.class, FlightPhaseResolver.class, DroneControllerTest.Config.class })
+@Import({ DroneStateAssembler.class, DroneMapperImpl.class, FlightPhaseResolver.class, DroneControllerTest.Config.class })
 class DroneControllerTest {
 
 	@TestConfiguration

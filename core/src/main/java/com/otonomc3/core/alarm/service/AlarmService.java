@@ -7,6 +7,7 @@ import java.util.List;
 import com.otonomc3.core.alarm.dto.AlarmDto;
 import com.otonomc3.core.alarm.dto.AlarmEventDto;
 import com.otonomc3.core.alarm.dto.AlarmEventType;
+import com.otonomc3.core.alarm.mapper.AlarmMapper;
 import com.otonomc3.core.alarm.persistence.AlarmEntity;
 import com.otonomc3.core.alarm.persistence.AlarmRepository;
 import com.otonomc3.core.alarm.rule.AlarmCondition;
@@ -37,24 +38,20 @@ public class AlarmService {
 	private final SimpMessageSendingOperations messagingTemplate;
 	private final Clock clock;
 	private final ApplicationEventPublisher eventPublisher;
+	private final AlarmMapper mapper;
 
 	public AlarmService(AlarmRepository repository, SimpMessageSendingOperations messagingTemplate, Clock clock,
-			ApplicationEventPublisher eventPublisher) {
+			ApplicationEventPublisher eventPublisher, AlarmMapper mapper) {
 		this.repository = repository;
 		this.messagingTemplate = messagingTemplate;
 		this.clock = clock;
 		this.eventPublisher = eventPublisher;
+		this.mapper = mapper;
 	}
 
 	public AlarmDto raise(int droneId, AlarmCondition condition, Instant now) {
-		AlarmEntity entity = new AlarmEntity();
-		entity.setDroneId(droneId);
-		entity.setType(condition.type());
-		entity.setSeverity(condition.severity());
-		entity.setMessage(condition.message());
-		entity.setRaisedAt(now);
-		entity.setUpdatedAt(now);
-		AlarmDto alarm = publish(AlarmEventType.RAISED, AlarmDto.from(repository.save(entity)));
+		AlarmEntity entity = mapper.toNewEntity(droneId, condition, now);
+		AlarmDto alarm = publish(AlarmEventType.RAISED, mapper.toDto(repository.save(entity)));
 		eventPublisher.publishEvent(new AlarmRaisedEvent(alarm));
 		return alarm;
 	}
@@ -116,7 +113,7 @@ public class AlarmService {
 					? repository.findByDroneIdAndClearedAtIsNullOrderByRaisedAtDescIdDesc(query.droneId(), limit)
 					: repository.findByDroneIdAndClearedAtIsNotNullOrderByRaisedAtDescIdDesc(query.droneId(), limit);
 		}
-		return entities.stream().map(AlarmDto::from).toList();
+		return entities.stream().map(mapper::toDto).toList();
 	}
 
 	/**
@@ -130,7 +127,7 @@ public class AlarmService {
 
 	private AlarmDto load(long alarmId) {
 		return repository.findById(alarmId)
-				.map(AlarmDto::from)
+				.map(mapper::toDto)
 				.orElseThrow(() -> new AlarmNotFoundException(alarmId));
 	}
 

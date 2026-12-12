@@ -29,6 +29,8 @@ import java.util.UUID;
 import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.command.dto.CommandMessageDto;
 import com.otonomc3.core.command.dto.CommandResultMessageDto;
+import com.otonomc3.core.command.mapper.CommandMapperImpl;
+import com.otonomc3.core.command.mapper.CommandParamsCodec;
 import com.otonomc3.core.command.messaging.CommandPublishException;
 import com.otonomc3.core.command.messaging.CommandPublisher;
 import com.otonomc3.core.command.persistence.CommandEntity;
@@ -142,7 +144,8 @@ class CommandServiceTest {
 				droneMissionService, landingService, messagingTemplate,
 				eventPublisher, JsonMapper.builder().build(), clock,
 				new CommandProperties(Duration.ofSeconds(12), Duration.ofSeconds(5)), new SimProperties(simEnabled),
-				missionProperties, new FlightPhaseResolver());
+				missionProperties, new FlightPhaseResolver(),
+				new CommandMapperImpl(new CommandParamsCodec(JsonMapper.builder().build())));
 	}
 
 	// --- issuing ---------------------------------------------------------------------

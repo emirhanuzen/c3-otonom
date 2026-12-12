@@ -16,6 +16,7 @@ import java.util.UUID;
 
 import com.otonomc3.core.config.TelemetryProperties;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
+import com.otonomc3.core.telemetry.mapper.TelemetryMapperImpl;
 import com.otonomc3.core.telemetry.persistence.TelemetryKey;
 import com.otonomc3.core.telemetry.persistence.TelemetryEntity;
 import com.otonomc3.core.telemetry.persistence.TelemetryRepository;
@@ -47,7 +48,7 @@ class TelemetryServiceTest {
 	@BeforeEach
 	void setUp() {
 		TelemetryProperties properties = new TelemetryProperties(Duration.ofSeconds(2), 100, Duration.ofSeconds(1), 250);
-		service = new TelemetryService(repository, new TelemetryStats(), properties);
+		service = new TelemetryService(repository, new TelemetryStats(), properties, new TelemetryMapperImpl());
 	}
 
 	// --- late -------------------------------------------------------------------

@@ -24,6 +24,7 @@ import com.otonomc3.core.mission.dto.MissionRequestDto;
 import com.otonomc3.core.mission.dto.MissionValidationDto;
 import com.otonomc3.core.mission.dto.MissionWaypointDto;
 import com.otonomc3.core.mission.dto.MissionsChangedDto;
+import com.otonomc3.core.mission.mapper.MissionMapper;
 import com.otonomc3.core.mission.persistence.DroneMissionEntity;
 import com.otonomc3.core.mission.persistence.MissionEntity;
 import com.otonomc3.core.mission.persistence.MissionRepository;
@@ -57,10 +58,11 @@ public class MissionService {
 	private final DroneLiveStateService liveStateService;
 	private final SimpMessageSendingOperations messagingTemplate;
 	private final Clock clock;
+	private final MissionMapper mapper;
 
 	public MissionService(MissionRepository repository, MissionCodec codec, MissionChecker checker,
 			DroneMissionService droneMissions, CommandService commandService, DroneLiveStateService liveStateService,
-			SimpMessageSendingOperations messagingTemplate, Clock clock) {
+			SimpMessageSendingOperations messagingTemplate, Clock clock, MissionMapper mapper) {
 		this.repository = repository;
 		this.codec = codec;
 		this.checker = checker;
@@ -69,16 +71,17 @@ public class MissionService {
 		this.liveStateService = liveStateService;
 		this.messagingTemplate = messagingTemplate;
 		this.clock = clock;
+		this.mapper = mapper;
 	}
 
 	// --- CRUD --------------------------------------------------------------------------
 
 	public List<MissionDto> findAll() {
-		return repository.findAllByOrderByIdAsc().stream().map(this::toDto).toList();
+		return repository.findAllByOrderByIdAsc().stream().map(mapper::toDto).toList();
 	}
 
 	public MissionDto find(long id) {
-		return toDto(entity(id));
+		return mapper.toDto(entity(id));
 	}
 
 	/** @throws InvalidMissionException when the mission breaks a rule */
@@ -159,8 +162,7 @@ public class MissionService {
 			log.info("Mission {} fixed: {} waypoint(s) added", id, fix.added().size());
 			return new MissionAutofixDto(saved, fix.added(), fix.validation(), true);
 		}
-		MissionDto preview = new MissionDto(entity.getId(), entity.getName(), fix.waypoints(), entity.isLoop(),
-				entity.getCreatedAt(), entity.getUpdatedAt());
+		MissionDto preview = mapper.toDto(entity, fix.waypoints());
 		return new MissionAutofixDto(preview, fix.added(), fix.validation(), false);
 	}
 
@@ -242,9 +244,7 @@ public class MissionService {
 				.filter(assignment -> missions.containsKey(assignment.getMissionId()))
 				.map(assignment -> {
 					MissionEntity mission = missions.get(assignment.getMissionId());
-					return new MissionAssignmentDto(assignment.getDroneId(), mission.getId(), mission.getName(),
-							codec.read(mission.getWaypoints()).size(), mission.isLoop(), assignment.getAssignedAt(),
-							assignment.getLastSeq(), assignment.getMissionVersion(),
+					return mapper.toAssignmentDto(assignment, mission, codec.read(mission.getWaypoints()).size(),
 							MissionAssignmentDto.outdated(assignment.getMissionVersion(), mission.getUpdatedAt()));
 				})
 				.toList();
@@ -258,7 +258,7 @@ public class MissionService {
 		entity.setWaypoints(codec.write(waypoints));
 		entity.setLoop(loop);
 		entity.setUpdatedAt(now);
-		MissionDto saved = toDto(repository.save(entity));
+		MissionDto saved = mapper.toDto(repository.save(entity));
 		broadcast();
 		return saved;
 	}
@@ -281,11 +281,6 @@ public class MissionService {
 			return null;
 		}
 		return liveStateService.find(droneId).orElseThrow(() -> new DroneNotFoundException(droneId));
-	}
-
-	private MissionDto toDto(MissionEntity entity) {
-		return new MissionDto(entity.getId(), entity.getName(), codec.read(entity.getWaypoints()), entity.isLoop(),
-				entity.getCreatedAt(), entity.getUpdatedAt());
 	}
 
 	private static String checkName(String name) {
