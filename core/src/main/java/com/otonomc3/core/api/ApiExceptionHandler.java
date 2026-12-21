@@ -1,5 +1,7 @@
 package com.otonomc3.core.api;
 
+import java.util.stream.Collectors;
+
 import com.otonomc3.core.alarm.service.AlarmNotFoundException;
 import com.otonomc3.core.alarm.service.InvalidAlarmQueryException;
 import com.otonomc3.core.command.service.CommandNotAllowedException;
@@ -18,16 +20,26 @@ import com.otonomc3.core.mission.service.MissionBlockedException;
 import com.otonomc3.core.mission.service.MissionLaunchInProgressException;
 import com.otonomc3.core.mission.service.MissionNotFixableException;
 import com.otonomc3.core.mission.service.MissionNotFoundException;
+import com.otonomc3.core.operation.dto.OperationRequestDto;
+import com.otonomc3.core.operation.service.InvalidOperationQueryException;
+import com.otonomc3.core.operation.service.OperationNotFoundException;
+import com.otonomc3.core.operation.service.OperationStateException;
 import com.otonomc3.core.route.service.RouteBlockedException;
 import com.otonomc3.core.geofence.service.GeofenceImportDisabledException;
 import com.otonomc3.core.geofence.service.GeofenceNotFoundException;
 import com.otonomc3.core.geofence.service.InvalidGeofenceException;
 import com.otonomc3.core.geofence.service.PermanentGeofenceException;
 import com.otonomc3.core.telemetry.service.InvalidTelemetryQueryException;
+import org.springframework.context.support.DefaultMessageSourceResolvable;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
@@ -230,6 +242,49 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, e.getMessage());
 		problem.setTitle("Simulation disabled");
 		return problem;
+	}
+
+	@ExceptionHandler(OperationNotFoundException.class)
+	ProblemDetail handleOperationNotFound(OperationNotFoundException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+		problem.setTitle("Operation not found");
+		problem.setProperty("operationId", e.getOperationId());
+		return problem;
+	}
+
+	@ExceptionHandler(OperationStateException.class)
+	ProblemDetail handleOperationState(OperationStateException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+		problem.setTitle("Operation state conflict");
+		problem.setProperty("operationId", e.getOperationId());
+		// Not "status": that is the problem detail's own member, the HTTP status.
+		problem.setProperty("operationStatus", e.getStatus());
+		return problem;
+	}
+
+	@ExceptionHandler(InvalidOperationQueryException.class)
+	ProblemDetail handleInvalidOperationQuery(InvalidOperationQueryException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+		problem.setTitle("Invalid query");
+		return problem;
+	}
+
+	/**
+	 * The constraint messages of an OperationRequestDto are written for the operator, so they become the
+	 * detail. Other bodies keep Spring's answer.
+	 */
+	@Override
+	protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException e,
+			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+		if (!(e.getBindingResult().getTarget() instanceof OperationRequestDto)) {
+			return super.handleMethodArgumentNotValid(e, headers, status, request);
+		}
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, e.getBindingResult().getAllErrors().stream()
+				.map(DefaultMessageSourceResolvable::getDefaultMessage)
+				.sorted()
+				.collect(Collectors.joining("; ")));
+		problem.setTitle("Invalid operation");
+		return handleExceptionInternal(e, problem, headers, status, request);
 	}
 
 }

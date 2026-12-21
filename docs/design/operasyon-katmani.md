@@ -1,6 +1,6 @@
 # Operasyon Katmanı — Tasarım Belgesi
 
-Durum: taslak, kararlar bekleniyor (bkz. bölüm 9)
+Durum: Aşama 1 tamamlandı (kararlar kabul edildi, bkz. bölüm 9)
 Dal: `feat/operasyon-katmani`
 
 ## 1. Amaç
@@ -125,15 +125,15 @@ Her aşama ayrı commit; her biri kendi testleriyle biter.
 - Uçuş tekrarı (replay): ayrı özellik, bu günlüğü ve telemetri geçmişini kullanacak.
 - Rol ve yetki (RBAC): ayrı özellik.
 
-## 9. Karar bekleyen sorular
+## 9. Kararlar (kabul edildi)
 
-| # | Soru | Öneri |
-| --- | --- | --- |
-| 1 | Bir İHA birden fazla operasyonda olabilir mi? | PLANNED'da evet (planlar hazırlanabilsin); ACTIVE/PAUSED'da en fazla bir. |
-| 2 | Operasyon tamamlanınca İHA'lara ne olur? | Otomatik komut yok; onay kutusunda isteğe bağlı "tüm İHA'ları eve döndür" seçeneği. |
-| 3 | İptal edilince ne olur? | Havadaki tüm İHA'lara RTL. |
-| 4 | Duraklatınca ne olur? | Havadaki İHA'lara LOITER (bulunduğu yerde tur atma). |
-| 5 | Operasyona özel bölgeler ilk sürümde olsun mu? | Hayır, sonraya. |
-| 6 | Aktif operasyona İHA eklenip çıkarılabilir mi? | Evet. Eklenen İHA'nın görevi varsa başlatılır; çıkarılana komut gönderilmez. |
-| 7 | Operasyon aktifken tek tek komut verilebilir mi? | Evet (operatör her zaman müdahale edebilmeli), günlüğe yazılır. |
-| 8 | Core yeniden başlarsa ne olur? | Durum veritabanında kalır; otomatik komut gönderilmez, günlüğe "sunucu yeniden başladı" yazılır. |
+| # | Soru | Karar | Durum |
+| --- | --- | --- | --- |
+| 1 | Bir İHA birden fazla operasyonda olabilir mi? | PLANNED'da evet (planlar hazırlanabilsin); ACTIVE/PAUSED'da en fazla bir. | Kabul edildi |
+| 2 | Operasyon tamamlanınca İHA'lara ne olur? | Otomatik komut yok; onay kutusunda isteğe bağlı "tüm İHA'ları eve döndür" seçeneği. | Kabul edildi |
+| 3 | İptal edilince ne olur? | Havadaki tüm İHA'lara RTL. | Kabul edildi |
+| 4 | Duraklatınca ne olur? | Havadaki İHA'lara LOITER (bulunduğu yerde tur atma). | Kabul edildi |
+| 5 | Operasyona özel bölgeler ilk sürümde olsun mu? | Hayır, sonraya. | Kabul edildi |
+| 6 | Aktif operasyona İHA eklenip çıkarılabilir mi? | Evet. Eklenen İHA'nın görevi varsa başlatılır; çıkarılana komut gönderilmez. | Kabul edildi |
+| 7 | Operasyon aktifken tek tek komut verilebilir mi? | Evet (operatör her zaman müdahale edebilmeli), günlüğe yazılır. | Kabul edildi |
+| 8 | Core yeniden başlarsa ne olur? | Durum veritabanında kalır; otomatik komut gönderilmez, günlüğe "sunucu yeniden başladı" yazılır. | Kabul edildi |
