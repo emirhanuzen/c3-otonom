@@ -1,0 +1,6 @@
+sim/
+experiments/
+docs/images/
+**/target/
+**/node_modules/
+graphify-out/
