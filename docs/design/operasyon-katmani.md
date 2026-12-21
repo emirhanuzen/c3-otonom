@@ -1,0 +1,139 @@
+# Operasyon Katmanı — Tasarım Belgesi
+
+Durum: taslak, kararlar bekleniyor (bkz. bölüm 9)
+Dal: `feat/operasyon-katmani`
+
+## 1. Amaç
+
+Bugün sistem İHA'ları **tek tek** yönetiyor: her İHA'ya ayrı görev atanıyor, ayrı başlatılıyor, olaylar İHA bazında görülüyor. Operasyon katmanı, birden fazla İHA'yı, görevlerini ve olaylarını **tek bir isim ve yaşam döngüsü altında** topluyor:
+
+- "Şafak" operasyonu: IHA-1 görev A, IHA-2 görev B, IHA-3 yedek.
+- Tek tuşla başlat, duraklat, devam ettir, bitir, iptal et.
+- Operasyon boyunca olan her şeyin (komutlar, alarmlar, durum değişiklikleri) zaman sıralı günlüğü.
+- Üst şeritte aktif operasyon adı ve geçen süre: `ŞAFAK · T+00:14:32` (DESIGN.md bölüm 5'te zaten tanımlı).
+
+Operasyon katmanı **güvenlik kurallarını atlamaz**: her komut yine `CommandService` üzerinden gider, `CommandRules` ve uçuş aşaması kontrolleri aynen geçerlidir.
+
+## 2. Mevcut durum
+
+- `mission` tablosu: adlandırılmış yol noktası listeleri (ör. "Şafak Operasyonu"). İHA kartındaki "... Operasyonu · Durduruldu" metni **görevin adından** geliyor; gerçek bir operasyon kavramı yok.
+- `drone_mission`: her İHA'ya en son atanan görev.
+- `MissionLaunchService`: tek İHA için tek tuşla başlatma (VALIDATING → TAKING_OFF → UPLOADING → RUNNING / FAILED). Operasyon başlatma bunu **yeniden kullanacak**.
+- Bölgeler (`geofence`), alarmlar ve komutlar operasyondan bağımsız.
+
+## 3. Alan modeli
+
+### Operation
+| Alan | Tür | Açıklama |
+| --- | --- | --- |
+| id | bigint | |
+| name | text | Ör. "Şafak" |
+| objective | text, boş olabilir | Kısa amaç açıklaması |
+| status | enum | PLANNED, ACTIVE, PAUSED, COMPLETED, ABORTED |
+| started_at, ended_at | timestamptz, boş olabilir | T+ süresi `started_at`'tan hesaplanır |
+| created_at, updated_at | timestamptz | |
+
+### OperationDrone (operasyona katılan İHA'lar)
+| Alan | Açıklama |
+| --- | --- |
+| operation_id, drone_id | Birlikte birincil anahtar |
+| mission_id, boş olabilir | Bu İHA'nın uçacağı görev; boşsa İHA operasyonda ama görevsiz (yedek) |
+| joined_at | |
+
+### OperationEvent (olay günlüğü)
+| Alan | Açıklama |
+| --- | --- |
+| id, operation_id, at | |
+| type | STATUS_CHANGED, DRONE_JOINED, DRONE_LEFT, COMMAND, COMMAND_RESULT, ALARM, NOTE |
+| drone_id, boş olabilir | |
+| ref_id, boş olabilir | Komut UUID'si veya alarm id'si |
+| summary | Tek satır Türkçe açıklama (ör. "IHA-2: Eve dön kabul edildi") |
+
+## 4. Durum yaşam döngüsü
+
+```
+PLANNED ──start──▶ ACTIVE ──pause──▶ PAUSED
+   │                 │ ◀──resume──────┘
+   │                 │
+   │            complete / abort (ACTIVE veya PAUSED'dan)
+   │                 ▼
+ delete       COMPLETED  /  ABORTED   (son durumlar, değişmez)
+```
+
+| Geçiş | İHA'lara gönderilen | Not |
+| --- | --- | --- |
+| start | Görevi olan her İHA için `MissionLaunchService.launch` | Yerdekiler kalkar, havadakiler görevi alır. Bir İHA'nın başarısızlığı diğerlerini durdurmaz, günlüğe yazılır. |
+| pause | Havadaki her İHA'ya LOITER | |
+| resume | Havadaki her İHA'ya RESUME_MISSION | |
+| complete | Varsayılan: hiçbir şey (bkz. karar 2) | |
+| abort | Havadaki her İHA'ya RTL | |
+
+Geçersiz geçiş (ör. COMPLETED → ACTIVE) `409 Conflict` döner (`OperationStateException` → `ProblemDetail`).
+
+## 5. Kurallar
+
+1. Bir İHA aynı anda en fazla **bir** ACTIVE veya PAUSED operasyonda olabilir (karar 1).
+2. Operasyon komutları `CommandService.issue` üzerinden gider; `CommandRules` reddederse (ör. İHA yerde, LOITER verilemez) o İHA atlanır ve günlüğe "reddedildi: sebep" yazılır.
+3. Operasyon aktifken operatör tek tek komut vermeye devam edebilir; bu komutlar da günlüğe düşer (karar 7).
+4. Düzenleme (ad, amaç, İHA ve görev listesi) yalnız PLANNED'da; ACTIVE'de İHA ekleme ve çıkarma kararı 6'ya bağlı.
+5. Silme yalnız PLANNED'da. Biten operasyonlar silinmez, geçmiş olarak kalır.
+
+## 6. Teknik plan
+
+**Paket:** `operation/` → `api`, `dto`, `mapper`, `persistence`, `service` (mevcut düzenle aynı).
+
+**Migration:** sıradaki boş numara (migration klasörüne bak; muhtemelen V9). Tablolar: `operation`, `operation_drone`, `operation_event`. `operation_event (operation_id, at)` üzerinde indeks.
+
+**Servisler:**
+- `OperationService`: CRUD, durum makinesi, kural kontrolleri.
+- `OperationCommandService`: geçişlerde İHA'lara komut dağıtımı (`CommandService` ve `MissionLaunchService`'i kullanır).
+- `OperationEventRecorder`: komut ve alarm olaylarını dinleyip ilgili operasyonun günlüğüne yazar. Bağımlılık yönü: `operation` paketi `command` ve `alarm`'ı bilir, tersi değil. `command` ve `alarm` servisleri birer Spring `ApplicationEvent` yayınlar (yoksa eklenir); recorder `@TransactionalEventListener(AFTER_COMMIT)` ile dinler.
+
+**REST:**
+| Yöntem | Yol | Ne yapar |
+| --- | --- | --- |
+| GET | `/api/operations` | Liste (duruma göre filtre: `?status=ACTIVE`) |
+| GET | `/api/operations/{id}` | Detay (İHA'lar ve görevleriyle) |
+| POST | `/api/operations` | Oluştur (PLANNED) |
+| PUT | `/api/operations/{id}` | Düzenle (yalnız PLANNED) |
+| DELETE | `/api/operations/{id}` | Sil (yalnız PLANNED) |
+| POST | `/api/operations/{id}/start` · `/pause` · `/resume` · `/complete` · `/abort` | Durum geçişleri, 202 döner |
+| GET | `/api/operations/{id}/events?limit=200` | Olay günlüğü, yeniden eskiye |
+
+**WebSocket:** `/topic/operations`; operasyon durumu değişince ve yeni olay yazılınca yayın.
+
+**Arayüz (DESIGN.md'ye uygun):**
+- Sol rayda yeni "Operasyonlar" çekmecesi: liste, oluşturma formu (ad, amaç, İHA seç, her İHA için görev seç), durum butonları.
+- Başlat, duraklat, bitir, iptal: iki adımlı, açık metinli onay ("Şafak başlatılacak: 3 İHA, 2 görev").
+- Üst şerit: aktif operasyon adı + T+ süresi.
+- İHA kartı: görev adının yanında operasyon adı.
+- Operasyon detayında olay günlüğü listesi (mono zaman damgası, tek satır).
+
+## 7. Uygulama aşamaları
+
+Her aşama ayrı commit; her biri kendi testleriyle biter.
+
+1. **Veri ve durum makinesi:** migration, Entity, Repository, Mapper, `OperationService` (CRUD + geçişler, henüz komut yok), REST uç noktaları, `ProblemDetail` hataları. Testler: durum makinesinin tüm geçerli ve geçersiz geçişleri, repository testleri, controller testleri.
+2. **İHA'lar ve görevler:** `operation_drone`, tek aktif operasyon kuralı, `OperationCommandService` (start/pause/resume/abort komutları). Testler: mock'larla her geçişte doğru komutların doğru İHA'lara gittiği, reddedilen komutun diğerlerini durdurmadığı.
+3. **Olay günlüğü:** `operation_event`, `ApplicationEvent`'ler, `OperationEventRecorder`, events uç noktası, WebSocket yayını. Testler: komut ve alarm olaylarının doğru operasyona yazıldığı; operasyonda olmayan İHA'nın olayı yazılmaz.
+4. **Arayüz:** çekmece, form, onaylar, üst şerit sayacı, İHA kartı, günlük. DESIGN.md kabul listesi.
+5. **SITL uçtan uca test ve belgeler:** 3 İHA'lı operasyon başlat, duraklat, devam ettir, iptal et; README, `docs/contracts`, DESIGN.md güncellemesi.
+
+## 8. Kapsam dışı (sonra)
+
+- Operasyona özel bölgeler (şimdilik mevcut bölgeler kullanılır).
+- Uçuş tekrarı (replay): ayrı özellik, bu günlüğü ve telemetri geçmişini kullanacak.
+- Rol ve yetki (RBAC): ayrı özellik.
+
+## 9. Karar bekleyen sorular
+
+| # | Soru | Öneri |
+| --- | --- | --- |
+| 1 | Bir İHA birden fazla operasyonda olabilir mi? | PLANNED'da evet (planlar hazırlanabilsin); ACTIVE/PAUSED'da en fazla bir. |
+| 2 | Operasyon tamamlanınca İHA'lara ne olur? | Otomatik komut yok; onay kutusunda isteğe bağlı "tüm İHA'ları eve döndür" seçeneği. |
+| 3 | İptal edilince ne olur? | Havadaki tüm İHA'lara RTL. |
+| 4 | Duraklatınca ne olur? | Havadaki İHA'lara LOITER (bulunduğu yerde tur atma). |
+| 5 | Operasyona özel bölgeler ilk sürümde olsun mu? | Hayır, sonraya. |
+| 6 | Aktif operasyona İHA eklenip çıkarılabilir mi? | Evet. Eklenen İHA'nın görevi varsa başlatılır; çıkarılana komut gönderilmez. |
+| 7 | Operasyon aktifken tek tek komut verilebilir mi? | Evet (operatör her zaman müdahale edebilmeli), günlüğe yazılır. |
+| 8 | Core yeniden başlarsa ne olur? | Durum veritabanında kalır; otomatik komut gönderilmez, günlüğe "sunucu yeniden başladı" yazılır. |
