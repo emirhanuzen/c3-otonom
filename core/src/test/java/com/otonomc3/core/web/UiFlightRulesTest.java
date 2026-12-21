@@ -24,7 +24,8 @@ class UiFlightRulesTest {
 	private static final Pattern ARMED_RULE = Pattern.compile("armed\s*[!=]==\s*(true|false)");
 
 	@ParameterizedTest
-	@ValueSource(strings = { "map.js", "missions.js", "mission-logic.js", "commands.js", "test.js" })
+	@ValueSource(strings = { "map.js", "missions.js", "mission-logic.js", "operations.js", "operation-logic.js",
+			"commands.js", "test.js" })
 	void scriptsHaveNoFlightRulesOfTheirOwn(String script) throws IOException {
 		String source = read("/static/js/" + script);
 

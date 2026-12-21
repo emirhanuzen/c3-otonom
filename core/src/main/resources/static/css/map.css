@@ -453,6 +453,34 @@ body {
 	letter-spacing: 0.12em;
 }
 
+.topbar-center {
+	display: flex;
+	align-items: center;
+	gap: 24px;
+	min-width: 0;
+}
+
+/* "ŞAFAK · T+00:14:32": the active operation. */
+.topbar-operation {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	min-width: 0;
+	font-size: 14px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+
+.topbar-operation .operation-title {
+	max-width: 240px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.topbar-operation .sep {
+	color: var(--text-2);
+}
+
 .clock {
 	display: flex;
 	gap: 16px;
@@ -581,6 +609,11 @@ body {
 .rail-button .icon {
 	width: 20px;
 	height: 20px;
+}
+
+/* The longest label, a little wider than the button otherwise. */
+.rail-button[data-drawer="operations"] {
+	letter-spacing: -0.04em;
 }
 
 .rail-button:hover {
@@ -1411,6 +1444,23 @@ body.drawer-open .leaflet-top.leaflet-left {
 	font-size: 12px;
 }
 
+/* The mission on the left, the drone's running operation on the right. */
+.card-mission-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 16px;
+	min-width: 0;
+}
+
+.card-operation {
+	min-width: 0;
+	overflow: hidden;
+	color: var(--text-2);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
 .mission-line {
 	display: flex;
 	align-items: baseline;
@@ -1444,6 +1494,7 @@ body.drawer-open .leaflet-top.leaflet-left {
 
 .command-confirm,
 .mission-confirm,
+.operation-confirm,
 .mission-list li.mission-launch-row {
 	margin-top: 8px;
 	padding: 8px 12px;
@@ -1671,13 +1722,19 @@ body.alarms-open .alarm-stack {
 
 /* --- Toasts ---------------------------------------------------------------------------------------------- */
 
+/* Ends below the alarm stack (--alarm-stack-h, set by map.js), so toasts never cover an alarm; when there are too
+   many, the oldest ones at the top are clipped. */
 .toasts {
+	--toasts-bottom: 32px;
 	position: fixed;
 	right: 12px;
-	bottom: 32px;
+	bottom: var(--toasts-bottom);
 	z-index: 1060;
 	display: flex;
 	flex-direction: column;
+	justify-content: flex-end;
+	max-height: calc(100vh - var(--toasts-bottom) - var(--topbar-h) - 24px - var(--alarm-stack-h, 0px));
+	overflow: hidden;
 	gap: 6px;
 	width: 340px;
 	max-width: calc(100vw - var(--rail-w) - 24px);
@@ -1687,11 +1744,12 @@ body.alarms-open .alarm-stack {
 /* Above the selected drone's card when there is no room beside it. */
 @media (max-width: 1799px) {
 	body.has-card .toasts {
-		bottom: 300px;
+		--toasts-bottom: 300px;
 	}
 }
 
 .toast {
+	flex: none;
 	padding: 6px 10px;
 	border: 1px solid var(--line);
 	border-radius: var(--radius);
@@ -2204,6 +2262,197 @@ body.alarms-open .alarm-stack {
 	font-size: 12px;
 }
 
+/* --- Operations (operations.js) --------------------------------------------------------------------- */
+
+.operation-toolbar,
+.operation-add,
+.operation-form-actions {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 8px;
+}
+
+.operation-list {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	max-height: 240px;
+	overflow-y: auto;
+	margin-top: 8px !important;
+}
+
+/* Two lines: name and status, then the number of drones and the running time. */
+.drawer button.operation-row {
+	position: relative;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	justify-content: stretch;
+	gap: 2px 8px;
+	width: 100%;
+	padding: 4px 8px 4px 12px;
+	border-color: transparent;
+	background: transparent;
+	text-align: left;
+}
+
+.drawer button.operation-row:focus-visible {
+	outline-offset: -2px;
+}
+
+.drawer button.operation-row.selected {
+	background: var(--accent-soft);
+}
+
+.operation-row.selected::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 4px;
+	bottom: 4px;
+	width: 2px;
+	background: var(--accent);
+}
+
+.operation-row .name {
+	overflow: hidden;
+	font-size: 13px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.operation-row :is(.count, .elapsed) {
+	color: var(--text-2);
+	font-size: 11px;
+	font-weight: 400;
+}
+
+.operation-row .elapsed {
+	justify-self: end;
+}
+
+/* Statuses are told in words and grays (DESIGN.md 2: green only for link and command results). */
+.operation-status.status-active {
+	border-color: var(--text-2);
+	color: var(--text-1);
+}
+
+.operation-detail,
+.operation-form {
+	margin-top: 16px;
+	padding-top: 16px;
+	border-top: 1px solid var(--line);
+}
+
+.operation-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 8px;
+}
+
+.operation-name {
+	flex: 1 1 100%;
+	min-width: 0;
+	margin: 0;
+	font-size: 14px;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.operation-objective {
+	margin: 8px 0 0;
+	color: var(--text-2);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+.operation-body :is(.operation-drones, .operation-members) {
+	margin: 8px 0;
+}
+
+.operation-drones li:not(.empty),
+.operation-members li:not(.empty) {
+	display: grid;
+	grid-template-columns: 10px 48px minmax(0, 1fr);
+	align-items: center;
+	gap: 8px;
+	min-height: 24px;
+	font-size: 12px;
+}
+
+.operation-members li:not(.empty) {
+	grid-template-columns: 10px 48px minmax(0, 1fr) 28px;
+	min-height: 40px;
+}
+
+.operation-body .swatch {
+	width: 10px;
+	height: 4px;
+	border-radius: 2px;
+}
+
+.operation-drones .name,
+.operation-members .name {
+	font-weight: 500;
+}
+
+.operation-drones .mission {
+	color: var(--text-2);
+	overflow-wrap: anywhere;
+}
+
+.operation-buttons {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 8px;
+}
+
+.operation-body .control-row {
+	margin-top: 4px;
+}
+
+.operation-detail .pane-group-title {
+	margin-top: 16px;
+}
+
+.operation-events li:not(.empty) {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding: 4px 0;
+	border-bottom: 1px solid var(--line);
+	font-size: 12px;
+}
+
+.operation-events time {
+	flex: none;
+	color: var(--text-2);
+	font-size: 11px;
+}
+
+/* One line where it fits; a long reason goes on below rather than being cut. */
+.operation-events .summary {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.operation-field {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin: 8px 0;
+}
+
+.operation-add select,
+.operation-members select {
+	width: 100%;
+	min-width: 0;
+}
+
+.operation-form-actions {
+	margin-top: 16px;
+}
+
 /* Numbered waypoint; .in-zone adds the red ring of a waypoint inside a no-fly zone. */
 .mission-point-marker {
 	background: none;
@@ -2295,7 +2544,7 @@ body.alarms-open .alarm-stack {
 
 @media (max-width: 720px) {
 	.topbar {
-		grid-template-columns: auto 1fr;
+		grid-template-columns: auto minmax(0, 1fr) auto;
 		gap: 8px;
 		padding: 0 8px;
 	}

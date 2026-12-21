@@ -1,6 +1,6 @@
 # Operasyon Katmanı — Tasarım Belgesi
 
-Durum: Aşama 1, 2 ve 3 tamamlandı (kararlar kabul edildi, bkz. bölüm 9)
+Durum: Aşama 1, 2, 3 ve 4 tamamlandı (kararlar kabul edildi, bkz. bölüm 9)
 Dal: `feat/operasyon-katmani`
 
 ## 1. Amaç
@@ -135,7 +135,7 @@ Her aşama ayrı commit; her biri kendi testleriyle biter.
 1. **Veri ve durum makinesi (tamamlandı):** migration, Entity, Repository, Mapper, `OperationService` (CRUD + geçişler, henüz komut yok), REST uç noktaları, `ProblemDetail` hataları. Testler: durum makinesinin tüm geçerli ve geçersiz geçişleri, repository testleri, controller testleri.
 2. **İHA'lar ve görevler (tamamlandı):** `operation_drone`, tek aktif operasyon kuralı, `OperationCommandService` (start/pause/resume/abort komutları). Testler: mock'larla her geçişte doğru komutların doğru İHA'lara gittiği, reddedilen komutun diğerlerini durdurmadığı.
 3. **Olay günlüğü (tamamlandı):** `operation_event`, `ApplicationEvent`'ler, `OperationEventRecorder`, events uç noktası, WebSocket yayını. Testler: komut ve alarm olaylarının doğru operasyona yazıldığı; operasyonda olmayan İHA'nın olayı yazılmaz.
-4. **Arayüz:** çekmece, form, onaylar, üst şerit sayacı, İHA kartı, günlük. DESIGN.md kabul listesi.
+4. **Arayüz (tamamlandı):** çekmece, form, onaylar, üst şerit sayacı, İHA kartı, günlük. DESIGN.md kabul listesi.
 5. **SITL uçtan uca test ve belgeler:** 3 İHA'lı operasyon başlat, duraklat, devam ettir, iptal et; README, `docs/contracts`, DESIGN.md güncellemesi.
 
 ## 8. Kapsam dışı (sonra)

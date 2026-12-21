@@ -149,6 +149,7 @@ window.OtonomMissions = (() => {
 	 * hooks.selectedDroneId(): the drone selected on the map, or null ("Seçili İHA'nın yanına taşı").
 	 * hooks.onLaunch(launch): every step of a mission launch (MissionLaunchDto), for map.js's toasts.
 	 * hooks.droneState(id): the drone's live state (DroneStateResponseDto) or null, for the progress lines.
+	 * hooks.onMissions(): after the list of missions (list()) changed.
 	 * hooks.obscuredRightPx(), hooks.obscuredLeftPx(): how much of the map's right and left edges the
 	 * panels over it cover, kept free when fitting.
 	 */
@@ -347,6 +348,7 @@ window.OtonomMissions = (() => {
 			assignments = new Map((assigned ?? []).map((a) => [a.droneId, a]));
 			renderList();
 			renderAssigned();
+			hooks.onMissions();
 		}
 
 		function renderList() {
@@ -1569,6 +1571,8 @@ window.OtonomMissions = (() => {
 
 		return {
 			load,
+			/** The stored missions (MissionDto). */
+			list: () => missions,
 			setChanged,
 			progress,
 			progressParts,

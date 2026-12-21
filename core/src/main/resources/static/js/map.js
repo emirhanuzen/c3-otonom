@@ -45,6 +45,10 @@
  * drawer; this file forwards /topic/missions to it, draws nothing of them itself and
  * shows the assigned mission and its progress on the drone's card.
  *
+ * Operations are listed, edited and carried out by operations.js in the "Operasyonlar" drawer, which also
+ * fills the top bar's running time; this file forwards /topic/operations to it, shows what a change did
+ * for each drone in a toast and names the drone's running operation on its card.
+ *
  * The base map is OpenStreetMap under a CSS filter of the theme (--tile-filter): dim and low
  * contrast in the dark theme, so the tiles do not compete with the symbols (CARTO Dark Matter
  * needs an API key).
@@ -187,6 +191,8 @@
 
 	/** Set once the drawers are set up (missions.js renders into the "Görevler" drawer). */
 	let missions = null;
+	/** Set right after missions (operations.js renders into the "Operasyonlar" drawer). */
+	let operations = null;
 
 	const geofences = window.OtonomGeofences.attach(map, {
 		// A click on a zone picks the GOTO target, or adds a mission waypoint, instead of opening the zone's panel.
@@ -226,6 +232,8 @@
 	const GOTO_DEFAULT_ALT_M = 100;
 	const TOAST_ACCEPTED_MS = 5000;
 	const TOAST_FAILED_MS = 10000;
+	/** DESIGN.md 5; an operation change with a refused drone stays as long as a refused command. */
+	const TOAST_OPERATION_MS = 4000;
 	/** A refused command's detail (e.g. the PreArm reasons of a refused takeoff) needs time to be read. */
 	const TOAST_REJECTED_MS = 20000;
 	/** A PENDING toast normally turns final within 12 s (the core's timeout); this is a safety net. */
@@ -461,7 +469,7 @@
 					</dl>
 				</div>
 				<div class="card-mission" hidden>
-					<div class="mission-line"></div>
+					<div class="card-mission-head"><div class="mission-line"></div><span class="card-operation"></span></div>
 					<span class="meter progress-meter"><span class="meter-fill"></span></span>
 				</div>
 				<div class="command-hint" hidden>Hedef için haritaya tıklayın · Esc: iptal</div>
@@ -506,6 +514,7 @@
 		card.batteryMeter = cardEl.querySelector('.battery-meter');
 		card.mission = cardEl.querySelector('.card-mission');
 		card.missionLine = cardEl.querySelector('.mission-line');
+		card.operation = cardEl.querySelector('.card-operation');
 		card.missionMeter = cardEl.querySelector('.card-mission .meter');
 		cardEl.querySelector('.card-close').addEventListener('click', () => selectDrone(null));
 		setupCommandControls(cardEl);
@@ -565,7 +574,15 @@
 		card.batteryMeter.firstElementChild.style.width = `${Math.max(0, Math.min(100, percent ?? 0))}%`;
 
 		const mission = missions.progress(state);
-		card.mission.hidden = !mission;
+		const operation = operations?.operationOf(state.droneId) ?? null;
+		card.mission.hidden = !mission && !operation;
+		card.operation.hidden = !operation;
+		if (operation) {
+			card.operation.textContent = `Operasyon: ${operation.name}${operation.status === 'PAUSED' ? ' (duraklatıldı)' : ''}`;
+			card.operation.title = card.operation.textContent;
+		}
+		card.missionLine.hidden = !mission;
+		card.missionMeter.hidden = mission?.fraction == null;
 		if (mission) {
 			const parts = mission.launch ? [`<span class="muted">${Ui.escapeHtml(mission.launch)}</span>`]
 				: missions.progressParts(mission);
@@ -581,7 +598,6 @@
 			if (card.missionLine.innerHTML !== html) {
 				card.missionLine.innerHTML = html;
 			}
-			card.missionMeter.hidden = mission.fraction == null;
 			card.missionMeter.firstElementChild.style.width = `${Math.round((mission.fraction ?? 0) * 100)}%`;
 		}
 	}
@@ -743,12 +759,34 @@
 				renderDroneCard();
 			}
 		},
+		onMissions: () => operations?.missionsChanged(),
 		obscuredRightPx: () => 0,
 		obscuredLeftPx: () => Layout.coveredLeftPx(map.getContainer()),
 	});
 
+	/** operationId -> toast element of its last change */
+	const operationToasts = new Map();
+	operations = window.OtonomOperations.attach(document.querySelector('.operation-body'), {
+		drones: () => [...drones.values()].map(({ state }) => ({
+			droneId: state.droneId,
+			label: label(state.droneId),
+			online: state.linkStatus === 'ONLINE',
+		})),
+		droneColor: (droneId) => droneColor(droneId),
+		droneLabel: (droneId) => label(droneId),
+		missions: () => missions.list(),
+		onChanged: () => renderDroneCard(),
+		onResult: ({ operationId, title, status, lines, rejected }) => {
+			// The operation's earlier result is outdated, and still in its log.
+			operationToasts.get(operationId)?.remove();
+			operationToasts.set(operationId, showToast(rejected ? 'failed' : 'accepted', title, status,
+				lines.join('\n'), rejected ? TOAST_REJECTED_MS : TOAST_OPERATION_MS));
+		},
+	});
+
 	// Esc ends a map mode first (its own handler does that); only then does it close the drawer.
-	Layout.setEscapeGuard(() => pendingCommand !== null || pickingTarget || geofences.isDrawing() || missions.isEditing());
+	Layout.setEscapeGuard(() => pendingCommand !== null || pickingTarget || geofences.isDrawing() || missions.isEditing()
+		|| operations.ownsEscape());
 
 	const CONNECTION_STATES = {
 		connecting: { text: 'Sunucuya bağlanıyor…', kind: 'pending' },
@@ -856,6 +894,7 @@
 		entry.state = state;
 		if (linkChanged || terrainChanged) {
 			missions.refreshDrones();
+			operations.refreshDrones();
 		}
 		if (linkChanged) {
 			restyleTrail(entry);
@@ -1622,6 +1661,7 @@
 	function showToast(cls, title, statusText, detail, duration) {
 		const element = renderToast(null, cls, title, statusText, detail);
 		setTimeout(() => element.remove(), duration);
+		return element;
 	}
 
 	/** Status icon of a toast: PENDING gray hollow circle, ACCEPTED green circle, failure red diamond. */
@@ -1656,6 +1696,9 @@
 	let spaceTargetId = null;
 	const alarmListEl = document.querySelector('.alarm-list');
 	const alarmStackEl = document.querySelector('.alarm-stack');
+	// The toasts end below the stack (map.css).
+	new ResizeObserver(() => document.documentElement.style.setProperty('--alarm-stack-h', `${alarmStackEl.offsetHeight}px`))
+		.observe(alarmStackEl);
 	const alarmBadgeEl = document.querySelector('.alarm-badge');
 	const alarmBadgeCountEl = alarmBadgeEl.querySelector('.alarm-badge-count');
 	const railAlarmBadgeEl = document.querySelector('.rail-button[data-drawer="alarms"] .rail-badge');
@@ -2040,6 +2083,7 @@
 	loadAlarms();
 	geofences.load();
 	missions.load();
+	operations.load();
 
 	fetch('/api/sim/status')
 		.then((response) => (response.ok ? response.json() : null))
@@ -2072,10 +2116,12 @@
 			client.subscribe('/topic/geofences', (message) => geofences.setCollection(JSON.parse(message.body)));
 			client.subscribe('/topic/fence', (message) => handleFenceStatus(JSON.parse(message.body)));
 			client.subscribe('/topic/missions', (message) => missions.setChanged(JSON.parse(message.body)));
+			client.subscribe('/topic/operations', (message) => operations.handleMessage(JSON.parse(message.body)));
 			// Events sent while disconnected were missed, so the lists are reloaded on every (re)connect.
 			loadAlarms();
 			geofences.load();
 			missions.load();
+			operations.load();
 			drones.forEach((entry, droneId) => loadFenceStatus(droneId));
 		},
 		onWebSocketClose: () => setConnection('disconnected'),

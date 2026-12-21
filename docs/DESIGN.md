@@ -2,66 +2,94 @@
 
 Bu dosya, OTONOM-C3 operatör arayüzünün (`core/src/main/resources/static/`) nasıl görünmesi ve davranması gerektiğini tanımlar. Arayüzde yapılan her değişiklik bu rehbere uymalıdır. Rehberle çelişen bir istek gelirse önce çelişkiyi belirt.
 
-Hedef: savunma ve havacılık komuta-kontrol (C2/C3) yer istasyonlarının sakin, yoğun ve hataya dayanıklı ekran dili. "Havalı" görünmek değil, operatörün **uzun vardiyada, stres altında, yanlış okumadan** karar vermesi.
+Hedef: savunma ve havacılık komuta-kontrol (C2/C3) yer istasyonlarının sakin, yoğun ve hataya dayanıklı ekran dili; bunu modern geliştirici panellerinin rafine görsel diliyle (derin gece moru zemin, ince çizgiler, büyük harfli komut etiketleri) birleştirmek. Öncelik sırası değişmez: önce operatörün **uzun vardiyada, stres altında, yanlış okumadan** karar vermesi, sonra görünüm.
 
 Referanslar (ilke düzeyinde, birebir kopya değil):
-- **ISA-101**: yüksek performanslı HMI. Normal durum sade ve gri; renk sadece anormal durum için.
+- **ISA-101**: yüksek performanslı HMI. Normal durum sade ve nötr; renk sadece anormal durum için.
 - **ISA-18.2**: alarm yönetimi. Onay (ack) ile kapanma (clear) ayrı; alarm önceliklendirmesi.
 - **MIL-STD-1472**: insan faktörleri, okunabilirlik, kontrol yerleşimi.
 - **MIL-STD-2525 / NATO APP-6**: harita sembolojisi (dost/düşman/bilinmeyen, hava aracı).
+
+Görsel dil, koyu ve veri yoğun geliştirici panellerinden esinlenmiştir; hiçbir gerçek markanın adı, logosu veya kimliği kullanılmaz (bkz. bölüm 8).
 
 ---
 
 ## 1. Temel ilkeler
 
-1. **Sessiz normal, yüksek sesli anormal.** Her şey yolundayken ekran neredeyse tek renkli (gri tonlar) olmalı. Göze batan her renk bir şey anlatmalı: uyarı, kritik durum, seçim. Dekoratif renk, gradyan, parlama yok.
+1. **Sessiz normal, yüksek sesli anormal.** Her şey yolundayken ekran mor-gri tonlarda, neredeyse tek renkli olmalı. Göze batan her renk bir şey anlatmalı: uyarı, kritik durum, seçim. Dekoratif renk, gradyan, parlama yok.
 2. **Önce durum, sonra detay.** Operatör 2 saniyede "filo iyi mi?" sorusunu cevaplayabilmeli: üst şerit + İHA listesindeki durum noktaları + alarm rozeti. Ayrıntı ancak tıklayınca.
 3. **Harita kutsaldır.** Ekranın en az %70'i harita. Paneller kenarlarda, yarı saydam ve kapanabilir. Hiçbir panel haritanın merkezini kalıcı olarak kapatmaz.
-4. **Tehlikeli eylem iki adım.** Havalan, Eve dön, İniş, Motoru kapat, görev başlat: önce seçim, sonra açık metinli onay ("IHA-2 60 m'ye havalanacak"). Onay butonu eylemin adını taşır ("Havalan"), "Tamam" değil.
+4. **Tehlikeli eylem iki adım.** Havalan, Eve dön, İniş, Motoru kapat, görev ve operasyon başlat/iptal: önce seçim, sonra açık metinli onay ("IHA-2 60 m'ye havalanacak"). Onay butonu eylemin adını taşır ("HAVALAN"), "Tamam" değil.
 5. **Neden pasif?** Kullanılamayan her kontrol, sebebini yanında ya da tooltip'te söyler. Sessizce gri buton yok.
 6. **Bayat veri belli olur.** Bağlantı gecikmeli veya kayıpsa o İHA'nın tüm değerleri soluklaşır (opacity 0.5) ve "son veri: 12 sn önce" yazar. Eski veri asla canlı veri gibi görünmez.
 7. **Tutarlılık.** Aynı kavram her yerde aynı renk, aynı ikon, aynı kelime. İHA rengi listede, izde, kartta, görevde aynı.
+8. **Tek birincil eylem.** Bir panelde aynı anda yalnız bir buton dolgulu (birincil) olur; diğerleri hayalet veya çerçeveli. Operatör neye basacağını aramaz.
 
 ## 2. Renk sistemi (koyu tema, varsayılan)
 
 Tüm renkler `:root` üzerinde CSS değişkeni olarak tanımlanır; kodda doğrudan hex yazılmaz.
 
+### Zemin ve metin
 | Token | Değer | Kullanım |
 |---|---|---|
-| `--bg-0` | `#0b0e12` | Uygulama arka planı |
-| `--bg-1` | `#12161c` | Panel, çekmece, kart |
-| `--bg-2` | `#1a2028` | Panel içi bölüm, hover |
-| `--line` | `#2a323d` | Kenarlık, ayraç (1 px) |
-| `--text-1` | `#e6eaf0` | Ana metin |
-| `--text-2` | `#9aa5b1` | İkincil metin, etiket |
-| `--text-3` | `#5f6b78` | Pasif, devre dışı |
-| `--accent` | `#4da3ff` | Seçim, odak halkası, birincil eylem |
+| `--bg-0` | `#150f23` | Uygulama arka planı (gece moru) |
+| `--bg-1` | `#1f1633` | Panel, çekmece, kart |
+| `--bg-2` | `#2a2145` | Panel içi bölüm, hover, seçili satır zemini |
+| `--line` | `#362d59` | Kenarlık, ayraç (1 px) |
+| `--text-1` | `#f2f0f7` | Ana metin (saf beyaz değil, göz yormaz) |
+| `--text-2` | `#bdb8c0` | İkincil metin, etiket |
+| `--text-3` | `#6f6880` | Pasif, devre dışı |
+| `--ghost` | `rgba(255,255,255,0.08)` | Hayalet buton zemini, hover dolgusu |
+
+### Vurgu
+| Token | Değer | Kullanım |
+|---|---|---|
+| `--accent` | `#8b7ff0` | Seçim çizgisi, odak halkası, bağlantı metni, seçili sekme |
+| `--accent-strong` | `#6a5fc1` | Vurgulu dolgu (seçili rozet, aktif operasyon durumu); üstünde beyaz metin |
+| `--primary-fill` | `#f2f0f7` | Birincil buton zemini (koyu temada açık buton) |
+| `--primary-text` | `#150f23` | Birincil buton metni |
+| `--brand-lime` | `#c2ef4e` | Yalnız üst şeritteki aktif operasyon adı etiketi (bkz. bölüm 5). Başka hiçbir yerde kullanılmaz. |
+
+### Durum (anlamı sabit, değiştirilmez)
+| Token | Değer | Kullanım |
+|---|---|---|
 | `--ok` | `#3fb950` | Çevrimiçi, başarılı komut |
-| `--warn` | `#d29922` | Uyarı alarmı, gecikmeli bağlantı |
+| `--warn` | `#d29922` | Uyarı alarmı, gecikmeli bağlantı, duraklatılmış operasyon |
 | `--crit` | `#f85149` | Kritik alarm, kayıp bağlantı, yasak bölge ihlali |
+
+### Harita bölgeleri
+| Token | Değer | Kullanım |
+|---|---|---|
 | `--zone-perm` | `#b62324` | Kalıcı yasak bölge (dolgu %18 opaklık) |
 | `--zone-temp` | `#d29922` | Geçici bölge |
 | `--zone-mission` | `#a371f7` | Görev bölgesi |
 
 Kurallar:
-- `--ok` yeşili **sadece** durum noktalarında ve başarı bildiriminde. Büyük yeşil alan yok; normal durum gri anlatılır.
+- `--ok` yeşili **sadece** durum noktalarında ve başarı bildiriminde. Büyük yeşil alan yok; normal durum nötr tonlarla anlatılır.
 - `--crit` kırmızısı sadece gerçekten kritik şeyler için. Kırmızı buton yok; tehlikeli eylem butonu nötrdür, onay adımında kırmızı kenarlık alır.
+- `--brand-lime` ekranda **en fazla bir yerde** görünür ve hiçbir zaman durum anlatmaz (yeşil "iyi" ile karışmasın diye metin değil, koyu metinli etiket zemini olarak kullanılır).
 - Kritik alarm **onaylanana kadar** yanıp söner (1 Hz, yumuşak opaklık geçişi). Onaylanınca sabit kalır. Başka hiçbir şey yanıp sönmez.
-- İHA renkleri (iz/ikon) durum renkleriyle karışmamalı: mavi, camgöbeği, mor, pembe, açık yeşil-sarı tonlarından seç; saf kırmızı/turuncu/yeşil İHA rengi olamaz.
-- Açık tema aynı token adlarıyla `:root[data-theme="light"]` altında tanımlanır.
+- İHA renkleri (iz/ikon) durum renkleriyle ve vurgu moruyla karışmamalı: mavi, camgöbeği, pembe, açık yeşil-sarı tonlarından seç; saf kırmızı/turuncu/yeşil ve `--accent` moru İHA rengi olamaz.
+- Gölge yok; derinlik kenarlık (`--line`) ve zemin tonu farkıyla verilir.
+
+### Açık tema
+Aynı token adlarıyla `:root[data-theme="light"]` altında:
+`--bg-0 #f6f5f9`, `--bg-1 #ffffff`, `--bg-2 #efedf4`, `--line #e5e7eb`, `--text-1 #1f1633`, `--text-2 #5b5470`, `--text-3 #9a94a8`, `--ghost rgba(31,22,51,0.06)`, `--accent #6a5fc1`, `--accent-strong #422082`, `--primary-fill #150f23`, `--primary-text #ffffff`. Durum ve bölge renkleri aynı kalır.
 
 ## 3. Tipografi
 
-- Arayüz metni: **Inter** (400, 500, 600). Gövde 13 px, etiket 11 px (büyük harf, `letter-spacing: 0.04em`), başlık 14-16 px.
-- Sayısal telemetri ve koordinatlar: **JetBrains Mono** (Google Fonts), `font-variant-numeric: tabular-nums`. Değer değişirken genişlik oynamaz.
+- Arayüz metni: **Rubik** (Google Fonts; 400, 500, 600, 700). Gövde 13 px, satır yüksekliği 1.5. Başlık 14-16 px, 500. Bu bir operasyon ekranıdır: pazarlama sitelerindeki büyük başlık boyutları kullanılmaz, 20 px üstü yazı yok.
+- **Etiketler ve butonlar büyük harf:** butonlar 12 px / 700, etiketler (`İRTİFA`, `BATARYA`) 11 px / 600, ikisinde de `letter-spacing: 0.02em`. Bu "konsol" ritmi arayüzün imzasıdır.
+- Durum rozetleri ve mikro etiketler: 10 px / 600, büyük harf, `letter-spacing: 0.025em`.
+- Sayısal telemetri, koordinatlar, saatler ve olay günlüğü: **JetBrains Mono** (Google Fonts), `font-variant-numeric: tabular-nums`. Değer değişirken genişlik oynamaz.
 - Birim her zaman değerin yanında, daha soluk: `120` `m`. Ondalık hassasiyet sabit: irtifa 0 ondalık, hız 1 ondalık, koordinat 6 ondalık.
-- Tamamı büyük harf sadece kısa etiketlerde (`İRTİFA`, `BATARYA`). Cümleler normal yazılır.
+- Cümleler normal yazılır; büyük harf yalnız buton, etiket ve rozetlerde. Türkçe büyük harf dönüşümü `text-transform` yerine `toLocaleUpperCase('tr-TR')` ile yapılır (i → İ).
 
 ## 4. Yerleşim
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ ÜST ŞERİT: OTONOM-C3 · operasyon adı · UTC/yerel saat ·      │
+│ ÜST ŞERİT: OTONOM-C3 · [ŞAFAK] T+00:14:32 · UTC/yerel saat · │
 │            SİMÜLASYON · bağlantı · alarm rozeti               │
 ├────┬─────────────────────────────────────────────────────────┤
 │ R  │                                         ┌──────────────┐ │
@@ -72,66 +100,90 @@ Kurallar:
 └────┴───────────┴─────────────────────────────────────┴────────┘
 ```
 
-- 8 px ızgara; boşluklar 4/8/12/16/24.
-- Köşe yarıçapı: 6 px (buton, giriş), 10 px (kart, çekmece).
-- Panel arka planı `--bg-1` %92 opaklık + `backdrop-filter: blur(8px)`. Gölge çok hafif; ayrım kenarlıkla yapılır.
+- 8 px ızgara; boşluklar 2/4/8/12/16/24/32.
+- Köşe yarıçapı: 4 px (rozet, etiket), 6 px (giriş kutusu), 8 px (buton, açılır liste), 12 px (kart, çekmece, alarm kartı).
+- Panel arka planı `--bg-1` %92 opaklık + `backdrop-filter: blur(8px)`, 1 px `--line` kenarlık. Gölge yok.
 - Ekran genişliği 1366 px'te her şey sığmalı; 1920 px'te ferah görünmeli.
 
 ## 5. Bileşenler
 
+### Butonlar
+Hepsi büyük harf, 12 px / 700, `letter-spacing: 0.02em`, yükseklik 32 px, köşe 8 px, ikon + kısa fiil.
+- **Birincil:** `--primary-fill` zemin, `--primary-text` metin. Panelde tek. Basılıyken zemin %90 opaklığa iner.
+- **Hayalet:** `--ghost` zemin, `--text-1` metin, kenarlık yok. Hover'da `--bg-2`.
+- **Çerçeveli:** şeffaf zemin, 1 px `--line` kenarlık, `--text-1` metin.
+- **Pasif:** `--text-3` metin, `--ghost` zemin, `cursor: not-allowed`, sebebi tooltip'te (ilke 5).
+- **Onay adımındaki tehlikeli buton:** birincil stil + 1 px `--crit` kenarlık. Zemin kırmızı olmaz.
+
+### Rozetler (durum etiketleri)
+10 px / 600 büyük harf, köşe 4 px, iç boşluk 2px 6px.
+- Nötr: `--bg-2` zemin, `--text-2` metin (`TAKEOFF`, `PLANLANDI`, `TAMAMLANDI`).
+- Vurgu: `--accent-strong` zemin, beyaz metin (`AKTİF` operasyon).
+- Uyarı/kritik: şeffaf zemin, `--warn` / `--crit` kenarlık ve metin (`DURAKLATILDI`, `ARMED`, `İPTAL`).
+
 ### Üst şerit
-Sol: ürün adı. Orta: aktif operasyon adı ve süresi (`ŞAFAK · T+00:14:32`), UTC ve yerel saat (mono). Sağ: `SİMÜLASYON` etiketi (sadece sim profili, kenarlıklı, turuncu metin), sunucu bağlantısı noktası, alarm rozeti (sayı; kritik varsa kırmızı dolgu).
+Sol: ürün adı (büyük harf, 13 px / 700, geniş harf aralığı). Orta: aktif operasyon adı **lime etiketi** içinde (`--brand-lime` zemin, `--bg-0` metin, 4 px köşe, büyük harf) + mono T+ sayacı (`T+00:14:32`); aktif operasyon yoksa bu alan görünmez. Ardından UTC ve yerel saat (mono). Sağ: `SİMÜLASYON` etiketi (sadece sim profili, `--warn` kenarlıklı rozet), sunucu bağlantı noktası, alarm rozeti (sayı; kritik varsa `--crit` dolgu).
 
 ### İHA listesi satırı
-`● IHA-2  ▬  AUTO  98 m  22 m/s  %76  ⚠` tek satır. Durum noktası bağlantıyı, son sütun en yüksek aktif alarm seviyesini gösterir. Seçili satır sol kenarda 2 px `--accent` çizgi.
+`● IHA-2  ▬  AUTO  98 m  22 m/s  %76  ⚠` tek satır. Durum noktası bağlantıyı, son sütun en yüksek aktif alarm seviyesini gösterir. Seçili satır `--bg-2` zemin ve sol kenarda 2 px `--accent` çizgi.
 
 ### Seçili İHA kartı
-- Üst satır: İHA rengi şeridi, ad, mod rozeti, arm durumu (`ARMED` kırmızı kenarlıklı / `SAFE` gri).
-- Telemetri kutucukları (mono): İRTİFA, HIZ, YÖN, BATARYA (çubuk; %30 altı turuncu, %15 altı kırmızı), GPS (fix + uydu), BAĞLANTI (yaş). Değer bayatsa kutucuk soluklaşır.
-- **Mini uçuş göstergeleri**: yön şeridi (pusula bandı) ve irtifa/hız sayısal kutuları. Yapay ufuk eklenecekse sade, iki renkli (gök/yer gri tonları), dekorsuz.
-- Görev ilerleme: `Şafak Operasyonu · 4/12` + ince çubuk.
-- Komut sırası: ikon + kısa fiil. Birincil eylem (bağlama göre Havalan ya da Görev) `--accent` dolgulu; diğerleri hayalet buton.
+- Üst satır: İHA rengi şeridi, ad, mod rozeti, arm durumu (`ARMED` kritik rozet / `SAFE` nötr rozet), varsa operasyon adı (nötr metin).
+- Telemetri kutucukları (mono): İRTİFA, HIZ, YÖN, BATARYA (çubuk; %30 altı `--warn`, %15 altı `--crit`), GPS (fix + uydu), BAĞLANTI (yaş). Kutucuk `--bg-2` zemin, 8 px köşe. Değer bayatsa kutucuk soluklaşır.
+- **Mini uçuş göstergeleri**: yön şeridi (pusula bandı) ve irtifa/hız sayısal kutuları. Yapay ufuk sade, iki tonlu (gök/yer mor-gri tonları), dekorsuz.
+- Görev ilerleme: `Şafak Operasyonu · 4/12` + 2 px ince çubuk (`--accent`).
+- Komut sırası: birincil eylem (bağlama göre HAVALAN ya da GÖREV) birincil buton; diğerleri hayalet buton.
 
 ### Alarm kartı
-Sol kenarda seviye renginde 3 px şerit, başlık (`IHA-3 · Yasak bölge ihlali`), tek satır detay, süre (mono), "Onayla". Onaylanmamış kritik yanıp söner. En fazla 3 kart görünür; fazlası `+N`.
+`--bg-1` zemin, 12 px köşe, sol kenarda seviye renginde 3 px şerit, başlık (`IHA-3 · Yasak bölge ihlali`), tek satır detay, süre (mono), ONAYLA (hayalet buton). Onaylanmamış kritik yanıp söner. En fazla 3 kart görünür; fazlası `+N`.
 
 ### Bildirim (toast)
-Sağ alt, 4 sn, tek satır. Komut sonuçları: `PENDING` gri, `ACCEPTED` yeşil nokta, hata kırmızı nokta + sebep metni (kısaltılmadan).
+Sağ alt, 4 sn, tek satır, `--bg-1` zemin + `--line` kenarlık. Komut sonuçları: `PENDING` gri nokta, `ACCEPTED` yeşil nokta, hata kırmızı nokta + sebep metni (kısaltılmadan).
 
 ### Onay kutusu
-Panel içinde, eylemin hemen altında açılır (modal ve `window.confirm` yok). Metin eylemi ve hedefi söyler; butonlar: eylemin adı + "Vazgeç". Esc vazgeçer.
+Panel içinde, eylemin hemen altında açılır (modal ve `window.confirm` yok). `--bg-2` zemin, 8 px köşe. Metin eylemi ve hedefi söyler; butonlar: eylemin adı (birincil, `--crit` kenarlıklı) + VAZGEÇ (hayalet). Esc vazgeçer.
+
+### Giriş kutuları
+`--bg-0` zemin, 1 px `--line` kenarlık, 6 px köşe, 13 px metin, iç boşluk 6px 10px. Odakta 2 px `--accent` halka.
+
+### Olay günlüğü
+Satır başına tek olay: mono zaman (`14:32:07`), İHA etiketi, tek satır Türkçe özet. Satırlar arasında 1 px `--line`. Red ve hata satırlarında solda 2 px `--crit` şerit; başka renk yok.
 
 ## 6. Harita sembolojisi
 
-- İHA ikonları **MIL-STD-2525 / APP-6 tarzı**: dost unsurlar için mavi çerçeveli hava sembolü (milsymbol kütüphanesi kullanılabilir; jsDelivr'den sabit sürümle yüklenir). İsteğe bağlı: Katmanlar'da "Askerî semboloji / Basit ikon" seçimi.
-- Sembolün yanında etiket bloğu (mono, küçük): `IHA-2 / 098m / 22` (ad / irtifa / hız). Yön, sembolden çıkan kısa bir hız vektörü çizgisiyle (uzunluk = 30 sn'lik yol) gösterilir. Bu vektör öngörülü yasak bölge tahminiyle aynı mantık.
+- İHA ikonları **MIL-STD-2525 / APP-6 tarzı**: dost unsurlar için mavi çerçeveli hava sembolü (milsymbol kütüphanesi; jsDelivr'den sabit sürümle yüklenir). Katmanlar'da "Askerî semboloji / Basit ikon" seçimi.
+- Sembolün yanında etiket bloğu (mono, küçük, `--bg-1` %85 zemin): `IHA-2 / 098m / 22` (ad / irtifa / hız). Yön, sembolden çıkan kısa bir hız vektörü çizgisiyle (uzunluk = 30 sn'lik yol) gösterilir. Bu vektör öngörülü yasak bölge tahminiyle aynı mantık.
 - İzler: İHA renginde, zamanla soluklaşan çizgi.
-- Bölgeler: kalıcı koyu kırmızı dolgu + kilit simgesi; geçici turuncu kesikli; görev mor; etkin olmayan gri kesikli. Otopilot sınırları ince siyah/beyaz kesikli.
+- Bölgeler: kalıcı koyu kırmızı dolgu + kilit simgesi; geçici turuncu kesikli; görev mor kesikli; etkin olmayan gri kesikli. Otopilot sınırları ince siyah/beyaz kesikli.
 - Rota ve görev: aktif bacak düz, gelecek bacaklar kesikli, tamamlanan bacaklar soluk. Yol noktaları numaralı küçük daireler.
-- Koyu temada harita karoları soluk ve düşük kontrastlı olmalı (CSS filtre); haritadaki renkler semboloji ile yarışmamalı.
+- Koyu temada harita karoları soluk, düşük kontrastlı ve hafif mor-gri tonlu olmalı (CSS filtre); haritadaki renkler semboloji ile yarışmamalı.
 
 ## 7. Etkileşim ve hareket
 
 - Animasyon sadece durum geçişi için: 120-180 ms, `ease-out`. Kayan, zıplayan, parlayan efekt yok.
 - Her etkileşimli öğenin görünür odak halkası var (`--accent`, 2 px).
-- Klavye: `Esc` mod/çekmece kapat, `1-9` İHA seç, `F` filo, `G` görevler, `B` bölgeler, `A` alarmlar, `Space` seçili kritik alarmı onayla.
+- Klavye: `Esc` mod/çekmece kapat, `1-9` İHA seç, `F` filo, `G` görevler, `B` bölgeler, `O` operasyonlar, `A` alarmlar, `Space` seçili kritik alarmı onayla.
 - Harita üzerindeki paneller tıklama ve kaydırmayı haritaya geçirmez.
 
 ## 8. Yapılmayacaklar
 
-- Gradyan, neon parlama, cam efektinin abartısı, "bilim kurgu" süslemeleri, animasyonlu radar taraması.
+- Gradyan, neon parlama, yıldız alanı dokusu, maskot/çıkartma illüstrasyonları, el çizimi süs çizgileri, cam efektinin abartısı, "bilim kurgu" süslemeleri, animasyonlu radar taraması.
 - Emoji, karikatürize ikon. İkonlar tek renkli çizgi ikon (ör. Lucide), 16/20 px.
-- Gerçek şirketlerin (Baykar, ASELSAN, HAVELSAN, Anduril, Palantir vb.) logo, marka adı, renk kimliği veya ekranlarının birebir kopyası. Bu ilkeler genel sektör pratiğidir; görünüm bize ait olmalı.
-- Bilgi taşımayan renk. Aynı anda üçten fazla şeyin yanıp sönmesi (zaten sadece onaylanmamış kritik alarm yanıp söner).
+- Gerçek şirketlerin (Baykar, ASELSAN, HAVELSAN, Anduril, Palantir, esinlenilen geliştirici araçları vb.) logo, marka adı, yazı tipi, renk kimliği veya ekranlarının birebir kopyası. Bu ilkeler genel sektör pratiğidir; görünüm bize ait olmalı.
+- Bilgi taşımayan renk. `--brand-lime`'ı birden fazla yerde kullanmak. Aynı anda üçten fazla şeyin yanıp sönmesi (zaten sadece onaylanmamış kritik alarm yanıp söner).
+- Pazarlama sitesi ölçüleri: 20 px üstü yazı, 32 px üstü bölüm boşluğu, büyük kart iç boşlukları.
 - Metni kısaltıp anlamı kaybettirmek ("Err", "Rej"): hata ve sebep tam yazılır.
 
 ## 9. Kabul kontrol listesi (her arayüz değişikliğinde)
 
-- [ ] Normal durumda ekranda yeşil/kırmızı/turuncu sadece durum noktalarında mı?
+- [ ] Normal durumda ekranda yeşil/kırmızı/turuncu sadece durum noktalarında ve rozetlerde mi?
+- [ ] `--brand-lime` en fazla bir yerde mi (aktif operasyon etiketi)?
+- [ ] Her panelde en fazla bir birincil (dolgulu) buton mu var?
 - [ ] Bayat veri soluk ve "son veri" yaşıyla mı gösteriliyor?
 - [ ] Pasif her kontrol sebebini söylüyor mu?
 - [ ] Tehlikeli her eylem açık metinli onay istiyor mu?
 - [ ] 1366×768 ekranda harita en az %70 görünür mü?
 - [ ] Koyu ve açık temada tüm metinler okunur kontrastta mı (en az 4.5:1)?
 - [ ] Sayılar mono ve tabular mı, birimler yanında mı?
+- [ ] Buton ve etiketler büyük harf mi, Türkçe "İ" doğru mu?
 - [ ] Konsolda hata yok mu?

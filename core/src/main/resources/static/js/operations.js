@@ -1,0 +1,773 @@
+'use strict';
+
+/*
+ * Operations on the map page, used by map.js through window.OtonomOperations.attach(paneEl, hooks).
+ *
+ * The "Operasyonlar" drawer lists the operations (GET /api/operations, /topic/operations), filtered by
+ * status. Choosing one shows its drones, the buttons of its life cycle and its event log
+ * (GET /api/operations/{id}/events, followed live); "Yeni operasyon" and "Düzenle" (PLANNED only) open
+ * the form instead. Every life cycle button asks for a confirmation below the buttons; what the change
+ * did for each drone is shown in a toast, and the core writes it into the log.
+ *
+ * The top bar shows the ACTIVE operation started last with its running time. An operation's drones and
+ * missions are stored one request at a time; when one fails, the form knows what was stored, so saving
+ * again goes on from there.
+ *
+ * The decisions and texts are in operation-logic.js. The messages of /topic/operations are described in
+ * docs/contracts/operation-events-v1.md.
+ */
+window.OtonomOperations = (() => {
+	const Logic = window.OtonomOperationLogic;
+	const Layout = window.OtonomLayout;
+	const Commands = window.OtonomCommands;
+	const NAME_MAX_LENGTH = 100;
+	const OBJECTIVE_MAX_LENGTH = 500;
+	const EVENT_LIMIT = 200;
+	const BUSY = 'İşlem sürüyor';
+	const ANSWER_FIRST = 'Önce açık onayı yanıtlayın';
+	const NOT_STARTED = 'T+ —';
+
+	/** Rejects with the ProblemDetail's detail as the message. */
+	async function request(url, method = 'GET', body = undefined) {
+		let response;
+		try {
+			response = await fetch(url, {
+				method,
+				headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+				body: body === undefined ? undefined : JSON.stringify(body),
+			});
+		} catch {
+			throw new Error('Sunucuya ulaşılamadı');
+		}
+		if (response.status === 204) {
+			return null;
+		}
+		let answer = null;
+		try {
+			answer = await response.json();
+		} catch {
+			// No JSON body; the HTTP status says enough.
+		}
+		if (!response.ok) {
+			throw new Error(answer?.detail ?? `HTTP ${response.status}`);
+		}
+		return answer;
+	}
+
+	function element(tag, className, text) {
+		const el = document.createElement(tag);
+		el.className = className;
+		if (text !== undefined) {
+			el.textContent = text;
+		}
+		return el;
+	}
+
+	/** Turns a control off with its reason as the tooltip, or on again (reason null). */
+	function setBlocked(control, reason) {
+		control.disabled = reason !== null;
+		control.title = reason ?? '';
+	}
+
+	const MARKUP = `
+		<div class="operation-toolbar">
+			<select class="operation-filter" aria-label="Duruma göre filtre">
+				<option value="">Tüm durumlar</option>
+				${Object.entries(Logic.STATUS_LABELS)
+					.map(([status, text]) => `<option value="${status}">${text}</option>`).join('')}
+			</select>
+			<button type="button" class="operation-new">Yeni operasyon</button>
+		</div>
+		<ul class="operation-list"></ul>
+		<div class="operation-detail" hidden>
+			<div class="operation-head">
+				<h3 class="operation-name"></h3>
+				<span class="pill operation-status"></span>
+				<span class="operation-elapsed num"></span>
+			</div>
+			<p class="operation-objective"></p>
+			<ul class="operation-drones"></ul>
+			<div class="operation-buttons">
+				${Object.entries(Logic.ACTIONS)
+					.map(([action, { button }]) => `<button type="button" data-action="${action}">${button}</button>`).join('')}
+				<button type="button" class="operation-edit">Düzenle</button>
+			</div>
+			<div class="operation-confirm" hidden>
+				<div class="text"></div>
+				<label class="control-row switch operation-return">
+					<span>Tüm İHA'ları eve döndür</span>
+					<input type="checkbox" role="switch">
+					<span class="switch-track" aria-hidden="true"></span>
+				</label>
+				<div class="confirm-actions">
+					<button type="button" class="confirm-yes"></button>
+					<button type="button" class="confirm-no">Vazgeç</button>
+				</div>
+			</div>
+			<div class="mission-error operation-error" role="alert" hidden></div>
+			<h4 class="pane-group-title">Olay günlüğü</h4>
+			<ul class="operation-events"></ul>
+		</div>
+		<form class="operation-form" novalidate hidden>
+			<h3 class="operation-name operation-form-title"></h3>
+			<label class="operation-field"><span class="label">Ad</span>
+				<input type="text" class="operation-form-name" maxlength="${NAME_MAX_LENGTH}"></label>
+			<label class="operation-field"><span class="label">Amaç</span>
+				<input type="text" class="operation-form-objective" maxlength="${OBJECTIVE_MAX_LENGTH}"
+					placeholder="İsteğe bağlı"></label>
+			<span class="label">İHA'lar ve görevleri</span>
+			<ul class="operation-members"></ul>
+			<div class="operation-add">
+				<select aria-label="Eklenecek İHA"></select>
+				<button type="button">İHA ekle</button>
+			</div>
+			<div class="operation-form-actions">
+				<button type="submit" class="primary">Kaydet</button>
+				<button type="button" class="operation-form-cancel">Vazgeç</button>
+			</div>
+			<div class="mission-reason operation-save-reason" hidden></div>
+			<div class="operation-confirm operation-discard" hidden>
+				<div class="text">Kaydedilmemiş değişiklikler silinecek.</div>
+				<div class="confirm-actions">
+					<button type="button" class="confirm-yes">Değişiklikleri sil</button>
+					<button type="button" class="confirm-no">Düzenlemeye dön</button>
+				</div>
+			</div>
+			<div class="mission-error operation-form-error" role="alert" hidden></div>
+		</form>`;
+
+	/**
+	 * hooks.drones(): [{ droneId, label, online }]; hooks.droneColor(id), hooks.droneLabel(id).
+	 * hooks.missions(): the stored missions (MissionDto).
+	 * hooks.onChanged(): after the operations changed, for the selected drone's card.
+	 * hooks.onResult({ operationId, title, status, lines, rejected }): what a change did for each drone, for a toast.
+	 */
+	function attach(paneEl, hooks) {
+		/** id -> OperationDto */
+		const operations = new Map();
+		let selectedId = null;
+		let events = [];
+		let eventsError = null;
+		/** The open confirm box: { id, action }, or null. */
+		let confirm = null;
+		let busy = false;
+		let error = null;
+		/** The open form (see openForm), or null. */
+		let form = null;
+		let loadId = 0;
+		/** Messages received while the list is loading; applied after it, so none is lost. */
+		let pendingMessages = null;
+
+		paneEl.innerHTML = MARKUP;
+		const $ = (selector) => paneEl.querySelector(selector);
+		const filterEl = $('.operation-filter');
+		const listEl = $('.operation-list');
+		const detailEl = $('.operation-detail');
+		const detailNameEl = detailEl.querySelector('.operation-name');
+		const detailElapsedEl = $('.operation-elapsed');
+		const objectiveTextEl = $('.operation-objective');
+		const dronesEl = $('.operation-drones');
+		const actionButtons = [...detailEl.querySelectorAll('[data-action]')];
+		const editEl = $('.operation-edit');
+		const confirmEl = detailEl.querySelector('.operation-confirm');
+		const confirmYesEl = confirmEl.querySelector('.confirm-yes');
+		const confirmNoEl = confirmEl.querySelector('.confirm-no');
+		const returnRowEl = $('.operation-return');
+		const returnEl = returnRowEl.querySelector('input');
+		const errorEl = $('.operation-error');
+		const eventsEl = $('.operation-events');
+		const formEl = $('.operation-form');
+		const formTitleEl = $('.operation-form-title');
+		const nameEl = $('.operation-form-name');
+		const objectiveEl = $('.operation-form-objective');
+		const membersEl = $('.operation-members');
+		const addSelectEl = $('.operation-add select');
+		const addEl = $('.operation-add button');
+		const saveEl = formEl.querySelector('[type="submit"]');
+		const cancelEl = $('.operation-form-cancel');
+		const saveReasonEl = $('.operation-save-reason');
+		const discardEl = $('.operation-discard');
+		const formErrorEl = $('.operation-form-error');
+		const topbarEl = document.querySelector('.topbar-operation');
+		const topbarNameEl = topbarEl.querySelector('.operation-title');
+		const topbarElapsedEl = topbarEl.querySelector('.num');
+
+		filterEl.addEventListener('change', renderList);
+		$('.operation-new').addEventListener('click', () => leaveForm(() => openForm(null)));
+		editEl.addEventListener('click', () => openForm(operations.get(selectedId)));
+		actionButtons.forEach((button) => button.addEventListener('click', () => ask(button.dataset.action)));
+		confirmYesEl.addEventListener('click', carryOut);
+		confirmNoEl.addEventListener('click', cancelConfirm);
+		formEl.addEventListener('submit', (event) => {
+			event.preventDefault();
+			save();
+		});
+		nameEl.addEventListener('input', renderForm);
+		addEl.addEventListener('click', addMember);
+		cancelEl.addEventListener('click', () => leaveForm(() => {}));
+		discardEl.querySelector('.confirm-yes').addEventListener('click', () => {
+			const next = form.discarding;
+			closeForm();
+			next();
+		});
+		discardEl.querySelector('.confirm-no').addEventListener('click', keepForm);
+
+		// --- Data ------------------------------------------------------------------------
+
+		/** Replaces the list with the server's; the newest of overlapping loads counts. */
+		async function load() {
+			const id = ++loadId;
+			pendingMessages ??= [];
+			let list = null;
+			try {
+				list = await request('/api/operations');
+			} catch (e) {
+				console.error('Operasyonlar alınamadı:', e);
+			}
+			if (id !== loadId) {
+				return;
+			}
+			if (list) {
+				operations.clear();
+				list.forEach((operation) => operations.set(operation.id, operation));
+			}
+			const messages = pendingMessages;
+			pendingMessages = null;
+			messages.forEach(apply);
+			changed();
+			if (selectedId !== null) {
+				loadEvents();
+			}
+		}
+
+		async function loadEvents() {
+			const id = selectedId;
+			let list = [];
+			let failure = null;
+			try {
+				list = await request(`/api/operations/${id}/events?limit=${EVENT_LIMIT}`);
+			} catch (e) {
+				failure = `Olay günlüğü alınamadı: ${e.message}`;
+			}
+			if (id === selectedId) {
+				// Merged: events may have arrived on the topic meanwhile.
+				events = Logic.mergeEvents(events, list, EVENT_LIMIT);
+				eventsError = failure;
+				renderEvents();
+			}
+		}
+
+		/** A message of /topic/operations: { operation }, { deletedId } or { event }; others are ignored. */
+		function handleMessage(message) {
+			if (message.event) {
+				if (message.event.operationId === selectedId) {
+					events = Logic.mergeEvents(events, [message.event], EVENT_LIMIT);
+					renderEvents();
+				}
+			} else if (pendingMessages) {
+				pendingMessages.push(message);
+			} else {
+				apply(message);
+				changed();
+			}
+		}
+
+		function apply(message) {
+			if (message.operation) {
+				store(message.operation);
+			} else if (message.deletedId != null) {
+				operations.delete(message.deletedId);
+			}
+		}
+
+		/** The answer of a request and the topic's message may cross: an older state never replaces a newer one. */
+		function store(operation) {
+			const known = operations.get(operation.id);
+			if (!known || Date.parse(operation.updatedAt) >= Date.parse(known.updatedAt)) {
+				operations.set(operation.id, operation);
+			}
+		}
+
+		function changed() {
+			if (selectedId !== null && !operations.has(selectedId)) {
+				selectedId = null;
+				confirm = null;
+				error = null;
+			}
+			// Somebody else changed it meanwhile; a request under way brings its own answer.
+			if (confirm && !busy && blockReason(confirm.action, operations.get(confirm.id)) !== null) {
+				confirm = null;
+			}
+			render();
+			hooks.onChanged();
+		}
+
+		/** The missions changed: their names, and the drones whose mission was deleted (the topic does not tell). */
+		function missionsChanged() {
+			const known = new Set(hooks.missions().map((m) => m.id));
+			const isOrphan = (drone) => drone.missionId != null && !known.has(drone.missionId);
+			if ([...operations.values()].some((o) => o.drones.some(isOrphan))) {
+				load();
+			}
+			const orphans = form?.members.filter(isOrphan) ?? [];
+			if (orphans.length > 0) {
+				orphans.forEach((member) => {
+					member.missionId = null;
+				});
+				form.error = `Görevi silindiği için yedek yapıldı: ${
+					orphans.map((m) => hooks.droneLabel(m.droneId)).join(', ')}`;
+			}
+			render();
+		}
+
+		// --- List and detail -----------------------------------------------------------------
+
+		function render() {
+			renderList();
+			renderDetail();
+			if (form) {
+				renderMembers();
+				renderForm();
+			}
+		}
+
+		function renderList() {
+			const focusedId = document.activeElement?.closest?.('.operation-row')?.dataset.id;
+			const shown = Logic.sorted(operations.values())
+				.filter((o) => filterEl.value === '' || o.status === filterEl.value);
+			listEl.replaceChildren(...(shown.length > 0 ? shown.map(listItem) : [element('li', 'empty',
+				operations.size === 0 ? 'Kayıtlı operasyon yok' : 'Bu durumda operasyon yok')]));
+			if (focusedId) {
+				listEl.querySelector(`[data-id="${focusedId}"]`)?.focus({ preventScroll: true });
+			}
+			tick();
+		}
+
+		function listItem(operation) {
+			const selected = operation.id === selectedId && !form;
+			const row = element('button', `operation-row${selected ? ' selected' : ''}`);
+			row.type = 'button';
+			row.dataset.id = operation.id;
+			row.setAttribute('aria-pressed', String(selected));
+			const name = element('span', 'name', operation.name);
+			name.title = operation.name;
+			const count = element('span', 'count');
+			count.append(element('span', 'num', operation.drones.length), element('span', 'unit', 'İHA'));
+			row.append(name, statusPill(operation.status), count, element('span', 'elapsed num'));
+			row.addEventListener('click', () => leaveForm(() => select(operation.id === selectedId ? null : operation.id)));
+			const item = document.createElement('li');
+			item.append(row);
+			return item;
+		}
+
+		function statusPill(status) {
+			return element('span', `pill operation-status status-${status.toLowerCase()}`,
+				Logic.STATUS_LABELS[status] ?? status);
+		}
+
+		/** @param id null: none */
+		function select(id) {
+			selectedId = id;
+			confirm = null;
+			error = null;
+			events = [];
+			eventsError = null;
+			render();
+			if (id !== null) {
+				loadEvents();
+				detailEl.scrollIntoView({ block: 'nearest' });
+			}
+		}
+
+		function blockReason(action, operation) {
+			return Logic.blockReason(action, operation, [...operations.values()]);
+		}
+
+		function renderDetail() {
+			const operation = operations.get(selectedId);
+			detailEl.hidden = !operation || form !== null;
+			if (!operation) {
+				return;
+			}
+			detailNameEl.textContent = operation.name;
+			detailEl.querySelector('.operation-status').replaceWith(statusPill(operation.status));
+			objectiveTextEl.textContent = operation.objective ?? '';
+			objectiveTextEl.hidden = !operation.objective;
+			dronesEl.replaceChildren(...(operation.drones.length === 0 ? [element('li', 'empty', 'Operasyonda İHA yok')]
+				: operation.drones.map((drone) => {
+					const item = document.createElement('li');
+					item.append(swatch(drone.droneId), element('span', 'name', hooks.droneLabel(drone.droneId)),
+						element('span', 'mission', drone.missionId == null ? 'Yedek (görevsiz)' : missionName(drone.missionId)));
+					return item;
+				})));
+
+			const locked = busy ? BUSY : (confirm ? ANSWER_FIRST : null);
+			actionButtons.forEach((button) => {
+				setBlocked(button, locked ?? blockReason(button.dataset.action, operation));
+			});
+			setBlocked(editEl, locked ?? blockReason('EDIT', operation));
+
+			confirmEl.hidden = !confirm;
+			if (confirm) {
+				confirmEl.querySelector('.text').textContent = Logic.confirmText(confirm.action, operation);
+				confirmYesEl.textContent = Logic.ACTIONS[confirm.action].confirm;
+				[confirmYesEl, confirmNoEl, returnEl].forEach((control) => setBlocked(control, busy ? BUSY : null));
+				returnRowEl.hidden = confirm.action !== 'COMPLETE';
+			}
+			errorEl.textContent = error ?? '';
+			errorEl.hidden = !error;
+			renderEvents();
+		}
+
+		function missionName(missionId) {
+			return hooks.missions().find((m) => m.id === missionId)?.name ?? `Görev ${missionId}`;
+		}
+
+		function swatch(droneId) {
+			const el = element('span', 'swatch');
+			el.style.background = hooks.droneColor(droneId);
+			return el;
+		}
+
+		function renderEvents() {
+			const note = eventsError ?? (events.length === 0 ? 'Henüz olay yok' : null);
+			eventsEl.replaceChildren(...(note ? [element('li', 'empty', note)] : []), ...events.map((event) => {
+				const at = new Date(event.at);
+				const time = element('time', 'num', timeText(at));
+				time.dateTime = event.at;
+				time.title = `${at.toLocaleString('tr-TR')} (yerel saat)`;
+				const item = document.createElement('li');
+				item.append(time, element('span', 'summary', event.summary));
+				return item;
+			}));
+		}
+
+		/** Local time as in the top bar; an event of another day carries its date. */
+		function timeText(at) {
+			const time = at.toLocaleTimeString('tr-TR', { hour12: false });
+			return at.toDateString() === new Date().toDateString() ? time
+				: `${at.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' })} ${time}`;
+		}
+
+		/** The running times, every second; nothing else is touched. */
+		function tick() {
+			const now = Date.now();
+			const elapsed = (operation) => Logic.elapsedText(operation, now) ?? NOT_STARTED;
+			listEl.querySelectorAll('.operation-row').forEach((row) => {
+				row.querySelector('.elapsed').textContent = elapsed(operations.get(Number(row.dataset.id)));
+			});
+			if (operations.has(selectedId)) {
+				detailElapsedEl.textContent = elapsed(operations.get(selectedId));
+			}
+
+			const active = Logic.activeOperations([...operations.values()]);
+			topbarEl.hidden = active.length === 0;
+			if (active.length > 0) {
+				topbarNameEl.textContent = active[0].name.toLocaleUpperCase('tr');
+				topbarElapsedEl.textContent = elapsed(active[0]) + (active.length > 1 ? ` +${active.length - 1}` : '');
+				topbarEl.title = active.map((o) => `${o.name} · ${elapsed(o)}`).join('\n');
+			}
+		}
+
+		// --- Life cycle ------------------------------------------------------------------------
+
+		function ask(action) {
+			confirm = { id: selectedId, action };
+			error = null;
+			returnEl.checked = false;
+			renderDetail();
+			confirmEl.scrollIntoView({ block: 'nearest' });
+			confirmYesEl.focus();
+		}
+
+		function cancelConfirm() {
+			if (busy) {
+				return;
+			}
+			const { action } = confirm;
+			confirm = null;
+			renderDetail();
+			actionButtons.find((button) => button.dataset.action === action).focus();
+		}
+
+		async function carryOut() {
+			if (busy) {
+				return;
+			}
+			const { id, action } = confirm;
+			const { path, done } = Logic.ACTIONS[action];
+			busy = true;
+			renderDetail();
+			try {
+				const change = await request(`/api/operations/${id}/${path}`, 'POST',
+					action === 'COMPLETE' ? { returnHome: returnEl.checked } : undefined);
+				store(change.operation);
+				hooks.onResult({
+					operationId: id,
+					title: change.operation.name,
+					status: done,
+					lines: Logic.resultLines(change.results, (type) => Commands.TYPE_LABELS[type] ?? type),
+					rejected: Logic.hasRejection(change.results),
+				});
+			} catch (e) {
+				if (selectedId === id && !form) {
+					error = e.message;
+				} else {
+					hooks.onResult({ operationId: id, title: operations.get(id)?.name ?? 'Operasyon',
+						status: 'Gönderilemedi', lines: [e.message], rejected: true });
+				}
+			} finally {
+				busy = false;
+				// Another operation may have been chosen meanwhile, with a confirm box of its own.
+				if (confirm?.id === id) {
+					confirm = null;
+				}
+				changed();
+			}
+		}
+
+		// --- Form ------------------------------------------------------------------------------
+
+		/** operation: a PLANNED one to edit, or null for a new one. */
+		function openForm(operation) {
+			confirm = null;
+			const drones = (operation?.drones ?? []).map(({ droneId, missionId }) => ({ droneId, missionId }));
+			form = {
+				id: operation?.id ?? null,
+				/** The fields and drones this form knows to be stored; save() sends the difference to them. */
+				storedFields: { name: operation?.name ?? '', objective: operation?.objective ?? '' },
+				stored: drones,
+				/** The drones as chosen in the form. */
+				members: drones.map((drone) => ({ ...drone })),
+				busy: false,
+				error: null,
+				/** What comes next once the operator agrees to lose the changes; the question is open while set. */
+				discarding: null,
+			};
+			nameEl.value = form.storedFields.name;
+			objectiveEl.value = form.storedFields.objective;
+			formEl.hidden = false;
+			render();
+			formEl.scrollIntoView({ block: 'nearest' });
+			nameEl.focus();
+		}
+
+		function closeForm() {
+			form = null;
+			formEl.hidden = true;
+			render();
+		}
+
+		function fields() {
+			return { name: nameEl.value.trim(), objective: objectiveEl.value.trim() };
+		}
+
+		function fieldsChanged() {
+			const { name, objective } = fields();
+			return name !== form.storedFields.name || objective !== form.storedFields.objective;
+		}
+
+		function isDirty() {
+			const { remove, add } = Logic.memberChanges(form.stored, form.members);
+			return fieldsChanged() || remove.length > 0 || add.length > 0;
+		}
+
+		/** Closes the form, if one is open, and goes on; asks first when that loses changes. */
+		function leaveForm(next) {
+			if (form?.busy) {
+				return;
+			}
+			if (form && isDirty()) {
+				form.discarding = next;
+				renderForm();
+				discardEl.scrollIntoView({ block: 'nearest' });
+				discardEl.querySelector('.confirm-yes').focus();
+				return;
+			}
+			if (form) {
+				closeForm();
+			}
+			next();
+		}
+
+		function keepForm() {
+			form.discarding = null;
+			renderForm();
+			nameEl.focus();
+		}
+
+		function addMember() {
+			const droneId = Number(addSelectEl.value);
+			form.members.push({ droneId, missionId: null });
+			form.members.sort((a, b) => a.droneId - b.droneId);
+			renderMembers();
+			renderForm();
+			membersEl.querySelector(`[data-drone-id="${droneId}"] select`).focus();
+		}
+
+		function renderMembers() {
+			const signature = JSON.stringify([form.members, form.busy, hooks.missions().map((m) => [m.id, m.name])]);
+			if (membersEl.dataset.signature === signature) {
+				// An unrelated update must not close an open select.
+				return;
+			}
+			membersEl.dataset.signature = signature;
+			membersEl.replaceChildren(...(form.members.length > 0 ? form.members.map(memberItem)
+				: [element('li', 'empty', 'Henüz İHA eklenmedi')]));
+		}
+
+		function memberItem(member) {
+			const label = hooks.droneLabel(member.droneId);
+			const missionEl = document.createElement('select');
+			missionEl.setAttribute('aria-label', `${label} görevi`);
+			missionEl.append(new Option('Yedek (görevsiz)', ''),
+				...hooks.missions().map((m) => new Option(m.name, String(m.id))));
+			missionEl.value = member.missionId == null ? '' : String(member.missionId);
+			setBlocked(missionEl, form.busy ? BUSY : null);
+			missionEl.addEventListener('change', () => {
+				member.missionId = missionEl.value === '' ? null : Number(missionEl.value);
+			});
+			const removeEl = element('button', 'row-icon');
+			removeEl.type = 'button';
+			removeEl.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-close"/></svg>';
+			removeEl.setAttribute('aria-label', `${label} çıkar`);
+			setBlocked(removeEl, form.busy ? BUSY : null);
+			removeEl.addEventListener('click', () => {
+				form.members = form.members.filter((m) => m !== member);
+				renderMembers();
+				renderForm();
+				addSelectEl.focus();
+			});
+			const item = document.createElement('li');
+			item.dataset.droneId = member.droneId;
+			item.append(swatch(member.droneId), element('span', 'name', label), missionEl, removeEl);
+			return item;
+		}
+
+		/** Everything of the form but its drones, whose selects renderMembers() keeps in place. */
+		function renderForm() {
+			formTitleEl.textContent = form.id === null ? 'Yeni operasyon' : 'Operasyonu düzenle';
+			const candidates = hooks.drones().filter((d) => !form.members.some((m) => m.droneId === d.droneId))
+				.sort((a, b) => a.droneId - b.droneId);
+			const signature = candidates.map((d) => `${d.droneId}:${d.online}`).join() || 'none';
+			if (addSelectEl.dataset.signature !== signature) {
+				const chosen = addSelectEl.value;
+				addSelectEl.replaceChildren(...(candidates.length === 0 ? [new Option('Eklenecek İHA yok', '')]
+					: candidates.map((d) => new Option(d.online ? d.label : `${d.label} (çevrimdışı)`, String(d.droneId)))));
+				addSelectEl.dataset.signature = signature;
+				if (candidates.some((d) => String(d.droneId) === chosen)) {
+					addSelectEl.value = chosen;
+				}
+			}
+			const locked = form.busy ? BUSY : (form.discarding ? ANSWER_FIRST : null);
+			const noCandidate = candidates.length > 0 ? null
+				: (hooks.drones().length === 0 ? 'Henüz veri gönderen İHA yok' : "Bütün İHA'lar eklendi");
+			setBlocked(addEl, locked ?? noCandidate);
+			setBlocked(addSelectEl, locked ?? noCandidate);
+
+			const reason = saveBlockReason();
+			setBlocked(saveEl, locked ?? reason);
+			saveReasonEl.textContent = reason ?? '';
+			saveReasonEl.hidden = locked !== null || reason === null;
+			setBlocked(cancelEl, locked);
+			setBlocked(nameEl, form.busy ? BUSY : null);
+			setBlocked(objectiveEl, form.busy ? BUSY : null);
+			discardEl.hidden = form.discarding === null;
+			formErrorEl.textContent = form.error ?? '';
+			formErrorEl.hidden = !form.error;
+		}
+
+		function saveBlockReason() {
+			if (form.id !== null) {
+				const operation = operations.get(form.id);
+				const reason = operation ? blockReason('EDIT', operation) : 'Operasyon silinmiş';
+				if (reason) {
+					return reason;
+				}
+			}
+			return fields().name === '' ? 'Operasyon adı boş olamaz' : null;
+		}
+
+		async function save() {
+			if (form.busy || form.discarding || saveBlockReason() !== null) {
+				return;
+			}
+			const { name, objective } = fields();
+			const body = { name, objective: objective === '' ? null : objective };
+			form.busy = true;
+			form.error = null;
+			renderMembers();
+			renderForm();
+			try {
+				if (form.id === null) {
+					const created = await request('/api/operations', 'POST', body);
+					form.id = created.id;
+					store(created);
+				} else if (fieldsChanged()) {
+					store(await request(`/api/operations/${form.id}`, 'PUT', body));
+				}
+				form.storedFields = { name, objective };
+				// form.stored follows each step, so that saving again after an error goes on from there.
+				const { remove, add } = Logic.memberChanges(form.stored, form.members);
+				for (const droneId of remove) {
+					await request(`/api/operations/${form.id}/drones/${droneId}`, 'DELETE');
+					form.stored = form.stored.filter((d) => d.droneId !== droneId);
+				}
+				for (const drone of add) {
+					const change = await request(`/api/operations/${form.id}/drones`, 'POST', drone);
+					form.stored = [...form.stored, drone];
+					store(change.operation);
+				}
+				const savedId = form.id;
+				closeForm();
+				select(savedId);
+				// A removal is answered without the operation; the topic brings it, the list makes sure.
+				load();
+			} catch (e) {
+				form.busy = false;
+				form.error = e.message;
+				changed();
+			}
+		}
+
+		// --- Keys --------------------------------------------------------------------------------
+
+		/** True while Esc belongs to this drawer: it ends the confirm box or the form, not the drawer. */
+		function ownsEscape() {
+			return Layout.current() === 'operations' && (confirm !== null || form !== null);
+		}
+
+		document.addEventListener('keydown', (event) => {
+			if (event.key !== 'Escape' || !ownsEscape()) {
+				return;
+			}
+			if (confirm) {
+				cancelConfirm();
+			} else if (form.discarding) {
+				keepForm();
+			} else {
+				leaveForm(() => {});
+			}
+		});
+
+		setInterval(tick, 1000);
+		render();
+
+		return {
+			load,
+			handleMessage,
+			missionsChanged,
+			ownsEscape,
+			/** The drone list or the drones' link changed: refresh the form's choices. */
+			refreshDrones: () => {
+				if (form) {
+					renderForm();
+				}
+			},
+			/** The ACTIVE or PAUSED operation the drone is in, or null. */
+			operationOf: (droneId) => Logic.runningOperationOf(droneId, [...operations.values()]),
+		};
+	}
+
+	return { attach };
+})();
