@@ -1,0 +1,20 @@
+package com.otonomc3.core.operation.dto;
+
+import java.time.Instant;
+
+import com.otonomc3.core.operation.service.OperationEventType;
+import io.swagger.v3.oas.annotations.media.Schema;
+
+/** One line of an operation's log. */
+@Schema(description = "Operasyon günlüğündeki bir olay")
+public record OperationEventDto(
+		@Schema(description = "Olayın kimliği", example = "42") Long id,
+		@Schema(description = "Operasyonun kimliği", example = "1") Long operationId,
+		@Schema(description = "Olayın core tarafından kaydedildiği an") Instant at,
+		@Schema(description = "STATUS_CHANGED (durum değişti), DRONE_JOINED (İHA eklendi), DRONE_LEFT (İHA çıkarıldı), "
+				+ "COMMAND (komut verildi), COMMAND_RESULT (komutun sonucu; refId yoksa komut gönderilmeyen İHA'nın "
+				+ "sebebi), ALARM, NOTE (not)", example = "COMMAND_RESULT") OperationEventType type,
+		@Schema(description = "İHA'nın kimliği; olay operasyonun bütünüyle ilgiliyse null", example = "2") Integer droneId,
+		@Schema(description = "Komutun UUID'si ya da alarmın kimliği; yoksa null") String refId,
+		@Schema(description = "Tek satır Türkçe açıklama", example = "IHA-2: Eve dön kabul edildi") String summary) {
+}

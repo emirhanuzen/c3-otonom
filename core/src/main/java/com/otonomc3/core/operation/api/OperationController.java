@@ -7,8 +7,10 @@ import com.otonomc3.core.operation.dto.OperationChangeDto;
 import com.otonomc3.core.operation.dto.OperationCompleteRequestDto;
 import com.otonomc3.core.operation.dto.OperationDroneRequestDto;
 import com.otonomc3.core.operation.dto.OperationDto;
+import com.otonomc3.core.operation.dto.OperationEventDto;
 import com.otonomc3.core.operation.dto.OperationRequestDto;
 import com.otonomc3.core.operation.service.OperationCommandService;
+import com.otonomc3.core.operation.service.OperationEventService;
 import com.otonomc3.core.operation.service.OperationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -33,7 +35,8 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Operasyonlar",
 		description = "Adı, amacı ve yaşam döngüsü olan operasyonlar: PLANNED, ACTIVE, PAUSED, COMPLETED, ABORTED. "
 				+ "Geçişler operasyondaki İHA'lara komut gönderir; cevap her İHA'nın sonucunu içerir. Yerdeki, inen ya da "
-				+ "eve dönen İHA'lar atlanır; bir İHA'nın reddi diğerlerini durdurmaz.")
+				+ "eve dönen İHA'lar atlanır; bir İHA'nın reddi diğerlerini durdurmaz. Değişiklikler ve "
+				+ "günlüğe eklenen olaylar /topic/operations kanalına da gönderilir.")
 @RestController
 public class OperationController {
 
@@ -41,10 +44,13 @@ public class OperationController {
 
 	private final OperationService service;
 	private final OperationCommandService commandService;
+	private final OperationEventService eventService;
 
-	public OperationController(OperationService service, OperationCommandService commandService) {
+	public OperationController(OperationService service, OperationCommandService commandService,
+			OperationEventService eventService) {
 		this.service = service;
 		this.commandService = commandService;
+		this.eventService = eventService;
 	}
 
 	@Operation(summary = "Operasyonlar", description = "Kimliğe göre sıralı; istenirse tek bir duruma göre süzülür.")
@@ -68,6 +74,21 @@ public class OperationController {
 	@GetMapping("/api/operations/{id}")
 	public OperationDto find(@PathVariable long id) {
 		return service.find(id);
+	}
+
+	@Operation(summary = "Operasyonun olay günlüğü", description = "Yeniden eskiye: durum değişiklikleri, eklenen ve "
+			+ "çıkarılan İHA'lar, komutlar ve sonuçları, alarmlar ve notlar.")
+	@ApiResponse(responseCode = "200", description = "Olaylar (boş olabilir)",
+			content = @Content(array = @ArraySchema(schema = @Schema(implementation = OperationEventDto.class))))
+	@ApiResponse(responseCode = "400", description = "limit 1 ile 1000 arasında değil",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "404", description = "Bu kimlikte operasyon yok",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@GetMapping("/api/operations/{id}/events")
+	public List<OperationEventDto> findEvents(@PathVariable long id,
+			@Parameter(description = "En fazla olay sayısı (1-1000); verilmezse 200", example = "200")
+			@RequestParam(required = false) Integer limit) {
+		return eventService.find(id, limit);
 	}
 
 	@Operation(summary = "Operasyon oluştur", description = "Operasyon PLANNED durumunda oluşur.")

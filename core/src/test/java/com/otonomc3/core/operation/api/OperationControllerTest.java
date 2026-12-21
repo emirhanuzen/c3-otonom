@@ -25,6 +25,7 @@ import com.otonomc3.core.operation.dto.OperationDroneDto;
 import com.otonomc3.core.operation.dto.OperationDroneRequestDto;
 import com.otonomc3.core.operation.dto.OperationDroneResultDto;
 import com.otonomc3.core.operation.dto.OperationDto;
+import com.otonomc3.core.operation.dto.OperationEventDto;
 import com.otonomc3.core.operation.dto.OperationRequestDto;
 import com.otonomc3.core.operation.service.DroneAlreadyInOperationException;
 import com.otonomc3.core.operation.service.DroneBusyException;
@@ -32,6 +33,8 @@ import com.otonomc3.core.operation.service.InvalidOperationQueryException;
 import com.otonomc3.core.operation.service.OperationAction;
 import com.otonomc3.core.operation.service.OperationCommandService;
 import com.otonomc3.core.operation.service.OperationDroneNotFoundException;
+import com.otonomc3.core.operation.service.OperationEventService;
+import com.otonomc3.core.operation.service.OperationEventType;
 import com.otonomc3.core.operation.service.OperationNotFoundException;
 import com.otonomc3.core.operation.service.OperationService;
 import com.otonomc3.core.operation.service.OperationStateException;
@@ -61,6 +64,46 @@ class OperationControllerTest {
 
 	@MockitoBean
 	private OperationCommandService commandService;
+
+	@MockitoBean
+	private OperationEventService eventService;
+
+	@Test
+	void eventsAreListedAsTheServiceOrdersThem() throws Exception {
+		when(eventService.find(3, 2)).thenReturn(List.of(
+				new OperationEventDto(9L, 3L, T0, OperationEventType.COMMAND_RESULT, 2, "ref", "IHA-2: Eve dön kabul edildi"),
+				new OperationEventDto(8L, 3L, T0, OperationEventType.STATUS_CHANGED, null, null, "Operasyon başlatıldı")));
+
+		mvc.perform(get("/api/operations/3/events").param("limit", "2"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(2))
+				.andExpect(jsonPath("$[0].id").value(9))
+				.andExpect(jsonPath("$[0].operationId").value(3))
+				.andExpect(jsonPath("$[0].at").value("2026-12-21T12:00:00Z"))
+				.andExpect(jsonPath("$[0].type").value("COMMAND_RESULT"))
+				.andExpect(jsonPath("$[0].droneId").value(2))
+				.andExpect(jsonPath("$[0].refId").value("ref"))
+				.andExpect(jsonPath("$[0].summary").value("IHA-2: Eve dön kabul edildi"))
+				.andExpect(jsonPath("$[1].id").value(8));
+	}
+
+	@Test
+	void eventsWithoutALimitLeaveItToTheService() throws Exception {
+		mvc.perform(get("/api/operations/3/events")).andExpect(status().isOk());
+		verify(eventService).find(3, null);
+	}
+
+	@Test
+	void eventsWithABadLimitAre400AndOfAnUnknownOperation404() throws Exception {
+		when(eventService.find(3, 1001)).thenThrow(new InvalidOperationQueryException("limit 1 ile 1000 arasında olmalı"));
+		when(eventService.find(99, null)).thenThrow(new OperationNotFoundException(99));
+
+		mvc.perform(get("/api/operations/3/events").param("limit", "1001"))
+				.andExpect(status().isBadRequest())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+				.andExpect(jsonPath("$.detail").value("limit 1 ile 1000 arasında olmalı"));
+		mvc.perform(get("/api/operations/99/events")).andExpect(status().isNotFound());
+	}
 
 	@Test
 	void listsTheOperationsOfAStatus() throws Exception {

@@ -33,6 +33,15 @@ public interface OperationDroneRepository extends JpaRepository<OperationDroneEn
 	List<Busy> findBusy(@Param("droneIds") Collection<Integer> droneIds, @Param("operationId") long operationId,
 			@Param("statuses") Collection<OperationStatus> statuses);
 
+	/** The operations of one of these statuses the drone is in. */
+	@Query("""
+			SELECT o.id FROM OperationDroneEntity d JOIN OperationEntity o ON o.id = d.operationId
+			WHERE d.droneId = :droneId AND o.status IN :statuses
+			ORDER BY o.id
+			""")
+	List<Long> findOperationIds(@Param("droneId") int droneId,
+			@Param("statuses") Collection<OperationStatus> statuses);
+
 	/**
 	 * Waits for and takes a lock held until the caller's transaction ends, so that only one transaction
 	 * at a time checks and changes which drones are in running operations (the operations' own row locks

@@ -57,6 +57,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 /** Which drone gets which command on each change of an operation. */
 @ExtendWith(MockitoExtension.class)
@@ -88,15 +89,35 @@ class OperationCommandServiceTest {
 	@Mock
 	private DroneLiveStateService liveStateService;
 
+	@Mock
+	private ApplicationEventPublisher eventPublisher;
+
 	private OperationCommandService service;
 
 	@BeforeEach
 	void setUp() {
 		service = new OperationCommandService(operationService, followUps, commandService, commandRepository,
 				launchService, droneMissions, liveStateService, new FlightPhaseResolver(),
-				new DroneReturnCheck(commandRepository));
+				new DroneReturnCheck(commandRepository), eventPublisher);
 		lenient().when(commandService.issue(anyInt(), any(), any(), anyString())).thenAnswer(
 				call -> command(call.getArgument(0), call.getArgument(1), CommandStatus.PENDING));
+	}
+
+	@Test
+	void everyResultIsPublishedAndTheCommandsAreMarkedAsTheOperations() {
+		transition(OperationAction.ABORT, OperationStatus.ABORTED, member(1, MISSION), member(2, MISSION));
+		state(1, airborne("AUTO"));
+		state(2, onGround());
+		when(commandService.issue(eq(1), any(), any(), anyString())).thenAnswer(call -> {
+			assertThat(OperationCommandScope.current()).contains(ID);
+			return command(1, call.getArgument(1), CommandStatus.PENDING);
+		});
+
+		List<OperationDroneResultDto> results = service.abort(ID).results();
+
+		assertThat(results.getFirst().outcome()).isEqualTo(Outcome.SENT);
+		results.forEach(result -> verify(eventPublisher).publishEvent(new OperationDroneResultEvent(ID, result)));
+		assertThat(OperationCommandScope.current()).isEmpty();
 	}
 
 	// --- start ------------------------------------------------------------------------

@@ -148,7 +148,8 @@ public class OperationFollowUpService {
 		if (!ready) {
 			return false;
 		}
-		CommandDto sent = commandService.issue(droneId, followUp.command(), null, followUp.note());
+		CommandDto sent = OperationCommandScope.call(followUp.operationId(),
+				() -> commandService.issue(droneId, followUp.command(), null, followUp.note()));
 		log.info("Operation {}: {} sent to drone {} after its cancelled launch ({})", followUp.operationId(),
 				followUp.command(), droneId, sent.id());
 		if (sent.status() == CommandStatus.FAILED) {

@@ -20,7 +20,9 @@ import com.otonomc3.core.operation.persistence.OperationDroneKey;
 import com.otonomc3.core.operation.persistence.OperationDroneRepository;
 import com.otonomc3.core.operation.persistence.OperationEntity;
 import com.otonomc3.core.operation.persistence.OperationRepository;
+import com.otonomc3.core.operation.service.OperationChangedEvent.Change;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,6 +33,8 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>Every change locks the operation's row first, so of two requests at the same time the second
  * one sees the status the first one left and is refused when that no longer allows it. START and
  * addDrone first take a lock common to all operations, so two operations cannot take one drone at once.
+ *
+ * <p>Every change is published as an {@link OperationChangedEvent}, for listeners after the commit.
  */
 @Slf4j
 @Service
@@ -43,14 +47,16 @@ public class OperationService {
 	private final OperationDroneRepository drones;
 	private final MissionRepository missions;
 	private final OperationMapper mapper;
+	private final ApplicationEventPublisher eventPublisher;
 	private final Clock clock;
 
 	public OperationService(OperationRepository repository, OperationDroneRepository drones, MissionRepository missions,
-			OperationMapper mapper, Clock clock) {
+			OperationMapper mapper, ApplicationEventPublisher eventPublisher, Clock clock) {
 		this.repository = repository;
 		this.drones = drones;
 		this.missions = missions;
 		this.mapper = mapper;
+		this.eventPublisher = eventPublisher;
 		this.clock = clock;
 	}
 
@@ -86,6 +92,7 @@ public class OperationService {
 		apply(entity, request, now);
 		OperationDto created = mapper.toDto(repository.save(entity), List.of());
 		log.info("Operation {} created", created.id());
+		eventPublisher.publishEvent(OperationChangedEvent.of(Change.CREATED, created));
 		return created;
 	}
 
@@ -102,7 +109,9 @@ public class OperationService {
 			throw OperationStateException.edit(id, entity.getStatus());
 		}
 		apply(entity, request, now());
-		return toDto(repository.save(entity));
+		OperationDto edited = toDto(repository.save(entity));
+		eventPublisher.publishEvent(OperationChangedEvent.of(Change.EDITED, edited));
+		return edited;
 	}
 
 	/**
@@ -115,7 +124,9 @@ public class OperationService {
 		if (!OperationRules.isEditable(entity.getStatus())) {
 			throw OperationStateException.delete(id, entity.getStatus());
 		}
+		OperationDto deleted = toDto(entity);
 		repository.delete(entity);
+		eventPublisher.publishEvent(OperationChangedEvent.of(Change.DELETED, deleted));
 		log.info("Operation {} deleted", id);
 	}
 
@@ -151,6 +162,7 @@ public class OperationService {
 		}
 		OperationDto changed = toDto(repository.save(entity));
 		log.info("Operation {}: {} -> {}", id, from, to);
+		eventPublisher.publishEvent(OperationChangedEvent.status(changed, action));
 		return changed;
 	}
 
@@ -187,7 +199,9 @@ public class OperationService {
 		drones.save(drone);
 		entity.setUpdatedAt(now);
 		log.info("Operation {}: drone {} added with mission {}", id, droneId, request.missionId());
-		return toDto(repository.save(entity));
+		OperationDto changed = toDto(repository.save(entity));
+		eventPublisher.publishEvent(OperationChangedEvent.drone(Change.DRONE_JOINED, changed, droneId));
+		return changed;
 	}
 
 	/**
@@ -204,7 +218,9 @@ public class OperationService {
 		drones.delete(drone);
 		entity.setUpdatedAt(now());
 		log.info("Operation {}: drone {} removed", id, droneId);
-		return toDto(repository.save(entity));
+		OperationDto changed = toDto(repository.save(entity));
+		eventPublisher.publishEvent(OperationChangedEvent.drone(Change.DRONE_LEFT, changed, droneId));
+		return changed;
 	}
 
 	private OperationEntity lockForDrones(long id) {

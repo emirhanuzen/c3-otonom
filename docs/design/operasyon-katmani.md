@@ -1,6 +1,6 @@
 # Operasyon Katmanı — Tasarım Belgesi
 
-Durum: Aşama 1 ve 2 tamamlandı (kararlar kabul edildi, bkz. bölüm 9)
+Durum: Aşama 1, 2 ve 3 tamamlandı (kararlar kabul edildi, bkz. bölüm 9)
 Dal: `feat/operasyon-katmani`
 
 ## 1. Amaç
@@ -48,6 +48,13 @@ Operasyon katmanı **güvenlik kurallarını atlamaz**: her komut yine `CommandS
 | drone_id, boş olabilir | |
 | ref_id, boş olabilir | Komut UUID'si veya alarm id'si |
 | summary | Tek satır Türkçe açıklama (ör. "IHA-2: Eve dön kabul edildi") |
+
+**Hangi olay hangi operasyona yazılır:**
+- Operasyonun kendi gönderdiği komut o operasyona yazılır; operasyon o anda bitmiş olsa bile (iptal ve tamamlamadaki RTL'ler, ertelenenler dahil).
+- Komutun sonucu, komutun yazıldığı operasyona yazılır; operasyon bu arada bitmiş olsa bile.
+- Diğer komutlar ve alarmlar, İHA'nın ACTIVE ya da PAUSED operasyonuna yazılır; yoksa yazılmaz.
+
+**Ne yazılmaz:** telemetri; bir alarmın mesajına eklenen notlar ve UYARI'ya düşmesi. Bir alarm için oluşma, KRİTİK'e yükselme, onay ve kapanma birer olaydır; seviyesi inip çıkan alarmın yükselmesi bir kez yazılır. Komut gönderilmeyen İHA'lar (`SKIPPED`, `REJECTED`, `DEFERRED`) sebepleriyle, `refId`'siz `COMMAND_RESULT` olarak yazılır.
 
 ## 4. Durum yaşam döngüsü
 
@@ -97,7 +104,7 @@ Geçersiz geçiş (ör. COMPLETED → ACTIVE) `409 Conflict` döner (`OperationS
 **Servisler:**
 - `OperationService`: CRUD, durum makinesi, kural kontrolleri.
 - `OperationCommandService`: geçişlerde İHA'lara komut dağıtımı (`CommandService` ve `MissionLaunchService`'i kullanır).
-- `OperationEventRecorder`: komut ve alarm olaylarını dinleyip ilgili operasyonun günlüğüne yazar. Bağımlılık yönü: `operation` paketi `command` ve `alarm`'ı bilir, tersi değil. `command` ve `alarm` servisleri birer Spring `ApplicationEvent` yayınlar (yoksa eklenir); recorder `@TransactionalEventListener(AFTER_COMMIT)` ile dinler.
+- `OperationEventRecorder`: komut ve alarm olaylarını dinleyip ilgili operasyonun günlüğüne yazar. Bağımlılık yönü: `operation` paketi `command` ve `alarm`'ı bilir, tersi değil. `command` ve `alarm` servisleri birer Spring `ApplicationEvent` yayınlar (yoksa eklenir); recorder `@TransactionalEventListener(AFTER_COMMIT)` ile dinler. `command` ve `alarm` olayları transaction dışında, kayıttan sonra yayınlandığı için `fallbackExecution` açıktır. Günlük yazılamazsa hata loglanır; komut ve alarm akışı sürer.
 
 **REST:**
 | Yöntem | Yol | Ne yapar |
@@ -112,7 +119,7 @@ Geçersiz geçiş (ör. COMPLETED → ACTIVE) `409 Conflict` döner (`OperationS
 | DELETE | `/api/operations/{id}/drones/{droneId}` | İHA çıkar, 204 döner |
 | GET | `/api/operations/{id}/events?limit=200` | Olay günlüğü, yeniden eskiye |
 
-**WebSocket:** `/topic/operations`; operasyon durumu değişince ve yeni olay yazılınca yayın.
+**WebSocket:** `/topic/operations`; operasyon değişince ve yeni olay yazılınca yayın. Sözleşme: `docs/contracts/operation-events-v1.md`.
 
 **Arayüz (DESIGN.md'ye uygun):**
 - Sol rayda yeni "Operasyonlar" çekmecesi: liste, oluşturma formu (ad, amaç, İHA seç, her İHA için görev seç), durum butonları.
@@ -127,7 +134,7 @@ Her aşama ayrı commit; her biri kendi testleriyle biter.
 
 1. **Veri ve durum makinesi (tamamlandı):** migration, Entity, Repository, Mapper, `OperationService` (CRUD + geçişler, henüz komut yok), REST uç noktaları, `ProblemDetail` hataları. Testler: durum makinesinin tüm geçerli ve geçersiz geçişleri, repository testleri, controller testleri.
 2. **İHA'lar ve görevler (tamamlandı):** `operation_drone`, tek aktif operasyon kuralı, `OperationCommandService` (start/pause/resume/abort komutları). Testler: mock'larla her geçişte doğru komutların doğru İHA'lara gittiği, reddedilen komutun diğerlerini durdurmadığı.
-3. **Olay günlüğü:** `operation_event`, `ApplicationEvent`'ler, `OperationEventRecorder`, events uç noktası, WebSocket yayını. Testler: komut ve alarm olaylarının doğru operasyona yazıldığı; operasyonda olmayan İHA'nın olayı yazılmaz.
+3. **Olay günlüğü (tamamlandı):** `operation_event`, `ApplicationEvent`'ler, `OperationEventRecorder`, events uç noktası, WebSocket yayını. Testler: komut ve alarm olaylarının doğru operasyona yazıldığı; operasyonda olmayan İHA'nın olayı yazılmaz.
 4. **Arayüz:** çekmece, form, onaylar, üst şerit sayacı, İHA kartı, günlük. DESIGN.md kabul listesi.
 5. **SITL uçtan uca test ve belgeler:** 3 İHA'lı operasyon başlat, duraklat, devam ettir, iptal et; README, `docs/contracts`, DESIGN.md güncellemesi.
 

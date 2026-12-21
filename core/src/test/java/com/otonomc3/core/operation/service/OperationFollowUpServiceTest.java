@@ -1,6 +1,7 @@
 package com.otonomc3.core.operation.service;
 
 import static com.otonomc3.core.drone.service.Telemetry.drone;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -66,6 +67,9 @@ class OperationFollowUpServiceTest {
 
 	private OperationFollowUpService service;
 
+	/** The operation the last command was issued for. */
+	private Optional<Long> scope = Optional.empty();
+
 	@BeforeEach
 	void setUp() {
 		service = new OperationFollowUpService(operations, members, commandService, liveStateService,
@@ -73,7 +77,10 @@ class OperationFollowUpServiceTest {
 		lenient().when(clock.instant()).thenReturn(T0);
 		lenient().when(members.existsById(any())).thenReturn(true);
 		lenient().when(commandService.issue(anyInt(), any(), any(), any())).thenAnswer(
-				call -> dto(UUID.randomUUID(), call.getArgument(1), CommandStatus.PENDING));
+				call -> {
+					scope = OperationCommandScope.current();
+					return dto(UUID.randomUUID(), call.getArgument(1), CommandStatus.PENDING);
+				});
 	}
 
 	@Test
@@ -93,6 +100,7 @@ class OperationFollowUpServiceTest {
 		service.tick();
 		service.tick();
 		verifySent(CommandType.LOITER, 1);
+		assertThat(scope).contains(ID);
 	}
 
 	@Test

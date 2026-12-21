@@ -31,6 +31,13 @@ public class AlarmService {
 	public record AlarmRaisedEvent(AlarmDto alarm) {
 	}
 
+	/** An operator acknowledged an alarm (sent after its change is stored and announced). */
+	public record AlarmAcknowledgedEvent(AlarmDto alarm) {
+	}
+
+	/** An alarm's condition went away (sent after its change is stored and announced). */
+	public record AlarmClearedEvent(AlarmDto alarm) {
+	}
 
 	public static final String TOPIC = WebSocketConfig.TOPIC_PREFIX + "/alarms";
 
@@ -84,7 +91,9 @@ public class AlarmService {
 
 	public AlarmDto clear(long alarmId, Instant now) {
 		repository.clear(alarmId, now);
-		return publish(AlarmEventType.CLEARED, load(alarmId));
+		AlarmDto alarm = publish(AlarmEventType.CLEARED, load(alarmId));
+		eventPublisher.publishEvent(new AlarmClearedEvent(alarm));
+		return alarm;
 	}
 
 	/**
@@ -97,7 +106,9 @@ public class AlarmService {
 		if (repository.acknowledge(alarmId, clock.instant()) == 0) {
 			return load(alarmId);
 		}
-		return publish(AlarmEventType.ACKNOWLEDGED, load(alarmId));
+		AlarmDto alarm = publish(AlarmEventType.ACKNOWLEDGED, load(alarmId));
+		eventPublisher.publishEvent(new AlarmAcknowledgedEvent(alarm));
+		return alarm;
 	}
 
 	/** Newest first. */

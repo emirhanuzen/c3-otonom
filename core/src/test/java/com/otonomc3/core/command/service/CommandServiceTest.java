@@ -333,10 +333,22 @@ class CommandServiceTest {
 
 		service.applyResult(result(command.id(), "ACCEPTED", "ok", T0));
 
-		ArgumentCaptor<CommandCompletedEvent> event = ArgumentCaptor.forClass(CommandCompletedEvent.class);
-		verify(eventPublisher).publishEvent(event.capture());
-		assertThat(event.getValue().command().id()).isEqualTo(command.id());
-		assertThat(event.getValue().command().status()).isEqualTo(CommandStatus.ACCEPTED);
+		ArgumentCaptor<Object> events = ArgumentCaptor.forClass(Object.class);
+		verify(eventPublisher, times(2)).publishEvent(events.capture());
+		assertThat(events.getAllValues().get(0)).isEqualTo(new CommandIssuedEvent(command));
+		CommandDto completed = ((CommandCompletedEvent) events.getAllValues().get(1)).command();
+		assertThat(completed.id()).isEqualTo(command.id());
+		assertThat(completed.status()).isEqualTo(CommandStatus.ACCEPTED);
+	}
+
+	@Test
+	void aFailingListenerDoesNotStopTheCommand() throws Exception {
+		doThrow(new IllegalStateException("listener")).when(eventPublisher).publishEvent(any(Object.class));
+
+		CommandDto command = service(false).issue(1, CommandType.RTL, Map.of());
+
+		assertThat(command.status()).isEqualTo(CommandStatus.PENDING);
+		verify(publisher).publish(any());
 	}
 
 	@Test

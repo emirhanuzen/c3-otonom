@@ -74,6 +74,17 @@ class AlarmServiceTest {
 		AlarmEventDto event = (AlarmEventDto) payloadCaptor.getValue();
 		assertThat(event.event()).isEqualTo(AlarmEventType.ACKNOWLEDGED);
 		assertThat(event.alarm().id()).isEqualTo(7L);
+		verify(eventPublisher).publishEvent(new AlarmService.AlarmAcknowledgedEvent(alarm));
+	}
+
+	@Test
+	void clearingAnnouncesTheAlarmToTheApplication() {
+		when(repository.findById(7L)).thenReturn(Optional.of(entity(7L, null)));
+
+		AlarmDto alarm = service.clear(7L, T0);
+
+		verify(repository).clear(7L, T0);
+		verify(eventPublisher).publishEvent(new AlarmService.AlarmClearedEvent(alarm));
 	}
 
 	@Test
@@ -86,6 +97,7 @@ class AlarmServiceTest {
 
 		assertThat(alarm.acknowledgedAt()).isEqualTo(firstAck);
 		verify(messagingTemplate, never()).convertAndSend(anyString(), any(Object.class));
+		verify(eventPublisher, never()).publishEvent(any());
 	}
 
 	@Test

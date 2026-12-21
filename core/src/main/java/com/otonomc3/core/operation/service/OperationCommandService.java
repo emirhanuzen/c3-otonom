@@ -30,6 +30,7 @@ import com.otonomc3.core.operation.dto.OperationDroneRequestDto;
 import com.otonomc3.core.operation.dto.OperationDroneResultDto;
 import com.otonomc3.core.operation.dto.OperationDto;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 /**
@@ -50,6 +51,8 @@ import org.springframework.stereotype.Service;
  * <p>OperationService commits the change in a transaction of its own before anything is sent; nothing
  * here may run inside a transaction. The changes are carried out one at a time, so the commands of a
  * resume never mix with those of the pause before it.
+ *
+ * <p>Each drone's result is published as an {@link OperationDroneResultEvent}, for the operation's log.
  */
 @Slf4j
 @Service
@@ -78,11 +81,13 @@ public class OperationCommandService {
 	private final DroneLiveStateService liveStateService;
 	private final FlightPhaseResolver phaseResolver;
 	private final DroneReturnCheck returnCheck;
+	private final ApplicationEventPublisher eventPublisher;
 
 	OperationCommandService(OperationService operationService, OperationFollowUpService followUps,
 			CommandService commandService, CommandRepository commandRepository, MissionLaunchService launchService,
 			DroneMissionService droneMissions, DroneLiveStateService liveStateService,
-			FlightPhaseResolver phaseResolver, DroneReturnCheck returnCheck) {
+			FlightPhaseResolver phaseResolver, DroneReturnCheck returnCheck,
+			ApplicationEventPublisher eventPublisher) {
 		this.operationService = operationService;
 		this.followUps = followUps;
 		this.commandService = commandService;
@@ -92,6 +97,7 @@ public class OperationCommandService {
 		this.liveStateService = liveStateService;
 		this.phaseResolver = phaseResolver;
 		this.returnCheck = returnCheck;
+		this.eventPublisher = eventPublisher;
 	}
 
 	public synchronized OperationChangeDto start(long id) {
@@ -130,10 +136,13 @@ public class OperationCommandService {
 		OperationDroneDto added = operation.drones().stream()
 				.filter(drone -> drone.droneId().equals(request.droneId())).findFirst().orElseThrow();
 		OperationDroneResultDto result = switch (operation.status()) {
-			case ACTIVE -> guarded(added, this::launch);
+			case ACTIVE -> guarded(operation, added, this::launch);
 			case PAUSED -> OperationDroneResultDto.skipped(added.droneId(), PAUSED);
 			default -> OperationDroneResultDto.skipped(added.droneId(), NOT_STARTED);
 		};
+		if (OperationRules.RUNNING.contains(operation.status())) {
+			eventPublisher.publishEvent(new OperationDroneResultEvent(id, result));
+		}
 		return new OperationChangeDto(operation, List.of(result));
 	}
 
@@ -250,18 +259,20 @@ public class OperationCommandService {
 			Function<OperationDroneDto, OperationDroneResultDto> action) {
 		List<OperationDroneResultDto> results = new ArrayList<>();
 		for (OperationDroneDto drone : operation.drones()) {
-			results.add(guarded(drone, action));
+			OperationDroneResultDto result = guarded(operation, drone, action);
+			eventPublisher.publishEvent(new OperationDroneResultEvent(operation.id(), result));
+			results.add(result);
 		}
 		return new OperationChangeDto(operation, List.copyOf(results));
 	}
 
 	/** Turns a refusal (or any other failure) into the drone's result. */
-	private OperationDroneResultDto guarded(OperationDroneDto drone,
+	private OperationDroneResultDto guarded(OperationDto operation, OperationDroneDto drone,
 			Function<OperationDroneDto, OperationDroneResultDto> action) {
 		int droneId = drone.droneId();
 		try {
 			followUps.forget(droneId);
-			return action.apply(drone);
+			return OperationCommandScope.call(operation.id(), () -> action.apply(drone));
 		} catch (RuntimeException e) {
 			log.warn("Operation: drone {} could not be commanded: {}", droneId, e.toString());
 			return OperationDroneResultDto.rejected(droneId, null, reason(e));

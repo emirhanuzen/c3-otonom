@@ -56,9 +56,9 @@ import tools.jackson.databind.json.JsonMapper;
  * arrives after that still replaces the TIMEOUT, because it tells what the
  * aircraft actually did; any other final state is never changed.
  *
- * <p>Every state change is sent to /topic/commands; a command that reaches a final
- * state is also published as a {@link CommandCompletedEvent} (FenceSyncService follows
- * its FENCE_UPLOAD commands this way).
+ * <p>Every state change is sent to /topic/commands; a stored command is also published as a
+ * {@link CommandIssuedEvent} before it is sent, and one that reaches a final state as a
+ * {@link CommandCompletedEvent} (FenceSyncService follows its FENCE_UPLOAD commands this way).
  */
 @Slf4j
 @Service
@@ -213,6 +213,7 @@ public class CommandService {
 		entity.setIssuedAt(clock.instant());
 		entity.setNote(callerNote == null ? note : note == null ? callerNote : callerNote + ". " + note);
 		CommandDto pending = broadcast(mapper.toDto(repository.save(entity)));
+		announce(new CommandIssuedEvent(pending), pending.id());
 
 		try {
 			publisher.publish(new CommandMessageDto(CommandMessageDto.SCHEMA_VERSION, entity.getId(), droneId, type,
@@ -335,14 +336,18 @@ public class CommandService {
 		}
 		CommandDto completed = repository.findById(id).map(mapper::toDto).map(this::broadcast).orElse(null);
 		if (completed != null) {
-			try {
-				eventPublisher.publishEvent(new CommandCompletedEvent(completed));
-			} catch (RuntimeException e) {
-				// A failing listener must not undo or hide the stored result.
-				log.error("A listener failed on the result of command {}", id, e);
-			}
+			announce(new CommandCompletedEvent(completed), id);
 		}
 		return completed;
+	}
+
+	/** A failing listener must neither keep a command from being sent nor undo or hide a stored result. */
+	private void announce(Object event, UUID commandId) {
+		try {
+			eventPublisher.publishEvent(event);
+		} catch (RuntimeException e) {
+			log.error("A listener failed on {} of command {}", event.getClass().getSimpleName(), commandId, e);
+		}
 	}
 
 	private CommandDto broadcast(CommandDto command) {

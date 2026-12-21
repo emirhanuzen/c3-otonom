@@ -1,0 +1,93 @@
+# Operasyon yayını sözleşmesi, sürüm 1
+
+Core'un operasyon değişikliklerini ve operasyon günlüğüne eklenen olayları arayüze ilettiği WebSocket sözleşmesi. Uygulayan taraf: `core` (`operation` paketi, `OperationBroadcaster`).
+
+## Bağlantı
+
+| Öğe | Değer |
+|---|---|
+| Protokol | WebSocket üzerinden STOMP |
+| Uç nokta | `/ws` |
+| Kanal | `/topic/operations` |
+
+Her mesaj, ilgili değişiklik veritabanına kaydedildikten sonra gönderilir. Mesajlar JSON'dır ve tek alanlarıyla ayırt edilir. İstemci tanımadığı alanı ve mesajı yok saymalıdır; sonradan alan ya da mesaj türü eklenebilir.
+
+| Alan | Ne zaman | İçerik |
+|---|---|---|
+| `operation` | Operasyon oluşturulunca, düzenlenince, durumu değişince, İHA eklenince ya da çıkarılınca | Operasyonun yeni hali; `GET /api/operations/{id}` ile aynı |
+| `deletedId` | Operasyon silinince | Silinen operasyonun kimliği |
+| `event` | Günlüğe olay eklenince | Olay; `GET /api/operations/{id}/events` ile aynı |
+
+Bir değişikliğin `operation` mesajı, onu anlatan `event` mesajından önce gelir.
+
+Kanal geçmişi tekrarlamaz: bağlanan (ya da yeniden bağlanan) istemci önce abone olur, sonra güncel durumu REST ile okur; aynı olayı iki kez alırsa `id` ile ayıklar. Bir görev silinince onu uçan İHA'ların `missionId` alanı boşalır; bunun için bu kanala mesaj gönderilmez, değişiklik `/topic/missions` ile izlenir.
+
+## `operation`
+
+```json
+{
+  "operation": {
+    "id": 1,
+    "name": "Şafak",
+    "objective": "Kuzey hattının gözetlenmesi",
+    "status": "ACTIVE",
+    "startedAt": "2026-12-21T09:00:00Z",
+    "endedAt": null,
+    "createdAt": "2026-12-21T08:00:00Z",
+    "updatedAt": "2026-12-21T09:00:00Z",
+    "drones": [
+      {"droneId": 1, "missionId": 3, "joinedAt": "2026-12-21T08:05:00Z"}
+    ]
+  }
+}
+```
+
+`status`: `PLANNED`, `ACTIVE`, `PAUSED`, `COMPLETED`, `ABORTED`.
+
+## `deletedId`
+
+```json
+{"deletedId": 1}
+```
+
+## `event`
+
+```json
+{
+  "event": {
+    "id": 42,
+    "operationId": 1,
+    "at": "2026-12-21T09:14:32.120Z",
+    "type": "COMMAND_RESULT",
+    "droneId": 2,
+    "refId": "3f2b8c1e-7d4a-4b6e-9f10-2a3b4c5d6e7f",
+    "summary": "IHA-2: Eve dön kabul edildi"
+  }
+}
+```
+
+| Alan | Tür | Açıklama |
+|---|---|---|
+| `id` | int | Olayın kimliği |
+| `operationId` | int | Günlüğüne yazıldığı operasyon |
+| `at` | ISO 8601 | Core'un olayı kaydettiği an (core'un saati) |
+| `type` | metin | Aşağıdaki tiplerden biri |
+| `droneId` | int, `null` olabilir | İHA; olay operasyonun bütünüyle ilgiliyse `null` |
+| `refId` | metin, `null` olabilir | Komutun UUID'si ya da alarmın kimliği |
+| `summary` | metin | Operatöre gösterilen tek satır Türkçe açıklama; metni ayrıştırmayın, değişebilir |
+
+| `type` | Anlamı | `refId` |
+|---|---|---|
+| `STATUS_CHANGED` | Operasyon başlatıldı, duraklatıldı, devam ettirildi, tamamlandı ya da iptal edildi | `null` |
+| `DRONE_JOINED`, `DRONE_LEFT` | İHA eklendi, çıkarıldı | `null` |
+| `COMMAND` | İHA'ya komut verildi (operasyon, operatör ya da core tarafından) | Komut |
+| `COMMAND_RESULT` | Komutun sonucu: kabul, ret, başarısız, süresi doldu ya da zaman aşımı. Zaman aşımından sonra gelen geç sonuç ikinci bir olaydır | Komut |
+| `COMMAND_RESULT` | Operasyon değişikliğinde İHA'ya komut gönderilmedi: atlandı, reddedildi ya da ertelendi | `null` |
+| `ALARM` | Alarm oluştu, kritik seviyeye yükseldi, onaylandı ya da kapandı | Alarm |
+| `NOTE` | Not; core yeniden başlayınca süren operasyonlara "Sunucu yeniden başladı" yazılır | `null` |
+
+Hangi olayın hangi operasyona yazıldığı `docs/design/operasyon-katmani.md` bölüm 3'tedir. Günlük en iyi çaba ile tutulur: yazılamayan olay loglanır ve kaybolur, komut ve alarm akışı bundan etkilenmez.
+
+## Günlüğü okuma
+
+`GET /api/operations/{id}/events?limit=200`: olay nesnelerinin listesi, yeniden eskiye. `limit` 1 ile 1000 arasındadır, verilmezse 200; dışındaki değer 400, bilinmeyen operasyon 404 döner (`ProblemDetail`).

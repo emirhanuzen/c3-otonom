@@ -30,6 +30,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 @ExtendWith(MockitoExtension.class)
 class OperationServiceTest {
@@ -48,11 +49,15 @@ class OperationServiceTest {
 	@Mock
 	private MissionRepository missions;
 
+	@Mock
+	private ApplicationEventPublisher eventPublisher;
+
 	private OperationService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new OperationService(repository, drones, missions, new OperationMapperImpl(), Clock.fixed(NOW, ZoneOffset.UTC));
+		service = new OperationService(repository, drones, missions, new OperationMapperImpl(), eventPublisher,
+				Clock.fixed(NOW, ZoneOffset.UTC));
 		lenient().when(repository.save(any())).thenAnswer(call -> call.getArgument(0));
 	}
 
