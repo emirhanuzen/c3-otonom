@@ -1,6 +1,7 @@
 package com.otonomc3.core.operation.dto;
 
 import java.time.Instant;
+import java.util.List;
 
 import com.otonomc3.core.operation.service.OperationStatus;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -16,5 +17,6 @@ public record OperationDto(
 		@Schema(description = "Başlatıldığı an; başlatılmadıysa null") Instant startedAt,
 		@Schema(description = "Tamamlandığı ya da iptal edildiği an; bitmediyse null") Instant endedAt,
 		Instant createdAt,
-		Instant updatedAt) {
+		Instant updatedAt,
+		@Schema(description = "Operasyondaki İHA'lar, kimliğe göre sıralı") List<OperationDroneDto> drones) {
 }

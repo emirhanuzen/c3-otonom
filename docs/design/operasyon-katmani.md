@@ -1,6 +1,6 @@
 # Operasyon Katmanı — Tasarım Belgesi
 
-Durum: Aşama 1 tamamlandı (kararlar kabul edildi, bkz. bölüm 9)
+Durum: Aşama 1 ve 2 tamamlandı (kararlar kabul edildi, bkz. bölüm 9)
 Dal: `feat/operasyon-katmani`
 
 ## 1. Amaç
@@ -63,10 +63,20 @@ PLANNED ──start──▶ ACTIVE ──pause──▶ PAUSED
 | Geçiş | İHA'lara gönderilen | Not |
 | --- | --- | --- |
 | start | Görevi olan her İHA için `MissionLaunchService.launch` | Yerdekiler kalkar, havadakiler görevi alır. Bir İHA'nın başarısızlığı diğerlerini durdurmaz, günlüğe yazılır. |
-| pause | Havadaki her İHA'ya LOITER | |
-| resume | Havadaki her İHA'ya RESUME_MISSION | |
-| complete | Varsayılan: hiçbir şey (bkz. karar 2) | |
-| abort | Havadaki her İHA'ya RTL | |
+| pause | Önce süren görev başlatması iptal edilir, sonra havadaki her İHA'ya LOITER | İptal edilen başlatma FAILED olur (sebep "Operasyon duraklatıldı") ve sonradan görev yüklemez. |
+| resume | Havadaki her İHA'ya RESUME_MISSION | Operasyondaki görevi henüz başlatılmamış ya da üzerinde başka görev olan İHA için `MissionLaunchService.launch`. Görevi olmayan yedek İHA atlanır. |
+| complete | Varsayılan: hiçbir şey (bkz. karar 2) | `{"returnHome": true}` ile süren başlatma iptal edilir ve havadaki her İHA'ya RTL gider. |
+| abort | Önce süren görev başlatması iptal edilir, sonra havadaki her İHA'ya RTL | Başlatmanın sebebi "Operasyon iptal edildi". |
+
+**Atlanan İHA'lar.** pause, resume, complete ve abort; yerdeki, iniş yapan ve eve dönen İHA'ya komut göndermez. Eve dönen İHA'ya LOITER ya da RESUME_MISSION, kritik bataryada core'un gönderdiği RTL'yi bozardı; o RTL yeniden gönderilmez.
+
+**Geri alınamayan komutlar.** Başlatma iptal edildiğinde son komutu İHA'ya gitmiş olabilir. `OperationFollowUpService` bu durumda operasyonun komutunu sonra gönderir:
+- `MISSION_UPLOAD` yoldaysa: yükleme bitince LOITER (pause) ya da RTL (abort, complete). RTL ayrıca hemen de gönderilir.
+- `TAKEOFF` gönderilmiş ama İHA hâlâ yerdeyse: abort ve complete'te, İHA kalkarsa RTL.
+
+Takip; operasyonun durumu değişirse, İHA operasyondan çıkarılırsa, operatör İHA'ya başka bir hareket komutu verirse, yükleme başarısız olursa ya da 120 sn geçerse bırakılır. Yalnızca bellektedir; core yeniden başlarsa kaybolur.
+
+**Cevap.** Geçişler 202 ile operasyonu ve her İHA'nın sonucunu döner: `SENT`, `REJECTED` (sebebiyle), `SKIPPED` (sebebiyle), `DEFERRED`. `SENT`, komutun core'dan çıktığını söyler; İHA'nın cevabı `/topic/commands` kanalından gelir.
 
 Geçersiz geçiş (ör. COMPLETED → ACTIVE) `409 Conflict` döner (`OperationStateException` → `ProblemDetail`).
 
@@ -75,7 +85,7 @@ Geçersiz geçiş (ör. COMPLETED → ACTIVE) `409 Conflict` döner (`OperationS
 1. Bir İHA aynı anda en fazla **bir** ACTIVE veya PAUSED operasyonda olabilir (karar 1).
 2. Operasyon komutları `CommandService.issue` üzerinden gider; `CommandRules` reddederse (ör. İHA yerde, LOITER verilemez) o İHA atlanır ve günlüğe "reddedildi: sebep" yazılır.
 3. Operasyon aktifken operatör tek tek komut vermeye devam edebilir; bu komutlar da günlüğe düşer (karar 7).
-4. Düzenleme (ad, amaç, İHA ve görev listesi) yalnız PLANNED'da; ACTIVE'de İHA ekleme ve çıkarma kararı 6'ya bağlı.
+4. Ad ve amaç yalnız PLANNED'da düzenlenir. İHA ekleme ve çıkarma PLANNED, ACTIVE ve PAUSED'da izinlidir (karar 6). ACTIVE'e eklenen İHA'nın görevi varsa başlatılır; çıkarılan İHA'ya komut gitmez, süren görev başlatması iptal edilir.
 5. Silme yalnız PLANNED'da. Biten operasyonlar silinmez, geçmiş olarak kalır.
 
 ## 6. Teknik plan
@@ -98,6 +108,8 @@ Geçersiz geçiş (ör. COMPLETED → ACTIVE) `409 Conflict` döner (`OperationS
 | PUT | `/api/operations/{id}` | Düzenle (yalnız PLANNED) |
 | DELETE | `/api/operations/{id}` | Sil (yalnız PLANNED) |
 | POST | `/api/operations/{id}/start` · `/pause` · `/resume` · `/complete` · `/abort` | Durum geçişleri, 202 döner |
+| POST | `/api/operations/{id}/drones` | İHA ekle: `{droneId, missionId?}`, 201 döner |
+| DELETE | `/api/operations/{id}/drones/{droneId}` | İHA çıkar, 204 döner |
 | GET | `/api/operations/{id}/events?limit=200` | Olay günlüğü, yeniden eskiye |
 
 **WebSocket:** `/topic/operations`; operasyon durumu değişince ve yeni olay yazılınca yayın.
@@ -113,8 +125,8 @@ Geçersiz geçiş (ör. COMPLETED → ACTIVE) `409 Conflict` döner (`OperationS
 
 Her aşama ayrı commit; her biri kendi testleriyle biter.
 
-1. **Veri ve durum makinesi:** migration, Entity, Repository, Mapper, `OperationService` (CRUD + geçişler, henüz komut yok), REST uç noktaları, `ProblemDetail` hataları. Testler: durum makinesinin tüm geçerli ve geçersiz geçişleri, repository testleri, controller testleri.
-2. **İHA'lar ve görevler:** `operation_drone`, tek aktif operasyon kuralı, `OperationCommandService` (start/pause/resume/abort komutları). Testler: mock'larla her geçişte doğru komutların doğru İHA'lara gittiği, reddedilen komutun diğerlerini durdurmadığı.
+1. **Veri ve durum makinesi (tamamlandı):** migration, Entity, Repository, Mapper, `OperationService` (CRUD + geçişler, henüz komut yok), REST uç noktaları, `ProblemDetail` hataları. Testler: durum makinesinin tüm geçerli ve geçersiz geçişleri, repository testleri, controller testleri.
+2. **İHA'lar ve görevler (tamamlandı):** `operation_drone`, tek aktif operasyon kuralı, `OperationCommandService` (start/pause/resume/abort komutları). Testler: mock'larla her geçişte doğru komutların doğru İHA'lara gittiği, reddedilen komutun diğerlerini durdurmadığı.
 3. **Olay günlüğü:** `operation_event`, `ApplicationEvent`'ler, `OperationEventRecorder`, events uç noktası, WebSocket yayını. Testler: komut ve alarm olaylarının doğru operasyona yazıldığı; operasyonda olmayan İHA'nın olayı yazılmaz.
 4. **Arayüz:** çekmece, form, onaylar, üst şerit sayacı, İHA kartı, günlük. DESIGN.md kabul listesi.
 5. **SITL uçtan uca test ve belgeler:** 3 İHA'lı operasyon başlat, duraklat, devam ettir, iptal et; README, `docs/contracts`, DESIGN.md güncellemesi.
@@ -137,3 +149,6 @@ Her aşama ayrı commit; her biri kendi testleriyle biter.
 | 6 | Aktif operasyona İHA eklenip çıkarılabilir mi? | Evet. Eklenen İHA'nın görevi varsa başlatılır; çıkarılana komut gönderilmez. | Kabul edildi |
 | 7 | Operasyon aktifken tek tek komut verilebilir mi? | Evet (operatör her zaman müdahale edebilmeli), günlüğe yazılır. | Kabul edildi |
 | 8 | Core yeniden başlarsa ne olur? | Durum veritabanında kalır; otomatik komut gönderilmez, günlüğe "sunucu yeniden başladı" yazılır. | Kabul edildi |
+| 9 | Eve dönen ya da inen İHA'ya operasyon komutu gider mi? | Hayır, atlanır. | Kabul edildi |
+| 10 | Başlatma iptal edildiğinde görev yüklemesi yoldaysa ne olur? | Yükleme bitince LOITER (duraklatma) ya da RTL (iptal) gönderilir. | Kabul edildi |
+| 11 | Devam ettirirken görevsiz yedek İHA'ya ne olur? | Atlanır; üzerinde başka görev olan İHA'nın operasyondaki görevi başlatılır. | Kabul edildi |

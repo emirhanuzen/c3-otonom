@@ -1,6 +1,9 @@
 package com.otonomc3.core.operation.service;
 
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * The one table of an operation's life cycle: which action leads from which status to which.
@@ -14,9 +17,16 @@ import java.util.Optional;
  * ABORT      -         ABORTED     ABORTED     -          -
  * edit,
  * delete     x         -           -           -          -
+ * add and
+ * remove
+ * drones     x         x           x           -          -
  * </pre>
  */
 public final class OperationRules {
+
+	/** A drone is in at most one operation of these statuses. */
+	public static final Set<OperationStatus> RUNNING = Collections.unmodifiableSet(
+			EnumSet.of(OperationStatus.ACTIVE, OperationStatus.PAUSED));
 
 	private OperationRules() {
 	}
@@ -37,8 +47,13 @@ public final class OperationRules {
 		return status == OperationStatus.PLANNED;
 	}
 
+	/** Whether drones can be added and removed. */
+	public static boolean areDronesEditable(OperationStatus status) {
+		return status == OperationStatus.PLANNED || isRunning(status);
+	}
+
 	private static boolean isRunning(OperationStatus status) {
-		return status == OperationStatus.ACTIVE || status == OperationStatus.PAUSED;
+		return RUNNING.contains(status);
 	}
 
 }

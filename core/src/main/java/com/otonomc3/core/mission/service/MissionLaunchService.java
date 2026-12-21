@@ -7,6 +7,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -120,6 +121,33 @@ public class MissionLaunchService {
 			throw e;
 		}
 		return launch.toDto();
+	}
+
+	/**
+	 * A launch stopped by {@link #cancel}.
+	 *
+	 * @param stoppedAt the step it was in: TAKING_OFF (its mission is never uploaded) or UPLOADING (its
+	 *                  MISSION_UPLOAD was already sent and cannot be called back)
+	 * @param commandId the TAKEOFF or MISSION_UPLOAD it had sent last
+	 */
+	public record CancelledLaunch(MissionLaunchStatus stoppedAt, UUID commandId) {
+	}
+
+	/**
+	 * Stops the drone's running launch: it becomes FAILED with this reason and sends nothing any more. The
+	 * lock makes this safe against tick: either the upload was sent before (stoppedAt UPLOADING), or it
+	 * never is. Commands already sent are not undone; what the drone does next is up to the caller.
+	 *
+	 * @return empty when no launch runs for the drone
+	 */
+	public synchronized Optional<CancelledLaunch> cancel(int droneId, String reason) {
+		Launch launch = launches.get(droneId);
+		if (launch == null || !launch.status.isActive()) {
+			return Optional.empty();
+		}
+		CancelledLaunch cancelled = new CancelledLaunch(launch.status, launch.commandId);
+		fail(launch, reason);
+		return Optional.of(cancelled);
 	}
 
 	/** The latest launch of each drone, by droneId. */

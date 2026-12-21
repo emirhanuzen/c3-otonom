@@ -3,9 +3,12 @@ package com.otonomc3.core.operation.api;
 import java.net.URI;
 import java.util.List;
 
+import com.otonomc3.core.operation.dto.OperationChangeDto;
+import com.otonomc3.core.operation.dto.OperationCompleteRequestDto;
+import com.otonomc3.core.operation.dto.OperationDroneRequestDto;
 import com.otonomc3.core.operation.dto.OperationDto;
 import com.otonomc3.core.operation.dto.OperationRequestDto;
-import com.otonomc3.core.operation.service.OperationAction;
+import com.otonomc3.core.operation.service.OperationCommandService;
 import com.otonomc3.core.operation.service.OperationService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -29,16 +32,19 @@ import org.springframework.web.bind.annotation.RestController;
 /** Operations: stored, edited while PLANNED and moved through their life cycle (OperationRules). */
 @Tag(name = "Operasyonlar",
 		description = "Adı, amacı ve yaşam döngüsü olan operasyonlar: PLANNED, ACTIVE, PAUSED, COMPLETED, ABORTED. "
-				+ "Durum geçişleri şimdilik yalnızca kaydı değiştirir, İHA'lara komut göndermez.")
+				+ "Geçişler operasyondaki İHA'lara komut gönderir; cevap her İHA'nın sonucunu içerir. Yerdeki, inen ya da "
+				+ "eve dönen İHA'lar atlanır; bir İHA'nın reddi diğerlerini durdurmaz.")
 @RestController
 public class OperationController {
 
 	private static final String PROBLEM = "application/problem+json";
 
 	private final OperationService service;
+	private final OperationCommandService commandService;
 
-	public OperationController(OperationService service) {
+	public OperationController(OperationService service, OperationCommandService commandService) {
 		this.service = service;
+		this.commandService = commandService;
 	}
 
 	@Operation(summary = "Operasyonlar", description = "Kimliğe göre sıralı; istenirse tek bir duruma göre süzülür.")
@@ -101,68 +107,98 @@ public class OperationController {
 		return ResponseEntity.noContent().build();
 	}
 
-	@Operation(summary = "Operasyonu başlat", description = "PLANNED -> ACTIVE; başlangıç anı yazılır.")
-	@ApiResponse(responseCode = "202", description = "Yeni durumuyla operasyon",
-			content = @Content(schema = @Schema(implementation = OperationDto.class)))
+	@Operation(summary = "Operasyonu başlat", description = "PLANNED -> ACTIVE. Görevi olan her İHA'nın görevi başlatılır.")
+	@ApiResponse(responseCode = "202", description = "Operasyonun yeni hali ve İHA'ların sonuçları",
+			content = @Content(schema = @Schema(implementation = OperationChangeDto.class)))
 	@ApiResponse(responseCode = "404", description = "Bu kimlikte operasyon yok",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
-	@ApiResponse(responseCode = "409", description = "Operasyon PLANNED durumunda değil",
+	@ApiResponse(responseCode = "409", description = "Operasyon PLANNED durumunda değil ya da bir İHA'sı başka bir "
+			+ "aktif veya duraklatılmış operasyonda",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/operations/{id}/start")
-	public ResponseEntity<OperationDto> start(@PathVariable long id) {
-		return transition(id, OperationAction.START);
+	public ResponseEntity<OperationChangeDto> start(@PathVariable long id) {
+		return ResponseEntity.accepted().body(commandService.start(id));
 	}
 
-	@Operation(summary = "Operasyonu duraklat", description = "ACTIVE -> PAUSED.")
-	@ApiResponse(responseCode = "202", description = "Yeni durumuyla operasyon",
-			content = @Content(schema = @Schema(implementation = OperationDto.class)))
+	@Operation(summary = "Operasyonu duraklat", description = "ACTIVE -> PAUSED. Süren görev başlatmaları iptal edilir, havadaki İHA'lara LOITER gider.")
+	@ApiResponse(responseCode = "202", description = "Operasyonun yeni hali ve İHA'ların sonuçları",
+			content = @Content(schema = @Schema(implementation = OperationChangeDto.class)))
 	@ApiResponse(responseCode = "404", description = "Bu kimlikte operasyon yok",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@ApiResponse(responseCode = "409", description = "Operasyon ACTIVE durumunda değil",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/operations/{id}/pause")
-	public ResponseEntity<OperationDto> pause(@PathVariable long id) {
-		return transition(id, OperationAction.PAUSE);
+	public ResponseEntity<OperationChangeDto> pause(@PathVariable long id) {
+		return ResponseEntity.accepted().body(commandService.pause(id));
 	}
 
-	@Operation(summary = "Operasyonu devam ettir", description = "PAUSED -> ACTIVE; başlangıç anı değişmez.")
-	@ApiResponse(responseCode = "202", description = "Yeni durumuyla operasyon",
-			content = @Content(schema = @Schema(implementation = OperationDto.class)))
+	@Operation(summary = "Operasyonu devam ettir", description = "PAUSED -> ACTIVE. Havadaki İHA'lara RESUME_MISSION gider; görevi henüz başlatılmamış İHA'nın görevi başlatılır.")
+	@ApiResponse(responseCode = "202", description = "Operasyonun yeni hali ve İHA'ların sonuçları",
+			content = @Content(schema = @Schema(implementation = OperationChangeDto.class)))
 	@ApiResponse(responseCode = "404", description = "Bu kimlikte operasyon yok",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@ApiResponse(responseCode = "409", description = "Operasyon PAUSED durumunda değil",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/operations/{id}/resume")
-	public ResponseEntity<OperationDto> resume(@PathVariable long id) {
-		return transition(id, OperationAction.RESUME);
+	public ResponseEntity<OperationChangeDto> resume(@PathVariable long id) {
+		return ResponseEntity.accepted().body(commandService.resume(id));
 	}
 
-	@Operation(summary = "Operasyonu tamamla", description = "ACTIVE ya da PAUSED -> COMPLETED; bitiş anı yazılır.")
-	@ApiResponse(responseCode = "202", description = "Yeni durumuyla operasyon",
-			content = @Content(schema = @Schema(implementation = OperationDto.class)))
+	@Operation(summary = "Operasyonu tamamla", description = "ACTIVE ya da PAUSED -> COMPLETED. returnHome true ise havadaki İHA'lara RTL gider, değilse komut gitmez.")
+	@ApiResponse(responseCode = "202", description = "Operasyonun yeni hali ve İHA'ların sonuçları",
+			content = @Content(schema = @Schema(implementation = OperationChangeDto.class)))
 	@ApiResponse(responseCode = "404", description = "Bu kimlikte operasyon yok",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@ApiResponse(responseCode = "409", description = "Operasyon ACTIVE ya da PAUSED durumunda değil",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/operations/{id}/complete")
-	public ResponseEntity<OperationDto> complete(@PathVariable long id) {
-		return transition(id, OperationAction.COMPLETE);
+	public ResponseEntity<OperationChangeDto> complete(@PathVariable long id,
+			@RequestBody(required = false) OperationCompleteRequestDto request) {
+		boolean returnHome = request != null && Boolean.TRUE.equals(request.returnHome());
+		return ResponseEntity.accepted().body(commandService.complete(id, returnHome));
 	}
 
-	@Operation(summary = "Operasyonu iptal et", description = "ACTIVE ya da PAUSED -> ABORTED; bitiş anı yazılır.")
-	@ApiResponse(responseCode = "202", description = "Yeni durumuyla operasyon",
-			content = @Content(schema = @Schema(implementation = OperationDto.class)))
+	@Operation(summary = "Operasyonu iptal et", description = "ACTIVE ya da PAUSED -> ABORTED. Süren görev başlatmaları iptal edilir, havadaki İHA'lara RTL gider.")
+	@ApiResponse(responseCode = "202", description = "Operasyonun yeni hali ve İHA'ların sonuçları",
+			content = @Content(schema = @Schema(implementation = OperationChangeDto.class)))
 	@ApiResponse(responseCode = "404", description = "Bu kimlikte operasyon yok",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@ApiResponse(responseCode = "409", description = "Operasyon ACTIVE ya da PAUSED durumunda değil",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/operations/{id}/abort")
-	public ResponseEntity<OperationDto> abort(@PathVariable long id) {
-		return transition(id, OperationAction.ABORT);
+	public ResponseEntity<OperationChangeDto> abort(@PathVariable long id) {
+		return ResponseEntity.accepted().body(commandService.abort(id));
 	}
 
-	private ResponseEntity<OperationDto> transition(long id, OperationAction action) {
-		return ResponseEntity.accepted().body(service.transition(id, action));
+	@Operation(summary = "Operasyona İHA ekle", description = "PLANNED, ACTIVE ve PAUSED durumunda. ACTIVE operasyona "
+			+ "eklenen İHA'nın görevi varsa başlatılır.")
+	@ApiResponse(responseCode = "201", description = "İHA eklendi; sonuçlarda yalnızca bu İHA var",
+			content = @Content(schema = @Schema(implementation = OperationChangeDto.class)))
+	@ApiResponse(responseCode = "400", description = "droneId yok ya da pozitif değil",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "404", description = "Bu kimlikte operasyon ya da görev yok",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "409", description = "Operasyon bitmiş, İHA zaten bu operasyonda ya da başka bir aktif "
+			+ "veya duraklatılmış operasyonda",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@PostMapping("/api/operations/{id}/drones")
+	public ResponseEntity<OperationChangeDto> addDrone(@PathVariable long id,
+			@Valid @RequestBody OperationDroneRequestDto request) {
+		OperationChangeDto change = commandService.addDrone(id, request);
+		return ResponseEntity.created(URI.create("/api/operations/" + id)).body(change);
+	}
+
+	@Operation(summary = "Operasyondan İHA çıkar", description = "PLANNED, ACTIVE ve PAUSED durumunda. İHA'ya komut "
+			+ "gönderilmez; süren görev başlatması varsa iptal edilir.")
+	@ApiResponse(responseCode = "204", description = "İHA çıkarıldı")
+	@ApiResponse(responseCode = "404", description = "Bu kimlikte operasyon yok ya da İHA operasyonda değil",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "409", description = "Operasyon bitmiş",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@DeleteMapping("/api/operations/{id}/drones/{droneId}")
+	public ResponseEntity<Void> removeDrone(@PathVariable long id, @PathVariable int droneId) {
+		commandService.removeDrone(id, droneId);
+		return ResponseEntity.noContent().build();
 	}
 
 }

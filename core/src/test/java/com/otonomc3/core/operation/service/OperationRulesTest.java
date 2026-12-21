@@ -45,4 +45,11 @@ class OperationRulesTest {
 		assertThat(OperationRules.isEditable(status)).isEqualTo(status == OperationStatus.PLANNED);
 	}
 
+	@ParameterizedTest
+	@EnumSource(OperationStatus.class)
+	void dronesChangeUntilTheOperationEnds(OperationStatus status) {
+		assertThat(OperationRules.areDronesEditable(status))
+				.isEqualTo(status != OperationStatus.COMPLETED && status != OperationStatus.ABORTED);
+	}
+
 }

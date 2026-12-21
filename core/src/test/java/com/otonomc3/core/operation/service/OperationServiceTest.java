@@ -14,9 +14,12 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
+import com.otonomc3.core.mission.persistence.MissionRepository;
+import com.otonomc3.core.operation.dto.OperationDroneRequestDto;
 import com.otonomc3.core.operation.dto.OperationDto;
 import com.otonomc3.core.operation.dto.OperationRequestDto;
 import com.otonomc3.core.operation.mapper.OperationMapperImpl;
+import com.otonomc3.core.operation.persistence.OperationDroneRepository;
 import com.otonomc3.core.operation.persistence.OperationEntity;
 import com.otonomc3.core.operation.persistence.OperationRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,11 +42,17 @@ class OperationServiceTest {
 	@Mock
 	private OperationRepository repository;
 
+	@Mock
+	private OperationDroneRepository drones;
+
+	@Mock
+	private MissionRepository missions;
+
 	private OperationService service;
 
 	@BeforeEach
 	void setUp() {
-		service = new OperationService(repository, new OperationMapperImpl(), Clock.fixed(NOW, ZoneOffset.UTC));
+		service = new OperationService(repository, drones, missions, new OperationMapperImpl(), Clock.fixed(NOW, ZoneOffset.UTC));
 		lenient().when(repository.save(any())).thenAnswer(call -> call.getArgument(0));
 	}
 
@@ -52,7 +61,7 @@ class OperationServiceTest {
 		OperationDto created = service.create(new OperationRequestDto("  Şafak ", " Gözetleme "));
 
 		assertThat(created).isEqualTo(new OperationDto(null, "Şafak", "Gözetleme", OperationStatus.PLANNED, null, null,
-				NOW, NOW));
+				NOW, NOW, List.of()));
 	}
 
 	@Test
@@ -154,6 +163,18 @@ class OperationServiceTest {
 		assertThat(entity.getName()).isEqualTo("Şafak");
 		verify(repository, never()).save(any());
 		verify(repository, never()).delete(any());
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = OperationStatus.class, names = { "COMPLETED", "ABORTED" })
+	void dronesOfAnEndedOperationCannotChange(OperationStatus status) {
+		stored(status);
+
+		assertThatThrownBy(() -> service.addDrone(ID, new OperationDroneRequestDto(1, null)))
+				.isInstanceOf(OperationStateException.class).hasMessageContaining("İHA listesi değiştirilemez");
+		assertThatThrownBy(() -> service.removeDrone(ID, 1)).isInstanceOf(OperationStateException.class);
+		verify(drones, never()).save(any());
+		verify(drones, never()).delete(any());
 	}
 
 	@Test

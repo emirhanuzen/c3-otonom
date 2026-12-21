@@ -22,6 +22,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.command.service.CommandCompletedEvent;
@@ -248,6 +253,95 @@ class MissionLaunchServiceTest {
 
 		assertThatThrownBy(() -> service.launch(MISSION, DRONE)).isInstanceOf(DroneNotOnlineException.class);
 		assertThat(service.findAll().getFirst().status()).isEqualTo(MissionLaunchStatus.FAILED);
+	}
+
+	// --- cancel -----------------------------------------------------------------------
+
+	@Test
+	void cancelledTakeoffNeverUploadsTheMission() {
+		drone(false, 0.0);
+		CommandDto takeoff = command(CommandType.TAKEOFF, CommandStatus.PENDING);
+		when(commandService.issue(eq(DRONE), eq(CommandType.TAKEOFF), any())).thenReturn(takeoff);
+		service.launch(MISSION, DRONE);
+
+		Optional<MissionLaunchService.CancelledLaunch> cancelled = service.cancel(DRONE, "Operasyon duraklatıldı");
+
+		assertThat(cancelled).contains(
+				new MissionLaunchService.CancelledLaunch(MissionLaunchStatus.TAKING_OFF, takeoff.id()));
+		// The takeoff goes on: accepted, and past the altitude at which the mission would be uploaded.
+		service.onCommandCompleted(completed(takeoff, CommandStatus.ACCEPTED, "armed"));
+		drone(true, 100.0);
+		service.tick();
+		clock.advance(Duration.ofSeconds(200));
+		service.tick();
+
+		verify(missionService, never()).assign(anyLong(), anyInt());
+		MissionLaunchDto launch = service.findAll().getFirst();
+		assertThat(launch.status()).isEqualTo(MissionLaunchStatus.FAILED);
+		assertThat(launch.reason()).isEqualTo("Operasyon duraklatıldı");
+		assertThat(broadcastStatuses()).endsWith(MissionLaunchStatus.FAILED);
+	}
+
+	@Test
+	void cancelWhileUploadingSaysTheUploadWasSentAndIgnoresItsResult() {
+		drone(true, 100.0);
+		CommandDto upload = command(CommandType.MISSION_UPLOAD, CommandStatus.PENDING);
+		when(missionService.assign(MISSION, DRONE)).thenReturn(upload);
+		service.launch(MISSION, DRONE);
+
+		assertThat(service.cancel(DRONE, "Operasyon iptal edildi")).contains(
+				new MissionLaunchService.CancelledLaunch(MissionLaunchStatus.UPLOADING, upload.id()));
+		service.onCommandCompleted(completed(upload, CommandStatus.ACCEPTED, "mission uploaded"));
+
+		assertThat(service.findAll().getFirst().status()).isEqualTo(MissionLaunchStatus.FAILED);
+	}
+
+	@Test
+	void cancelWithoutARunningLaunchDoesNothing() {
+		assertThat(service.cancel(DRONE, "Operasyon iptal edildi")).isEmpty();
+
+		drone(true, 100.0);
+		when(missionService.assign(MISSION, DRONE)).thenReturn(command(CommandType.MISSION_UPLOAD, CommandStatus.ACCEPTED));
+		service.launch(MISSION, DRONE);
+
+		assertThat(service.cancel(DRONE, "Operasyon iptal edildi")).isEmpty();
+		assertThat(service.findAll().getFirst().status()).isEqualTo(MissionLaunchStatus.RUNNING);
+	}
+
+	/** tick and cancel at the same moment: the upload was sent if and only if cancel says so. */
+	@Test
+	void cancelRacingWithTheUploadIsConsistent() throws Exception {
+		try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+			for (int i = 0; i < 300; i++) {
+				AtomicInteger uploads = new AtomicInteger();
+				when(commandService.issue(eq(DRONE), eq(CommandType.TAKEOFF), any()))
+						.thenReturn(command(CommandType.TAKEOFF, CommandStatus.PENDING));
+				lenient().when(missionService.assign(MISSION, DRONE)).thenAnswer(call -> {
+					uploads.incrementAndGet();
+					return command(CommandType.MISSION_UPLOAD, CommandStatus.PENDING);
+				});
+				drone(false, 0.0);
+				service.launch(MISSION, DRONE);
+				drone(true, 100.0);
+
+				CyclicBarrier together = new CyclicBarrier(2);
+				Future<?> tick = executor.submit(() -> {
+					together.await();
+					service.tick();
+					return null;
+				});
+				Future<MissionLaunchStatus> cancel = executor.submit(() -> {
+					together.await();
+					return service.cancel(DRONE, "Operasyon iptal edildi").orElseThrow().stoppedAt();
+				});
+				tick.get();
+				MissionLaunchStatus stoppedAt = cancel.get();
+				service.tick();
+
+				assertThat(uploads.get()).isEqualTo(stoppedAt == MissionLaunchStatus.UPLOADING ? 1 : 0);
+				assertThat(service.findAll().getFirst().status()).isEqualTo(MissionLaunchStatus.FAILED);
+			}
+		}
 	}
 
 	// --- validation -------------------------------------------------------------------

@@ -20,8 +20,12 @@ import com.otonomc3.core.mission.service.MissionBlockedException;
 import com.otonomc3.core.mission.service.MissionLaunchInProgressException;
 import com.otonomc3.core.mission.service.MissionNotFixableException;
 import com.otonomc3.core.mission.service.MissionNotFoundException;
+import com.otonomc3.core.operation.dto.OperationDroneRequestDto;
 import com.otonomc3.core.operation.dto.OperationRequestDto;
+import com.otonomc3.core.operation.service.DroneAlreadyInOperationException;
+import com.otonomc3.core.operation.service.DroneBusyException;
 import com.otonomc3.core.operation.service.InvalidOperationQueryException;
+import com.otonomc3.core.operation.service.OperationDroneNotFoundException;
 import com.otonomc3.core.operation.service.OperationNotFoundException;
 import com.otonomc3.core.operation.service.OperationStateException;
 import com.otonomc3.core.route.service.RouteBlockedException;
@@ -262,6 +266,33 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		return problem;
 	}
 
+	@ExceptionHandler(DroneBusyException.class)
+	ProblemDetail handleDroneBusy(DroneBusyException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+		problem.setTitle("Drone in another operation");
+		problem.setProperty("operationId", e.getOperationId());
+		problem.setProperty("droneIds", e.getDroneIds());
+		return problem;
+	}
+
+	@ExceptionHandler(DroneAlreadyInOperationException.class)
+	ProblemDetail handleDroneAlreadyInOperation(DroneAlreadyInOperationException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+		problem.setTitle("Drone already in operation");
+		problem.setProperty("operationId", e.getOperationId());
+		problem.setProperty("droneId", e.getDroneId());
+		return problem;
+	}
+
+	@ExceptionHandler(OperationDroneNotFoundException.class)
+	ProblemDetail handleOperationDroneNotFound(OperationDroneNotFoundException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+		problem.setTitle("Drone not in operation");
+		problem.setProperty("operationId", e.getOperationId());
+		problem.setProperty("droneId", e.getDroneId());
+		return problem;
+	}
+
 	@ExceptionHandler(InvalidOperationQueryException.class)
 	ProblemDetail handleInvalidOperationQuery(InvalidOperationQueryException e) {
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
@@ -270,13 +301,14 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	}
 
 	/**
-	 * The constraint messages of an OperationRequestDto are written for the operator, so they become the
+	 * The constraint messages of the operation requests are written for the operator, so they become the
 	 * detail. Other bodies keep Spring's answer.
 	 */
 	@Override
 	protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException e,
 			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-		if (!(e.getBindingResult().getTarget() instanceof OperationRequestDto)) {
+		Object body = e.getBindingResult().getTarget();
+		if (!(body instanceof OperationRequestDto || body instanceof OperationDroneRequestDto)) {
 			return super.handleMethodArgumentNotValid(e, headers, status, request);
 		}
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, e.getBindingResult().getAllErrors().stream()

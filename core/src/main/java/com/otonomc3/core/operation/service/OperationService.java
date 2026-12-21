@@ -4,12 +4,20 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
+import com.otonomc3.core.mission.persistence.MissionRepository;
+import com.otonomc3.core.mission.service.MissionNotFoundException;
+import com.otonomc3.core.operation.dto.OperationDroneRequestDto;
 import com.otonomc3.core.operation.dto.OperationDto;
 import com.otonomc3.core.operation.dto.OperationRequestDto;
 import com.otonomc3.core.operation.mapper.OperationMapper;
+import com.otonomc3.core.operation.persistence.OperationDroneEntity;
+import com.otonomc3.core.operation.persistence.OperationDroneKey;
+import com.otonomc3.core.operation.persistence.OperationDroneRepository;
 import com.otonomc3.core.operation.persistence.OperationEntity;
 import com.otonomc3.core.operation.persistence.OperationRepository;
 import lombok.extern.slf4j.Slf4j;
@@ -17,22 +25,31 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Stores operations and moves them through their life cycle ({@link OperationRules}). It sends
- * nothing to the drones.
+ * Stores operations and their drones and moves them through their life cycle ({@link OperationRules}).
+ * It sends nothing to the drones: {@link OperationCommandService} does, after the change is committed.
  *
  * <p>Every change locks the operation's row first, so of two requests at the same time the second
- * one sees the status the first one left and is refused when that no longer allows it.
+ * one sees the status the first one left and is refused when that no longer allows it. START and
+ * addDrone first take a lock common to all operations, so two operations cannot take one drone at once.
  */
 @Slf4j
 @Service
 public class OperationService {
 
+	/** Key of the lock common to all operations (OperationDroneRepository.lockMembership); any fixed number. */
+	private static final long MEMBERSHIP_LOCK = 0x4F_50_44_52L;
+
 	private final OperationRepository repository;
+	private final OperationDroneRepository drones;
+	private final MissionRepository missions;
 	private final OperationMapper mapper;
 	private final Clock clock;
 
-	public OperationService(OperationRepository repository, OperationMapper mapper, Clock clock) {
+	public OperationService(OperationRepository repository, OperationDroneRepository drones, MissionRepository missions,
+			OperationMapper mapper, Clock clock) {
 		this.repository = repository;
+		this.drones = drones;
+		this.missions = missions;
 		this.mapper = mapper;
 		this.clock = clock;
 	}
@@ -46,12 +63,17 @@ public class OperationService {
 	public List<OperationDto> findAll(String status) {
 		List<OperationEntity> entities = status == null || status.isBlank() ? repository.findAllByOrderByIdAsc()
 				: repository.findByStatusOrderByIdAsc(parseStatus(status.trim()));
-		return entities.stream().map(mapper::toDto).toList();
+		Map<Long, List<OperationDroneEntity>> members = drones
+				.findByOperationIdInOrderByDroneIdAsc(entities.stream().map(OperationEntity::getId).toList()).stream()
+				.collect(Collectors.groupingBy(OperationDroneEntity::getOperationId));
+		return entities.stream()
+				.map(entity -> mapper.toDto(entity, members.getOrDefault(entity.getId(), List.of())))
+				.toList();
 	}
 
 	/** @throws OperationNotFoundException when the operation does not exist */
 	public OperationDto find(long id) {
-		return repository.findById(id).map(mapper::toDto).orElseThrow(() -> new OperationNotFoundException(id));
+		return repository.findById(id).map(this::toDto).orElseThrow(() -> new OperationNotFoundException(id));
 	}
 
 	/** Creates a PLANNED operation. */
@@ -62,7 +84,7 @@ public class OperationService {
 		entity.setStatus(OperationStatus.PLANNED);
 		entity.setCreatedAt(now);
 		apply(entity, request, now);
-		OperationDto created = mapper.toDto(repository.save(entity));
+		OperationDto created = mapper.toDto(repository.save(entity), List.of());
 		log.info("Operation {} created", created.id());
 		return created;
 	}
@@ -80,7 +102,7 @@ public class OperationService {
 			throw OperationStateException.edit(id, entity.getStatus());
 		}
 		apply(entity, request, now());
-		return mapper.toDto(repository.save(entity));
+		return toDto(repository.save(entity));
 	}
 
 	/**
@@ -102,13 +124,21 @@ public class OperationService {
 	 *
 	 * @throws OperationNotFoundException when the operation does not exist
 	 * @throws OperationStateException    when OperationRules does not allow the action in its status
+	 * @throws DroneBusyException         for START when one of its drones is in another running operation
 	 */
 	@Transactional
 	public OperationDto transition(long id, OperationAction action) {
+		if (action == OperationAction.START) {
+			drones.lockMembership(MEMBERSHIP_LOCK);
+		}
 		OperationEntity entity = lock(id);
 		OperationStatus from = entity.getStatus();
 		OperationStatus to = OperationRules.next(from, action)
 				.orElseThrow(() -> OperationStateException.transition(id, from, action));
+		if (action == OperationAction.START) {
+			checkNotBusy(id, drones.findByOperationIdOrderByDroneIdAsc(id).stream()
+					.map(OperationDroneEntity::getDroneId).toList());
+		}
 		Instant now = now();
 		entity.setStatus(to);
 		entity.setUpdatedAt(now);
@@ -119,9 +149,85 @@ public class OperationService {
 				// The times stay.
 			}
 		}
-		OperationDto changed = mapper.toDto(repository.save(entity));
+		OperationDto changed = toDto(repository.save(entity));
 		log.info("Operation {}: {} -> {}", id, from, to);
 		return changed;
+	}
+
+	/**
+	 * Adds a drone, with the mission it flies or as a spare. The drone does not have to be known yet: a
+	 * plan may be made before it is switched on.
+	 *
+	 * @throws OperationNotFoundException       when the operation does not exist
+	 * @throws OperationStateException          when it has ended
+	 * @throws DroneAlreadyInOperationException when the drone is already in it
+	 * @throws MissionNotFoundException         when the mission does not exist
+	 * @throws DroneBusyException               when the operation runs and the drone is in another running one
+	 */
+	@Transactional
+	public OperationDto addDrone(long id, OperationDroneRequestDto request) {
+		drones.lockMembership(MEMBERSHIP_LOCK);
+		OperationEntity entity = lockForDrones(id);
+		int droneId = request.droneId();
+		if (drones.existsById(new OperationDroneKey(id, droneId))) {
+			throw new DroneAlreadyInOperationException(id, droneId);
+		}
+		if (request.missionId() != null && !missions.existsById(request.missionId())) {
+			throw new MissionNotFoundException(request.missionId());
+		}
+		if (OperationRules.RUNNING.contains(entity.getStatus())) {
+			checkNotBusy(id, List.of(droneId));
+		}
+		Instant now = now();
+		OperationDroneEntity drone = new OperationDroneEntity();
+		drone.setOperationId(id);
+		drone.setDroneId(droneId);
+		drone.setMissionId(request.missionId());
+		drone.setJoinedAt(now);
+		drones.save(drone);
+		entity.setUpdatedAt(now);
+		log.info("Operation {}: drone {} added with mission {}", id, droneId, request.missionId());
+		return toDto(repository.save(entity));
+	}
+
+	/**
+	 * @return the operation without the drone
+	 * @throws OperationNotFoundException      when the operation does not exist
+	 * @throws OperationStateException         when it has ended
+	 * @throws OperationDroneNotFoundException when the drone is not in it
+	 */
+	@Transactional
+	public OperationDto removeDrone(long id, int droneId) {
+		OperationEntity entity = lockForDrones(id);
+		OperationDroneEntity drone = drones.findById(new OperationDroneKey(id, droneId))
+				.orElseThrow(() -> new OperationDroneNotFoundException(id, droneId));
+		drones.delete(drone);
+		entity.setUpdatedAt(now());
+		log.info("Operation {}: drone {} removed", id, droneId);
+		return toDto(repository.save(entity));
+	}
+
+	private OperationEntity lockForDrones(long id) {
+		OperationEntity entity = lock(id);
+		if (!OperationRules.areDronesEditable(entity.getStatus())) {
+			throw OperationStateException.drones(id, entity.getStatus());
+		}
+		return entity;
+	}
+
+	private void checkNotBusy(long id, Collection<Integer> droneIds) {
+		if (droneIds.isEmpty()) {
+			return;
+		}
+		List<OperationDroneRepository.Busy> busy = drones.findBusy(droneIds, id, OperationRules.RUNNING);
+		if (!busy.isEmpty()) {
+			throw new DroneBusyException(id, busy.stream().map(OperationDroneRepository.Busy::getDroneId).toList(),
+					busy.stream().map(b -> "IHA-" + b.getDroneId() + " (\"" + b.getOperationName() + "\")").toList());
+		}
+	}
+
+	private OperationDto toDto(OperationEntity entity) {
+		return mapper.toDto(entity, drones.findByOperationIdOrderByDroneIdAsc(entity.getId()));
 	}
 
 	private OperationEntity lock(long id) {

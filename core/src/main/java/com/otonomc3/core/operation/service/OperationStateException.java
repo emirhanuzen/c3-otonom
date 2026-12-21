@@ -24,6 +24,10 @@ public class OperationStateException extends RuntimeException {
 		return new OperationStateException(operationId, status, "silinemez");
 	}
 
+	public static OperationStateException drones(long operationId, OperationStatus status) {
+		return new OperationStateException(operationId, status, "İHA listesi değiştirilemez");
+	}
+
 	public long getOperationId() {
 		return operationId;
 	}

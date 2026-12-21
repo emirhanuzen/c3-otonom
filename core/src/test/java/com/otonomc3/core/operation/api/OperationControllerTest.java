@@ -17,18 +17,29 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
+import com.otonomc3.core.command.service.CommandType;
+import com.otonomc3.core.operation.dto.OperationChangeDto;
+import com.otonomc3.core.operation.dto.OperationDroneDto;
+import com.otonomc3.core.operation.dto.OperationDroneRequestDto;
+import com.otonomc3.core.operation.dto.OperationDroneResultDto;
 import com.otonomc3.core.operation.dto.OperationDto;
 import com.otonomc3.core.operation.dto.OperationRequestDto;
+import com.otonomc3.core.operation.service.DroneAlreadyInOperationException;
+import com.otonomc3.core.operation.service.DroneBusyException;
 import com.otonomc3.core.operation.service.InvalidOperationQueryException;
 import com.otonomc3.core.operation.service.OperationAction;
+import com.otonomc3.core.operation.service.OperationCommandService;
+import com.otonomc3.core.operation.service.OperationDroneNotFoundException;
 import com.otonomc3.core.operation.service.OperationNotFoundException;
 import com.otonomc3.core.operation.service.OperationService;
 import com.otonomc3.core.operation.service.OperationStateException;
 import com.otonomc3.core.operation.service.OperationStatus;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.stubbing.OngoingStubbing;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.http.MediaType;
@@ -47,6 +58,9 @@ class OperationControllerTest {
 
 	@MockitoBean
 	private OperationService service;
+
+	@MockitoBean
+	private OperationCommandService commandService;
 
 	@Test
 	void listsTheOperationsOfAStatus() throws Exception {
@@ -124,29 +138,105 @@ class OperationControllerTest {
 	}
 
 	@ParameterizedTest
-	@EnumSource(OperationAction.class)
-	void everyTransitionIs202(OperationAction action) throws Exception {
-		when(service.transition(3, action)).thenReturn(operation(OperationStatus.ACTIVE));
+	@ValueSource(strings = { "start", "pause", "resume", "complete", "abort" })
+	void everyTransitionIs202WithTheDronesResults(String action) throws Exception {
+		UUID commandId = UUID.randomUUID();
+		stub(action).thenReturn(new OperationChangeDto(operation(OperationStatus.ACTIVE),
+				List.of(OperationDroneResultDto.sent(1, CommandType.LOITER, commandId),
+						OperationDroneResultDto.skipped(2, "İHA yerde"))));
 
-		mvc.perform(post(path(action)))
+		mvc.perform(post("/api/operations/3/" + action))
 				.andExpect(status().isAccepted())
-				.andExpect(jsonPath("$.status").value("ACTIVE"));
-		verify(service).transition(3, action);
+				.andExpect(jsonPath("$.operation.status").value("ACTIVE"))
+				.andExpect(jsonPath("$.operation.drones[0].missionId").value(5))
+				.andExpect(jsonPath("$.results[0].outcome").value("SENT"))
+				.andExpect(jsonPath("$.results[0].command").value("LOITER"))
+				.andExpect(jsonPath("$.results[0].commandId").value(commandId.toString()))
+				.andExpect(jsonPath("$.results[1].outcome").value("SKIPPED"))
+				.andExpect(jsonPath("$.results[1].reason").value("İHA yerde"));
 	}
 
 	@ParameterizedTest
-	@EnumSource(OperationAction.class)
-	void refusedTransitionIs409(OperationAction action) throws Exception {
-		when(service.transition(3, action))
-				.thenThrow(OperationStateException.transition(3, OperationStatus.COMPLETED, action));
+	@ValueSource(strings = { "start", "pause", "resume", "complete", "abort" })
+	void refusedTransitionIs409(String action) throws Exception {
+		stub(action).thenThrow(OperationStateException.transition(3, OperationStatus.COMPLETED,
+				OperationAction.valueOf(action.toUpperCase(Locale.ROOT))));
 
-		mvc.perform(post(path(action)))
+		mvc.perform(post("/api/operations/3/" + action))
 				.andExpect(status().isConflict())
 				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
 				.andExpect(jsonPath("$.title").value("Operation state conflict"))
 				.andExpect(jsonPath("$.detail").value(containsString("durumu \"tamamlandı\"")))
 				.andExpect(jsonPath("$.operationId").value(3))
 				.andExpect(jsonPath("$.operationStatus").value("COMPLETED"));
+	}
+
+	@Test
+	void completeReturnsHomeOnlyWhenAsked() throws Exception {
+		mvc.perform(post("/api/operations/3/complete").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"returnHome\":true}")).andExpect(status().isAccepted());
+		verify(commandService).complete(3, true);
+
+		mvc.perform(post("/api/operations/3/complete").contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isAccepted());
+		verify(commandService).complete(3, false);
+	}
+
+	@Test
+	void startWithABusyDroneIs409() throws Exception {
+		when(commandService.start(3)).thenThrow(new DroneBusyException(3, List.of(1), List.of("IHA-1 (\"Alaca\")")));
+
+		mvc.perform(post("/api/operations/3/start"))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.title").value("Drone in another operation"))
+				.andExpect(jsonPath("$.detail").value(containsString("IHA-1 (\"Alaca\")")))
+				.andExpect(jsonPath("$.droneIds[0]").value(1));
+	}
+
+	@Test
+	void addDroneIs201() throws Exception {
+		when(commandService.addDrone(3, new OperationDroneRequestDto(1, 5L))).thenReturn(new OperationChangeDto(
+				operation(OperationStatus.PLANNED), List.of(OperationDroneResultDto.skipped(1, "Operasyon henüz başlamadı"))));
+
+		mvc.perform(post("/api/operations/3/drones").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"droneId\":1,\"missionId\":5}"))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.operation.drones[0].droneId").value(1))
+				.andExpect(jsonPath("$.results[0].outcome").value("SKIPPED"));
+	}
+
+	@Test
+	void addDroneWithoutAnIdIs400InTurkish() throws Exception {
+		mvc.perform(post("/api/operations/3/drones").contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail").value("İHA kimliği (droneId) verilmeli"));
+		verifyNoInteractions(commandService);
+	}
+
+	@Test
+	void addDroneRefusals() throws Exception {
+		OperationDroneRequestDto request = new OperationDroneRequestDto(1, null);
+		when(commandService.addDrone(3, request)).thenThrow(new DroneAlreadyInOperationException(3, 1));
+		when(commandService.addDrone(4, request))
+				.thenThrow(OperationStateException.drones(4, OperationStatus.ABORTED));
+
+		mvc.perform(post("/api/operations/3/drones").contentType(MediaType.APPLICATION_JSON).content("{\"droneId\":1}"))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail").value("IHA-1 zaten bu operasyonda"));
+		mvc.perform(post("/api/operations/4/drones").contentType(MediaType.APPLICATION_JSON).content("{\"droneId\":1}"))
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.operationStatus").value("ABORTED"));
+	}
+
+	@Test
+	void removeDroneIs204Or404() throws Exception {
+		doThrow(new OperationDroneNotFoundException(3, 2)).when(commandService).removeDrone(3, 2);
+
+		mvc.perform(delete("/api/operations/3/drones/1")).andExpect(status().isNoContent());
+		verify(commandService).removeDrone(3, 1);
+		mvc.perform(delete("/api/operations/3/drones/2"))
+				.andExpect(status().isNotFound())
+				.andExpect(jsonPath("$.detail").value("IHA-2 bu operasyonda değil"));
 	}
 
 	@Test
@@ -162,12 +252,19 @@ class OperationControllerTest {
 				.andExpect(jsonPath("$.detail").value("Operasyon silinemez: durumu \"aktif\""));
 	}
 
-	private static String path(OperationAction action) {
-		return "/api/operations/3/" + action.name().toLowerCase(Locale.ROOT);
+	private OngoingStubbing<OperationChangeDto> stub(String action) {
+		return when(switch (action) {
+			case "start" -> commandService.start(3);
+			case "pause" -> commandService.pause(3);
+			case "resume" -> commandService.resume(3);
+			case "complete" -> commandService.complete(3, false);
+			default -> commandService.abort(3);
+		});
 	}
 
 	private static OperationDto operation(OperationStatus status) {
-		return new OperationDto(3L, "Şafak", "Gözetleme", status, null, null, T0, T0);
+		return new OperationDto(3L, "Şafak", "Gözetleme", status, null, null, T0, T0,
+				List.of(new OperationDroneDto(1, 5L, T0)));
 	}
 
 }
