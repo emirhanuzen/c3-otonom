@@ -73,7 +73,7 @@ class FenceSyncServiceTest {
 		state = state(SESSION, LinkStatus.ONLINE, 38.6, 39.3);
 		lenient().when(liveStateService.findAll()).thenAnswer(invocation -> List.of(state));
 		lenient().when(liveStateService.find(DRONE)).thenAnswer(invocation -> Optional.of(state));
-		lenient().when(commandService.issue(eq(DRONE), eq(CommandType.FENCE_UPLOAD), anyMap())).thenAnswer(invocation -> {
+		lenient().when(commandService.issueBySystem(eq(DRONE), eq(CommandType.FENCE_UPLOAD), anyMap())).thenAnswer(invocation -> {
 			CommandDto command = command(UUID.randomUUID(), invocation.getArgument(2), CommandStatus.PENDING, null);
 			issued.add(command);
 			return command;
@@ -239,7 +239,7 @@ class FenceSyncServiceTest {
 
 	@Test
 	void uploadThatCannotBeIssuedIsFailed() {
-		when(commandService.issue(eq(DRONE), eq(CommandType.FENCE_UPLOAD), anyMap()))
+		when(commandService.issueBySystem(eq(DRONE), eq(CommandType.FENCE_UPLOAD), anyMap()))
 				.thenThrow(new DroneNotOnlineException(DRONE, LinkStatus.STALE));
 		FenceSyncService service = service(true);
 
@@ -252,7 +252,7 @@ class FenceSyncServiceTest {
 
 	@Test
 	void commandFailedWhilePublishingIsFinishedAtOnce() {
-		when(commandService.issue(eq(DRONE), eq(CommandType.FENCE_UPLOAD), anyMap())).thenAnswer(invocation -> {
+		when(commandService.issueBySystem(eq(DRONE), eq(CommandType.FENCE_UPLOAD), anyMap())).thenAnswer(invocation -> {
 			CommandDto command = command(UUID.randomUUID(), invocation.getArgument(2), CommandStatus.FAILED,
 					"could not be sent: RabbitMQ is not reachable");
 			issued.add(command);

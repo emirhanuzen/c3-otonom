@@ -48,7 +48,7 @@ Tüm renkler `:root` üzerinde CSS değişkeni olarak tanımlanır; kodda doğru
 | `--accent-strong` | `#6a5fc1` | Vurgulu dolgu (seçili rozet, aktif operasyon durumu); üstünde beyaz metin |
 | `--primary-fill` | `#f2f0f7` | Birincil buton zemini (koyu temada açık buton) |
 | `--primary-text` | `#150f23` | Birincil buton metni |
-| `--brand-lime` | `#c2ef4e` | Yalnız üst şeritteki aktif operasyon adı etiketi (bkz. bölüm 5). Başka hiçbir yerde kullanılmaz. |
+| `--brand-lime` | `#c2ef4e` | Yalnız üst şeritteki süren (aktif ya da duraklatılmış) operasyonun adı etiketi (bkz. bölüm 5). Başka hiçbir yerde kullanılmaz. |
 
 ### Durum (anlamı sabit, değiştirilmez)
 | Token | Değer | Kullanım |
@@ -129,7 +129,7 @@ Hepsi büyük harf, 12 px / 700, `letter-spacing: 0.02em`, yükseklik 32 px, kö
 - Uyarı/kritik: şeffaf zemin, `--warn` / `--crit` kenarlık ve metin (`DURAKLATILDI`, `ARMED`, `İPTAL`).
 
 ### Üst şerit
-Sol: ürün adı (büyük harf, 13 px / 700, geniş harf aralığı). Orta: aktif operasyon adı **lime etiketi** içinde (`--brand-lime` zemin, `--bg-0` metin, 4 px köşe, büyük harf) + mono T+ sayacı (`T+00:14:32`); aktif operasyon yoksa bu alan görünmez. Ardından UTC ve yerel saat (mono). Sağ: `SİMÜLASYON` etiketi (sadece sim profili, `--warn` kenarlıklı rozet), sunucu bağlantı noktası, alarm rozeti (sayı; kritik varsa `--crit` dolgu).
+Sol: ürün adı (büyük harf, 13 px / 700, geniş harf aralığı). Orta: süren operasyonun adı **lime etiketi** içinde (`--brand-lime` zemin, `--bg-0` metin, 4 px köşe, büyük harf) + mono T+ sayacı (`T+00:14:32`). Operasyon duraklatılınca etiket yerinde kalır, yanına `--warn` kenarlıklı `DURAKLATILDI` rozeti gelir ve T+ sayacı görünmeye devam eder (sayaç başlangıçtan beri geçen süreyi gösterir, duraklatma onu durdurmaz). Aynı anda birden fazla operasyon sürüyorsa önce aktif olan, sonra duraklatılmış olan gösterilir; diğerlerinin sayısı sayacın yanına `+1` gibi yazılır. Süren operasyon yoksa bu alan görünmez. Ardından UTC ve yerel saat (mono). Sağ: `SİMÜLASYON` etiketi (sadece sim profili, `--warn` kenarlıklı rozet), sunucu bağlantı noktası, alarm rozeti (sayı; kritik varsa `--crit` dolgu).
 
 ### İHA listesi satırı
 `● IHA-2  ▬  AUTO  98 m  22 m/s  %76  ⚠` tek satır. Durum noktası bağlantıyı, son sütun en yüksek aktif alarm seviyesini gösterir. Seçili satır `--bg-2` zemin ve sol kenarda 2 px `--accent` çizgi.
@@ -155,7 +155,7 @@ Panel içinde, eylemin hemen altında açılır (modal ve `window.confirm` yok).
 `--bg-0` zemin, 1 px `--line` kenarlık, 6 px köşe, 13 px metin, iç boşluk 6px 10px. Odakta 2 px `--accent` halka.
 
 ### Olay günlüğü
-Satır başına tek olay, üç sütun: mono zaman (`14:32:07`), İHA etiketi (mono, ayrı sütun; operasyonun bütünüyle ilgili olayda boş), tek satır Türkçe özet. Satırlar arasında 1 px `--line`. `ERROR` önem derecesindeki satırlarda (komut reddedildi, başarısız, süresi doldu, zaman aşımı) solda 2 px `--crit` şerit; `WARN` (ertelendi, atlandı) ve `INFO` satırları renksizdir. Başka renk yok.
+Satır başına tek olay, üç sütun: mono zaman (`14:32:07`), İHA etiketi (mono, ayrı sütun; operasyonun bütünüyle ilgili olayda boş), Türkçe özet. `INFO` ve `WARN` satırlarında özet tek satırdır; sığmayan kısım "…" ile kesilir, tam metin tooltip'te (`title`) görünür. `ERROR` satırları kısaltılmaz: hata ve sebep tam yazılır, gerekirse alt satıra kayar. Satırlar arasında 1 px `--line`. `ERROR` önem derecesindeki satırlarda (komut reddedildi, başarısız, süresi doldu, zaman aşımı) solda 2 px `--crit` şerit; `WARN` (ertelendi, atlandı) ve `INFO` satırları renksizdir. Başka renk yok.
 
 ## 6. Harita sembolojisi
 
@@ -185,7 +185,7 @@ Satır başına tek olay, üç sütun: mono zaman (`14:32:07`), İHA etiketi (mo
 ## 9. Kabul kontrol listesi (her arayüz değişikliğinde)
 
 - [ ] Normal durumda ekranda yeşil/kırmızı/turuncu sadece durum noktalarında ve rozetlerde mi?
-- [ ] `--brand-lime` en fazla bir yerde mi (aktif operasyon etiketi)?
+- [ ] `--brand-lime` en fazla bir yerde mi (süren operasyonun etiketi)?
 - [ ] Her panelde en fazla bir birincil (dolgulu) buton mu var?
 - [ ] Bayat veri soluk ve "son veri" yaşıyla mı gösteriliyor?
 - [ ] Pasif her kontrol sebebini söylüyor mu?

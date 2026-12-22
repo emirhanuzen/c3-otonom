@@ -172,10 +172,15 @@
 		return [...operations].sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || b.id - a.id);
 	}
 
-	/** The ACTIVE operations, the latest started first; the top bar shows the first one. */
-	function activeOperations(operations) {
-		return operations.filter((o) => o.status === 'ACTIVE')
-			.sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || b.id - a.id);
+	/**
+	 * The running (ACTIVE or PAUSED) operations for the top bar, which shows the first one: the ACTIVE
+	 * before the PAUSED, the latest started first within each.
+	 */
+	function topbarOperations(operations) {
+		const rank = { ACTIVE: 0, PAUSED: 1 };
+		return operations.filter(isRunning)
+			.sort((a, b) => rank[a.status] - rank[b.status]
+				|| Date.parse(b.startedAt) - Date.parse(a.startedAt) || b.id - a.id);
 	}
 
 	/** known with the added events, each once, newest first (as the core orders them), at most limit. */
@@ -212,7 +217,7 @@
 		resultLines,
 		hasRejection,
 		sorted,
-		activeOperations,
+		topbarOperations,
 		mergeEvents,
 		memberChanges,
 	};

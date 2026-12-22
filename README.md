@@ -13,15 +13,19 @@ Fiziksel İHA kullanılmaz. İHA'ları, gerçek İHA'larda da çalışan ArduPil
 
 ![Operatör arayüzü](docs/images/arayuz-genel.png)
 
-**Seçili İHA kartı:** yapay ufuk, pusula, yerden ve kalkışa göre irtifa, görev ilerlemesi
+**Aktif operasyon:** göreve çıkmış iki İHA; üst şeritte operasyon etiketi ve T+ sayacı
+
+![Aktif operasyon](docs/images/operasyon-genel.png)
+
+**Seçili İHA kartı:** yapay ufuk, pusula, yerden ve kalkışa göre irtifa, görev ilerlemesi, bağlı olduğu operasyon
 
 ![İHA kartı](docs/images/iha-karti.png)
 
-**Rota planlama:** yasak bölgeyi dolaşan A* rotası
+**Rota planlama:** "Noktaya git" için yasak bölgeleri dolaşan A* rotası, gönderilmeden önce onaya sunulur
 
 ![Rota planlama](docs/images/rota-planlama.png)
 
-**Görev planlama:** doğrulanmış çok noktalı görev
+**Görev planlama:** doğrulanmış çok noktalı görev, keskin dönüş uyarıları ve görevi uçan İHA'nın ilerlemesi
 
 ![Görev planlama](docs/images/gorev-planlama.png)
 
@@ -36,8 +40,10 @@ ArduPlane SITL ──MAVLink──► Kenar adaptörü ──► RabbitMQ ──
 
 - **Kenar adaptörü:** İHA'lardan MAVLink okur, sürümlü JSON'a çevirir, yerel tamponda tutar ve onaylı yayınla RabbitMQ'ya gönderir. Merkezden gelen komutları MAVLink'e çevirip uygular.
 - **RabbitMQ:** Telemetri ve komut kanalları ayrıdır. Telemetride kayıt yolu (kayıpsız) ile canlı yol (sadece güncel veri) ayrılır; komutların 10 saniyelik ömrü vardır.
-- **Core:** Telemetriyi tekrarsız olarak PostGIS'e kaydeder, İHA'ların canlı durumunu ve uçuş aşamasını tutar, kural motorunu çalıştırır, yasak bölge ve rota hesaplarını yapar, komutları doğrulayıp gönderir.
-- **Web arayüzü:** Canlı harita, seçili İHA kartı (yapay ufuk, pusula, yerden ve kalkışa göre irtifa), alarm paneli, görev ve bölge yönetimi.
+- **Core:** Telemetriyi tekrarsız olarak PostGIS'e kaydeder, İHA'ların canlı durumunu ve uçuş aşamasını tutar, kural motorunu çalıştırır, yasak bölge ve rota hesaplarını yapar, komutları doğrulayıp gönderir, operasyonları yönetir.
+- **Web arayüzü:** Canlı harita, seçili İHA kartı (yapay ufuk, pusula, yerden ve kalkışa göre irtifa), alarm paneli, operasyon, görev ve bölge yönetimi.
+
+Arayüz, komuta-kontrol yer istasyonlarının sakin ve veri yoğun ekran dilini izler: derin mor zemin, renk yalnızca anormal durumda, büyük harfli komut etiketleri ve tek vurgu rengi olarak üst şeritteki aktif operasyon etiketi; kurallar [docs/DESIGN.md](docs/DESIGN.md) içindedir.
 
 Mimari kararlar `docs/adr/`, mesaj sözleşmeleri `docs/contracts/`, arayüz tasarım rehberi `docs/DESIGN.md` içindedir.
 
@@ -61,6 +67,36 @@ Mimari kararlar `docs/adr/`, mesaj sözleşmeleri `docs/contracts/`, arayüz tas
 - Komutlar en fazla bir kez uygulanır; 10 saniyeden eski komut uygulanmaz.
 - Otopilotun ret sebepleri (PreArm mesajları) Türkçe olarak gösterilir.
 
+### Operasyon katmanı
+Operasyon, birden fazla İHA'yı tek bir amaç altında toplar: ad ve amaç verilir, İHA'lar eklenir ve her birine uçacağı görev atanır (görevsiz İHA yedek olarak katılır). Operatör filoyu tek tek değil, operasyon üzerinden yönetir: başlat, duraklat, devam, tamamla, iptal.
+
+```
+Planlandı ──başlat──► Aktif ⇄ Duraklatıldı ──tamamla / iptal──► Tamamlandı / İptal
+```
+
+Tamamlama ve iptal hem aktif hem duraklatılmış operasyonda yapılabilir; biten operasyon geçmiş olarak kalır.
+
+- **Başlat:** görevi olan her İHA'nın görevi başlatılır (gerekirse kalkış, görev yükleme ve otomatik uçuş).
+- **Duraklat:** süren görev başlatmaları iptal edilir, havadaki İHA'lar bekleme (LOITER) moduna geçer.
+- **Devam:** havadaki İHA'lar görevlerine kaldıkları yerden döner; görevi henüz başlamamış İHA'nın görevi başlatılır.
+- **Tamamla:** istenirse havadaki İHA'lar eve döner, istenmezse komut gönderilmez. **İptal:** havadaki İHA'lar eve döner (RTL).
+- Bir İHA aynı anda en fazla bir aktif ya da duraklatılmış operasyonda olabilir. Ad ve amaç yalnızca planlama aşamasında değişir; İHA eklenip çıkarılması operasyon bitene kadar mümkündür, aktif operasyona eklenen İHA'nın görevi hemen başlatılır.
+- **Güvenlik:** Operasyonun gönderdiği her komut tek tek İHA komutlarıyla aynı yoldan geçer; uçuş aşamasına dayalı kural tablosu (`CommandRules`) burada da geçerlidir. Bir İHA'nın reddi diğerlerini durdurmaz. Yerdeki, inen ya da eve dönen İHA'ya dokunulmaz: örneğin kritik batarya yüzünden otomatik olarak eve dönen bir İHA'ya duraklatmada bekleme ya da devamda göreve dönüş komutu gönderilmez.
+- **Olay günlüğü:** Durum değişiklikleri, eklenen ve çıkarılan İHA'lar, gönderilen komutlar ve sonuçları, operasyondaki İHA'ların alarmları saat ve İHA etiketiyle kaydedilir ve WebSocket üzerinden canlı gösterilir. Atlanan ya da ertelenen komutlar uyarı, reddedilen ya da başarısız olanlar hata olarak işaretlenir.
+- Arayüzde üst şerit aktif operasyonun adını ve T+ sayacını gösterir; İHA kartı İHA'nın hangi operasyonda olduğunu yazar.
+
+**Operasyon listesi:** duruma göre süzme, İHA sayısı ve geçen süre
+
+![Operasyon listesi](docs/images/operasyon-liste.png)
+
+**Operasyon detayı:** amaç, İHA ve görev atamaları, eylemler ve canlı olay günlüğü
+
+![Operasyon detayı](docs/images/operasyon-detay.png)
+
+**Duraklatılan operasyon:** üst şeritte etiket yanında DURAKLATILDI rozeti; İHA'ya giden bekleme komutu ve kabulü günlükte
+
+![Duraklatılan operasyon](docs/images/operasyon-duraklatildi.png)
+
 ### Yasak bölgeler (üç katman)
 1. **Tespit ve tahmin:** Tüm filo için tek PostGIS sorgusuyla ihlal ve 30 saniyelik rota tahmini.
 2. **Otopilot koruması:** Bölgeler sadeleştirilip MAVLink fence protokolüyle İHA'ya yüklenir; bağlantı kopsa bile uçak bölgeye girmez.
@@ -76,12 +112,12 @@ Kalıcı bölgeler (havalimanı, askerî alanlar) OpenStreetMap'ten içe aktarı
 - Uçarken değiştirilen görev için sürüm kontrolü ve yeniden yükleme.
 
 ### Arazi takibi
-- SRTM arazi verisiyle yerden yükseklik; görevler "yerden" irtifayla uçulur.
-- Arazi verisi yoksa sistem otomatik olarak kalkışa göre irtifaya geçer ve bunu bildirir.
+- Yerden yükseklik otopilotun kendi arazi verisinden (MAVLink `TERRAIN_REPORT`) gelir; görevler "yerden" irtifayla uçulur.
+- Otopilotta arazi verisi yoksa sistem otomatik olarak kalkışa göre irtifaya geçer ve bunu bildirir.
 
 ### Simülasyon ve test
 - `sim` profilinde test sayfası ve arıza enjeksiyonu: batarya boşaltma, GPS kesme, bağlantı koparma, alçak irtifa.
-- 800'ü aşkın otomatik test (core ~590, adaptör ~230); veritabanı testleri gerçek PostGIS'e karşı çalışır.
+- 1100'ü aşkın otomatik test (core 846, adaptör 271); veritabanı testleri gerçek PostGIS'e karşı çalışır.
 
 ## Teknolojiler
 
@@ -93,7 +129,7 @@ Kalıcı bölgeler (havalimanı, askerî alanlar) OpenStreetMap'ten içe aktarı
 | Core | Java 21, Spring Boot 4, Spring Data JPA, Flyway, WebSocket (STOMP), Swagger |
 | Veritabanı | PostgreSQL, PostGIS, Hibernate Spatial, JTS |
 | Arayüz | HTML/CSS/JavaScript, Leaflet, milsymbol (MIL-STD-2525) |
-| Harita verisi | OpenStreetMap, SRTM arazi verisi |
+| Harita verisi | OpenStreetMap; arazi yüksekliği otopilottan (`TERRAIN_REPORT`) |
 | Altyapı ve test | Docker Compose, WSL2 (Ubuntu), JUnit, pytest |
 
 ## Klasör yapısı
@@ -134,6 +170,28 @@ Gereksinimler: Docker Desktop, Java 21, WSL2 (Ubuntu) içinde ArduPilot ve Pytho
 
 Testler: `core/` içinde `./mvnw test` (PostGIS ve RabbitMQ açık olmalı), `edge-adapter/` içinde `python -m pytest`.
 
+## REST uç noktaları
+
+Tüm uç noktalar açıklamalarıyla Swagger'da (`/swagger-ui.html`) listelenir. Hatalar `ProblemDetail` ile Türkçe açıklamayla döner; izin verilmeyen durum geçişleri 409 alır.
+
+| Yöntem | Yol | Açıklama |
+| --- | --- | --- |
+| GET | `/api/operations` | Operasyonlar; `?status=ACTIVE` gibi tek duruma göre süzülebilir |
+| POST | `/api/operations` | Operasyon oluştur (ad, amaç); Planlandı durumunda başlar |
+| GET | `/api/operations/{id}` | Tek operasyon, İHA'ları ve görevleriyle |
+| PUT | `/api/operations/{id}` | Ad ve amacı düzenle (yalnızca Planlandı) |
+| DELETE | `/api/operations/{id}` | Operasyonu sil (yalnızca Planlandı) |
+| GET | `/api/operations/{id}/events` | Olay günlüğü, yeniden eskiye; `?limit=` (1–1000, varsayılan 200) |
+| POST | `/api/operations/{id}/start` | Başlat: Planlandı → Aktif |
+| POST | `/api/operations/{id}/pause` | Duraklat: Aktif → Duraklatıldı |
+| POST | `/api/operations/{id}/resume` | Devam: Duraklatıldı → Aktif |
+| POST | `/api/operations/{id}/complete` | Tamamla; gövdede `returnHome` ile havadaki İHA'lar eve döner |
+| POST | `/api/operations/{id}/abort` | İptal; havadaki İHA'lar eve döner |
+| POST | `/api/operations/{id}/drones` | İHA ekle (`droneId`, isteğe bağlı `missionId`) |
+| DELETE | `/api/operations/{id}/drones/{droneId}` | İHA'yı operasyondan çıkar; İHA'ya komut gönderilmez |
+
+Durum değiştiren uç noktalar her İHA için sonucu da döner (gönderildi, atlandı, ertelendi, reddedildi ve sebebi).
+
 ## Mevcut durum
 
 - [x] Kenar adaptörü, kayıpsız telemetri iletimi ve PostGIS'e kayıt
@@ -144,7 +202,8 @@ Testler: `core/` içinde `./mvnw test` (PostGIS ve RabbitMQ açık olmalı), `ed
 - [x] Görev planlama, doğrulama, otomatik düzeltme ve tek tuşla başlatma
 - [x] Arazi takipli irtifa ve rotadan sapma takibi
 - [x] Komuta-kontrol arayüzü (koyu tema, uçuş göstergeleri, askerî semboloji)
-- [ ] Operasyon planlama katmanı (saatli operasyonlar, onay akışı, operasyon raporu)
+- [x] Operasyon katmanı: İHA ve görev atama, durum akışı, toplu komut dağıtımı, canlı olay günlüğü
+- [ ] Saatli operasyonlar, onay akışı ve operasyon raporu
 - [ ] İHA'lar arası çarpışma uyarısı
 - [ ] GPS sahteciliği tespiti
 - [ ] Uçuş tekrar oynatma ve analiz

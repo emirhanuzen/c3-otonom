@@ -98,6 +98,8 @@ Kanal geçmişi tekrarlamaz: bağlanan (ya da yeniden bağlanan) istemci önce a
 | `ALARM` | Alarm oluştu, kritik seviyeye yükseldi, onaylandı ya da kapandı | Alarm |
 | `NOTE` | Not; core yeniden başlayınca süren operasyonlara "Sunucu yeniden başladı" yazılır | `null` |
 
+**Sistemin bakım komutları.** Core'un kendiliğinden ve tekrar tekrar gönderdiği komutlar (şimdilik otopilot bölgelerini güncel tutan `FENCE_UPLOAD`; REST/WebSocket kaydında `issuedBy` = `"SYSTEM"`) günlüğe yazılmaz: ne `COMMAND` ne de kabul edilen sonucu. Yalnızca başarısız olurlarsa (reddedildi, başarısız, süresi doldu, zaman aşımı) İHA'nın süren operasyonuna `ERROR` önem derecesiyle `COMMAND_RESULT` yazılır. Operatörün ve operasyonun verdiği komutlar (operatörün REST'le gönderdiği `FENCE_UPLOAD` dahil, `issuedBy` `null`) eskisi gibi yazılır. Bu kural mesaj biçimini değiştirmez; yalnızca daha az olay yazılır.
+
 Hangi olayın hangi operasyona yazıldığı `docs/design/operasyon-katmani.md` bölüm 3'tedir. Günlük en iyi çaba ile tutulur: yazılamayan olay loglanır ve kaybolur, komut ve alarm akışı bundan etkilenmez.
 
 ## Günlüğü okuma

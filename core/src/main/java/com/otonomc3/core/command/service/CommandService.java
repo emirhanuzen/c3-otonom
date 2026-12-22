@@ -69,6 +69,12 @@ public class CommandService {
 	public static final int MAX_LIMIT = 500;
 	/** The note of a command whose altitudes fell back from TERRAIN to RELATIVE (see altitudeFrame). */
 	public static final String TERRAIN_FALLBACK_NOTE = "Arazi verisi yok, kalkışa göre irtifa kullanıldı";
+	/**
+	 * issuedBy of a command the core sends by itself, over and over, as part of its upkeep (the fence
+	 * sync's FENCE_UPLOAD); null for any other command. An operation's log leaves such a command out
+	 * unless it fails.
+	 */
+	public static final String SYSTEM = "SYSTEM";
 	/** The commands whose altitudes go with an altFrame param. */
 	private static final Set<CommandType> ALTITUDE_COMMANDS = EnumSet.of(CommandType.GOTO, CommandType.ROUTE,
 			CommandType.MISSION_UPLOAD, CommandType.LAND);
@@ -152,6 +158,19 @@ public class CommandService {
 	 * core sent the command by itself), put before the core's own note.
 	 */
 	public CommandDto issue(int droneId, CommandType requestedType, Map<String, Object> rawParams, String callerNote) {
+		return issue(droneId, requestedType, rawParams, callerNote, null);
+	}
+
+	/**
+	 * Like {@link #issue(int, CommandType, Map)}, for a command of the core's own upkeep: its issuedBy is
+	 * {@link #SYSTEM}. The checks are the same.
+	 */
+	public CommandDto issueBySystem(int droneId, CommandType type, Map<String, Object> rawParams) {
+		return issue(droneId, type, rawParams, null, SYSTEM);
+	}
+
+	private CommandDto issue(int droneId, CommandType requestedType, Map<String, Object> rawParams, String callerNote,
+			String issuedBy) {
 		CommandType type = requestedType;
 		// A LAND's params are planned below; what the request carried is not used.
 		Map<String, Object> params = type == CommandType.LAND ? Map.of() : CommandValidator.validate(type, rawParams);
@@ -212,6 +231,7 @@ public class CommandService {
 		entity.setStatus(CommandStatus.PENDING);
 		entity.setIssuedAt(clock.instant());
 		entity.setNote(callerNote == null ? note : note == null ? callerNote : callerNote + ". " + note);
+		entity.setIssuedBy(issuedBy);
 		CommandDto pending = broadcast(mapper.toDto(repository.save(entity)));
 		announce(new CommandIssuedEvent(pending), pending.id());
 

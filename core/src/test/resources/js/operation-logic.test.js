@@ -148,10 +148,17 @@ const tests = {
 		assertEqual(Logic.sorted(list).map((o) => o.id), [5, 3, 6, 2, 4, 1], 'order');
 	},
 
-	'the top bar takes the ACTIVE operation started last'() {
+	'the top bar takes the ACTIVE operation started last, then the PAUSED ones'() {
 		const list = [operation('ACTIVE', { id: 1 }), operation('ACTIVE', { id: 2, startedAt: '2026-12-21T10:00:00Z' }),
-			operation('PAUSED', { id: 3, startedAt: '2026-12-21T11:00:00Z' }), operation('PLANNED', { id: 4 })];
-		assertEqual(Logic.activeOperations(list).map((o) => o.id), [2, 1], 'active');
+			operation('PAUSED', { id: 3, startedAt: '2026-12-21T11:00:00Z' }), operation('PLANNED', { id: 4 }),
+			operation('COMPLETED', { id: 5 }), operation('ABORTED', { id: 6 })];
+		assertEqual(Logic.topbarOperations(list).map((o) => o.id), [2, 1, 3], 'running');
+	},
+
+	'the top bar keeps a paused operation when it is the only running one'() {
+		const list = [operation('PAUSED', { id: 1 }), operation('COMPLETED', { id: 2 })];
+		assertEqual(Logic.topbarOperations(list).map((o) => o.id), [1], 'paused');
+		assertEqual(Logic.topbarOperations([operation('PLANNED', { id: 3 })]), [], 'none running');
 	},
 
 	'a drone belongs to the running operation only'() {

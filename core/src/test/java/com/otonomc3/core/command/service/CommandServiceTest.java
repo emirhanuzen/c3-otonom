@@ -12,6 +12,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
@@ -169,6 +170,33 @@ class CommandServiceTest {
 		assertThat(message.getValue().type()).isEqualTo(CommandType.GOTO);
 		assertThat(message.getValue().issuedAt()).isEqualTo(T0);
 		verify(messagingTemplate).convertAndSend(eq("/topic/commands"), eq(command));
+	}
+
+	@Test
+	void aCommandOfTheCoresUpkeepIsIssuedBySystemOthersByNoOne() throws Exception {
+		Map<String, Object> fence = Map.of("version", "v1", "action", "RTL",
+				"polygons", List.of(List.of(List.of(38.60, 39.20), List.of(38.61, 39.20), List.of(38.61, 39.21))));
+
+		CommandDto upkeep = service(false).issueBySystem(1, CommandType.FENCE_UPLOAD, fence);
+		CommandDto operator = service(false).issue(1, CommandType.FENCE_UPLOAD, fence);
+
+		assertThat(upkeep.issuedBy()).isEqualTo(CommandService.SYSTEM);
+		assertThat(table.get(upkeep.id()).getIssuedBy()).isEqualTo(CommandService.SYSTEM);
+		assertThat(upkeep.status()).isEqualTo(CommandStatus.PENDING);
+		assertThat(operator.issuedBy()).isNull();
+		ArgumentCaptor<Object> issued = ArgumentCaptor.forClass(Object.class);
+		verify(eventPublisher, times(2)).publishEvent(issued.capture());
+		assertThat(issued.getAllValues()).containsExactly(new CommandIssuedEvent(upkeep), new CommandIssuedEvent(operator));
+		verify(publisher, times(2)).publish(any());
+	}
+
+	@Test
+	void aCommandOfTheCoresUpkeepGoesThroughTheSameChecks() {
+		when(liveStateService.find(1)).thenReturn(Optional.of(state(1, LinkStatus.STALE)));
+
+		assertThatThrownBy(() -> service(false).issueBySystem(1, CommandType.FENCE_UPLOAD, Map.of("version", "v1",
+				"action", "RTL", "polygons", List.of()))).isInstanceOf(DroneNotOnlineException.class);
+		verifyNoInteractions(repository);
 	}
 
 	@Test

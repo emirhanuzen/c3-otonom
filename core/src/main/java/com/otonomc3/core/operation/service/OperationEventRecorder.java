@@ -9,6 +9,7 @@ import com.otonomc3.core.alarm.service.AlarmService;
 import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.command.service.CommandCompletedEvent;
 import com.otonomc3.core.command.service.CommandIssuedEvent;
+import com.otonomc3.core.command.service.CommandService;
 import com.otonomc3.core.operation.dto.OperationDroneDto;
 import com.otonomc3.core.operation.dto.OperationDroneResultDto;
 import com.otonomc3.core.operation.dto.OperationDroneResultDto.Outcome;
@@ -32,6 +33,11 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * <li>any other command or alarm: the ACTIVE or PAUSED operation the drone is in; when there is none,
  * nothing is written.</li>
  * </ul>
+ *
+ * <p>A command of the core's own upkeep (issuedBy {@link CommandService#SYSTEM}, the fence sync's
+ * FENCE_UPLOAD) is left out: neither it nor its result is written, unless the result is a failure
+ * (ERROR), which goes to the drone's running operation. Commands of the operator and of the operations
+ * are written as before.
  *
  * <p>The command and alarm services publish outside of any transaction, after their change is committed;
  * fallbackExecution makes the listeners run then too. They run in the thread of the command or alarm, so
@@ -65,6 +71,9 @@ public class OperationEventRecorder {
 	public void onCommandIssued(CommandIssuedEvent event) {
 		safely(event, () -> {
 			CommandDto command = event.command();
+			if (isSystem(command)) {
+				return; // the core's upkeep: only a failure is the operator's business (onCommandCompleted)
+			}
 			OperationCommandScope.current().or(() -> events.runningOperationOf(command.droneId()))
 					.ifPresent(operation -> add(operation, OperationEventType.COMMAND, command.droneId(),
 							command.id().toString(), OperationEventSummary.issued(command)));
@@ -76,11 +85,20 @@ public class OperationEventRecorder {
 	public void onCommandCompleted(CommandCompletedEvent event) {
 		safely(event, () -> {
 			CommandDto command = event.command();
+			OperationEventSeverity severity = OperationEventSeverity.of(command.status());
+			if (isSystem(command) && severity != OperationEventSeverity.ERROR) {
+				return;
+			}
+			// A failed system command was not logged when issued: it goes to the drone's running operation.
 			events.operationOf(command.id()).or(() -> events.runningOperationOf(command.droneId()))
-					.ifPresent(operation -> add(operation, OperationEventType.COMMAND_RESULT,
-							OperationEventSeverity.of(command.status()), command.droneId(), command.id().toString(),
-							OperationEventSummary.completed(command)));
+					.ifPresent(operation -> add(operation, OperationEventType.COMMAND_RESULT, severity,
+							command.droneId(), command.id().toString(), OperationEventSummary.completed(command)));
 		});
+	}
+
+	/** A command of the core's own upkeep (the fence sync), sent over and over without anyone asking. */
+	private static boolean isSystem(CommandDto command) {
+		return CommandService.SYSTEM.equals(command.issuedBy());
 	}
 
 	// --- Alarms --------------------------------------------------------------------------

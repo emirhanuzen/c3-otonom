@@ -15,7 +15,9 @@ import com.otonomc3.core.command.service.CommandType;
  * @param params      the validated params that were sent
  * @param detail      human-readable reason from the edge adapter or the core; null while PENDING
  * @param completedAt when the command left PENDING; null while PENDING
- * @param issuedBy    always null for now
+ * @param issuedBy    "SYSTEM" (CommandService.SYSTEM) for a command of the core's own upkeep (the fence
+ *                    sync's FENCE_UPLOAD), null for any other command. Filled in later; clients ignoring
+ *                    it are unaffected
  * @param note        the core's note on how the command was sent, for the operator (e.g. the terrain
  *                    fallback); null when there is none. Added later; clients ignoring it are unaffected
  * @param detailText  detail in Turkish for the operator (CommandDetailTranslator): each known part

@@ -517,7 +517,8 @@ body {
 	min-width: 0;
 }
 
-/* [ŞAFAK] T+00:14:32: the active operation, its name on the only lime spot of the page. */
+/* [ŞAFAK] (DURAKLATILDI) T+00:14:32: the running operation, its name on the only lime spot of the page;
+   a paused one keeps the label and gets a --warn badge beside it. */
 .topbar-operation {
 	display: flex;
 	align-items: center;
@@ -2478,9 +2479,20 @@ body.alarms-open .alarm-stack {
 	white-space: nowrap;
 }
 
-/* One line where it fits; a long reason goes on below rather than being cut. */
+/* INFO and WARN: one line, cut with "…"; the full text is in the title (DESIGN.md 5, event log). */
 .operation-events .summary {
+	flex: 1;
 	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* ERROR: the failure and its reason are written out in full, going on below rather than being cut. */
+.operation-events li.is-error .summary {
+	overflow: visible;
+	text-overflow: clip;
+	white-space: normal;
 	overflow-wrap: anywhere;
 }
 

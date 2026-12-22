@@ -192,6 +192,7 @@ window.OtonomOperations = (() => {
 		const formErrorEl = $('.operation-form-error');
 		const topbarEl = document.querySelector('.topbar-operation');
 		const topbarNameEl = topbarEl.querySelector('.operation-title');
+		const topbarPausedEl = topbarEl.querySelector('.operation-paused');
 		const topbarElapsedEl = topbarEl.querySelector('.num');
 
 		filterEl.addEventListener('change', renderList);
@@ -444,8 +445,14 @@ window.OtonomOperations = (() => {
 				// Empty for an event about the whole operation, so the summaries stay in one column.
 				const drone = element('span', 'drone mono', event.droneLabel ?? '');
 				// A missing or unknown severity counts as INFO (docs/contracts/operation-events-v1.md).
-				const item = element('li', event.severity === 'ERROR' ? 'is-error' : '');
-				item.append(time, drone, element('span', 'summary', event.summary));
+				const error = event.severity === 'ERROR';
+				const item = element('li', error ? 'is-error' : '');
+				const summary = element('span', 'summary', event.summary);
+				if (!error) {
+					// Cut to one line by the CSS; an ERROR line is written out in full instead.
+					summary.title = event.summary;
+				}
+				item.append(time, drone, summary);
 				return item;
 			}));
 		}
@@ -468,12 +475,17 @@ window.OtonomOperations = (() => {
 				detailElapsedEl.textContent = elapsed(operations.get(selectedId));
 			}
 
-			const active = Logic.activeOperations([...operations.values()]);
-			topbarEl.hidden = active.length === 0;
-			if (active.length > 0) {
-				topbarNameEl.textContent = Ui.upper(active[0].name);
-				topbarElapsedEl.textContent = elapsed(active[0]) + (active.length > 1 ? ` +${active.length - 1}` : '');
-				topbarEl.title = active.map((o) => `${o.name} · ${elapsed(o)}`).join('\n');
+			// An ACTIVE or PAUSED operation; a paused one keeps its label, marked DURAKLATILDI.
+			const running = Logic.topbarOperations([...operations.values()]);
+			topbarEl.hidden = running.length === 0;
+			if (running.length > 0) {
+				const paused = running[0].status === 'PAUSED';
+				topbarNameEl.textContent = Ui.upper(running[0].name);
+				topbarPausedEl.hidden = !paused;
+				topbarElapsedEl.textContent = elapsed(running[0]) + (running.length > 1 ? ` +${running.length - 1}` : '');
+				topbarEl.setAttribute('aria-label', paused ? 'Duraklatılmış operasyon' : 'Aktif operasyon');
+				topbarEl.title = running.map((o) => `${o.name} · ${Logic.STATUS_LABELS[o.status]} · ${elapsed(o)}`)
+					.join('\n');
 			}
 		}
 

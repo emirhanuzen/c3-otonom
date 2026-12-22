@@ -1,6 +1,6 @@
 # Operasyon Katmanı — Tasarım Belgesi
 
-Durum: Aşama 1, 2, 3 ve 4 tamamlandı (kararlar kabul edildi, bkz. bölüm 9)
+Durum: Aşama 1, 2, 3, 4 ve 5 tamamlandı (kararlar kabul edildi, bkz. bölüm 9)
 Dal: `feat/operasyon-katmani`
 
 ## 1. Amaç
@@ -53,6 +53,7 @@ Operasyon katmanı **güvenlik kurallarını atlamaz**: her komut yine `CommandS
 - Operasyonun kendi gönderdiği komut o operasyona yazılır; operasyon o anda bitmiş olsa bile (iptal ve tamamlamadaki RTL'ler, ertelenenler dahil).
 - Komutun sonucu, komutun yazıldığı operasyona yazılır; operasyon bu arada bitmiş olsa bile.
 - Diğer komutlar ve alarmlar, İHA'nın ACTIVE ya da PAUSED operasyonuna yazılır; yoksa yazılmaz.
+- Core'un kendi bakım komutları (`CommandService.issueBySystem`, `issuedBy` = `SYSTEM`; şimdilik `FenceSyncService`'in `FENCE_UPLOAD`'u) yazılmaz; yalnızca başarısız sonuçları İHA'nın süren operasyonuna `ERROR` olarak yazılır. Canlı denemede dakikada bir gelen bölge yüklemeleri günlüğü dolduruyordu.
 
 **Ne yazılmaz:** telemetri; bir alarmın mesajına eklenen notlar ve UYARI'ya düşmesi. Bir alarm için oluşma, KRİTİK'e yükselme, onay ve kapanma birer olaydır; seviyesi inip çıkan alarmın yükselmesi bir kez yazılır. Komut gönderilmeyen İHA'lar (`SKIPPED`, `REJECTED`, `DEFERRED`) sebepleriyle, `refId`'siz `COMMAND_RESULT` olarak yazılır.
 
@@ -136,7 +137,12 @@ Her aşama ayrı commit; her biri kendi testleriyle biter.
 2. **İHA'lar ve görevler (tamamlandı):** `operation_drone`, tek aktif operasyon kuralı, `OperationCommandService` (start/pause/resume/abort komutları). Testler: mock'larla her geçişte doğru komutların doğru İHA'lara gittiği, reddedilen komutun diğerlerini durdurmadığı.
 3. **Olay günlüğü (tamamlandı):** `operation_event`, `ApplicationEvent`'ler, `OperationEventRecorder`, events uç noktası, WebSocket yayını. Testler: komut ve alarm olaylarının doğru operasyona yazıldığı; operasyonda olmayan İHA'nın olayı yazılmaz.
 4. **Arayüz (tamamlandı):** çekmece, form, onaylar, üst şerit sayacı, İHA kartı, günlük. DESIGN.md kabul listesi.
-5. **SITL uçtan uca test ve belgeler:** 3 İHA'lı operasyon başlat, duraklat, devam ettir, iptal et; README, `docs/contracts`, DESIGN.md güncellemesi.
+5. **SITL uçtan uca test ve belgeler (tamamlandı):** 3 İHA'lı operasyon başlat, duraklat, devam ettir, iptal et; README, `docs/contracts`, DESIGN.md güncellemesi. SITL'de canlı denendi (22.12.2026), tüm geçişler beklendiği gibi çalıştı:
+   - "Şafak" (2 İHA, görev 16 ve 11): başlat (kalkış, görev yükleme, göreve geçiş), duraklat (LOITER kabul edildi), iptal (RTL kabul edildi).
+   - "Yıldız" (İHA-3, görev 11): başlat, duraklat, devam ettir ve iptal. Duraklatmada İHA LOITER'a geçti, görev 2. noktada kaldı. Devamda RESUME_MISSION kabul edildi; İHA AUTO'ya döndü, görev baştan değil 2. noktadan sürdü ve ilerleme 45 sn'de %3,0'dan %6,3'e çıktı. İptalde RTL kabul edildi.
+   - İlk kalkış otopilot tarafından reddedildi ("PreArm: AHRS: not using configured AHRS type"). Red, olay günlüğüne ERROR olarak düştü, görev başlatması FAILED oldu. İHA aktif operasyondan çıkarılıp yeniden eklenince görev otomatik başlatıldı ve kalkış kabul edildi. Bu, "aktif operasyona eklenen İHA'nın görevi başlatılır" kuralını da canlı doğruladı.
+   - 3 İHA'yla aynı anda deneme yapılamadı: İHA-1 ve İHA-2'nin SITL bataryası önceki denemeden sonra %0'a inmişti.
+   - README ekran görüntüleriyle, DESIGN.md üst şerit ve olay günlüğü kurallarıyla güncellendi.
 
 ## 8. Kapsam dışı (sonra)
 

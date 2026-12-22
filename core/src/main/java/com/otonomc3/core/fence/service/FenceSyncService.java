@@ -33,7 +33,7 @@ import org.springframework.stereotype.Service;
  *
  * <p>For each ONLINE drone with a known position, {@link FencePlanner} computes the zones
  * it should have and their version. When that version differs from the one the autopilot
- * last accepted, a FENCE_UPLOAD command goes out through {@link CommandService} (it is not
+ * last accepted, a FENCE_UPLOAD command goes out through {@link CommandService#issueBySystem} (it is not
  * refused on the ground). The zone list is recomputed:
  * <ul>
  * <li>when the zones change or one becomes or stops being effective ({@link GeofencesChangedEvent});</li>
@@ -201,7 +201,7 @@ public class FenceSyncService {
 				"polygons", plan.polygons());
 		CommandDto command;
 		try {
-			command = commandService.issue(fence.droneId, CommandType.FENCE_UPLOAD, params);
+			command = commandService.issueBySystem(fence.droneId, CommandType.FENCE_UPLOAD, params);
 		} catch (RuntimeException e) {
 			log.warn("Drone {}: fence {} could not be sent: {}", fence.droneId, plan.version(), e.getMessage());
 			fence.failed = true;
