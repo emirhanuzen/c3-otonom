@@ -18,6 +18,7 @@
  */
 window.OtonomOperations = (() => {
 	const Logic = window.OtonomOperationLogic;
+	const Ui = window.OtonomUi;
 	const Layout = window.OtonomLayout;
 	const Commands = window.OtonomCommands;
 	const NAME_MAX_LENGTH = 100;
@@ -76,7 +77,7 @@ window.OtonomOperations = (() => {
 				${Object.entries(Logic.STATUS_LABELS)
 					.map(([status, text]) => `<option value="${status}">${text}</option>`).join('')}
 			</select>
-			<button type="button" class="operation-new">Yeni operasyon</button>
+			<button type="button" class="operation-new">YENİ OPERASYON</button>
 		</div>
 		<ul class="operation-list"></ul>
 		<div class="operation-detail" hidden>
@@ -89,8 +90,8 @@ window.OtonomOperations = (() => {
 			<ul class="operation-drones"></ul>
 			<div class="operation-buttons">
 				${Object.entries(Logic.ACTIONS)
-					.map(([action, { button }]) => `<button type="button" data-action="${action}">${button}</button>`).join('')}
-				<button type="button" class="operation-edit">Düzenle</button>
+					.map(([action, { button }]) => `<button type="button" data-action="${action}">${Ui.upper(button)}</button>`).join('')}
+				<button type="button" class="operation-edit">DÜZENLE</button>
 			</div>
 			<div class="operation-confirm" hidden>
 				<div class="text"></div>
@@ -100,37 +101,37 @@ window.OtonomOperations = (() => {
 					<span class="switch-track" aria-hidden="true"></span>
 				</label>
 				<div class="confirm-actions">
-					<button type="button" class="confirm-yes"></button>
-					<button type="button" class="confirm-no">Vazgeç</button>
+					<button type="button" class="confirm-yes primary"></button>
+					<button type="button" class="confirm-no ghost">VAZGEÇ</button>
 				</div>
 			</div>
 			<div class="mission-error operation-error" role="alert" hidden></div>
-			<h4 class="pane-group-title">Olay günlüğü</h4>
+			<h4 class="pane-group-title">OLAY GÜNLÜĞÜ</h4>
 			<ul class="operation-events"></ul>
 		</div>
 		<form class="operation-form" novalidate hidden>
 			<h3 class="operation-name operation-form-title"></h3>
-			<label class="operation-field"><span class="label">Ad</span>
+			<label class="operation-field"><span class="label">AD</span>
 				<input type="text" class="operation-form-name" maxlength="${NAME_MAX_LENGTH}"></label>
-			<label class="operation-field"><span class="label">Amaç</span>
+			<label class="operation-field"><span class="label">AMAÇ</span>
 				<input type="text" class="operation-form-objective" maxlength="${OBJECTIVE_MAX_LENGTH}"
 					placeholder="İsteğe bağlı"></label>
-			<span class="label">İHA'lar ve görevleri</span>
+			<span class="label">İHA'LAR VE GÖREVLERİ</span>
 			<ul class="operation-members"></ul>
 			<div class="operation-add">
 				<select aria-label="Eklenecek İHA"></select>
-				<button type="button">İHA ekle</button>
+				<button type="button">İHA EKLE</button>
 			</div>
 			<div class="operation-form-actions">
-				<button type="submit" class="primary">Kaydet</button>
-				<button type="button" class="operation-form-cancel">Vazgeç</button>
+				<button type="submit" class="primary">KAYDET</button>
+				<button type="button" class="operation-form-cancel ghost">VAZGEÇ</button>
 			</div>
 			<div class="mission-reason operation-save-reason" hidden></div>
 			<div class="operation-confirm operation-discard" hidden>
 				<div class="text">Kaydedilmemiş değişiklikler silinecek.</div>
 				<div class="confirm-actions">
-					<button type="button" class="confirm-yes">Değişiklikleri sil</button>
-					<button type="button" class="confirm-no">Düzenlemeye dön</button>
+					<button type="button" class="confirm-yes primary">DEĞİŞİKLİKLERİ SİL</button>
+					<button type="button" class="confirm-no ghost">DÜZENLEMEYE DÖN</button>
 				</div>
 			</div>
 			<div class="mission-error operation-form-error" role="alert" hidden></div>
@@ -161,6 +162,7 @@ window.OtonomOperations = (() => {
 		paneEl.innerHTML = MARKUP;
 		const $ = (selector) => paneEl.querySelector(selector);
 		const filterEl = $('.operation-filter');
+		const newEl = $('.operation-new');
 		const listEl = $('.operation-list');
 		const detailEl = $('.operation-detail');
 		const detailNameEl = detailEl.querySelector('.operation-name');
@@ -193,7 +195,7 @@ window.OtonomOperations = (() => {
 		const topbarElapsedEl = topbarEl.querySelector('.num');
 
 		filterEl.addEventListener('change', renderList);
-		$('.operation-new').addEventListener('click', () => leaveForm(() => openForm(null)));
+		newEl.addEventListener('click', () => leaveForm(() => openForm(null)));
 		editEl.addEventListener('click', () => openForm(operations.get(selectedId)));
 		actionButtons.forEach((button) => button.addEventListener('click', () => ask(button.dataset.action)));
 		confirmYesEl.addEventListener('click', carryOut);
@@ -361,8 +363,8 @@ window.OtonomOperations = (() => {
 		}
 
 		function statusPill(status) {
-			return element('span', `pill operation-status status-${status.toLowerCase()}`,
-				Logic.STATUS_LABELS[status] ?? status);
+			return element('span', `pill operation-status ${Logic.STATUS_BADGES[status] ?? ''}`,
+				Ui.upper(Logic.STATUS_LABELS[status] ?? status));
 		}
 
 		/** @param id null: none */
@@ -386,6 +388,8 @@ window.OtonomOperations = (() => {
 		function renderDetail() {
 			const operation = operations.get(selectedId);
 			detailEl.hidden = !operation || form !== null;
+			// One filled button (DESIGN.md 1.8): the form's or the chosen operation's, else "Yeni operasyon".
+			newEl.classList.toggle('primary', detailEl.hidden && form === null);
 			if (!operation) {
 				return;
 			}
@@ -404,13 +408,14 @@ window.OtonomOperations = (() => {
 			const locked = busy ? BUSY : (confirm ? ANSWER_FIRST : null);
 			actionButtons.forEach((button) => {
 				setBlocked(button, locked ?? blockReason(button.dataset.action, operation));
+				button.classList.toggle('primary', button.dataset.action === Logic.PRIMARY_ACTIONS[operation.status]);
 			});
 			setBlocked(editEl, locked ?? blockReason('EDIT', operation));
 
 			confirmEl.hidden = !confirm;
 			if (confirm) {
 				confirmEl.querySelector('.text').textContent = Logic.confirmText(confirm.action, operation);
-				confirmYesEl.textContent = Logic.ACTIONS[confirm.action].confirm;
+				confirmYesEl.textContent = Ui.upper(Logic.ACTIONS[confirm.action].confirm);
 				[confirmYesEl, confirmNoEl, returnEl].forEach((control) => setBlocked(control, busy ? BUSY : null));
 				returnRowEl.hidden = confirm.action !== 'COMPLETE';
 			}
@@ -463,7 +468,7 @@ window.OtonomOperations = (() => {
 			const active = Logic.activeOperations([...operations.values()]);
 			topbarEl.hidden = active.length === 0;
 			if (active.length > 0) {
-				topbarNameEl.textContent = active[0].name.toLocaleUpperCase('tr');
+				topbarNameEl.textContent = Ui.upper(active[0].name);
 				topbarElapsedEl.textContent = elapsed(active[0]) + (active.length > 1 ? ` +${active.length - 1}` : '');
 				topbarEl.title = active.map((o) => `${o.name} · ${elapsed(o)}`).join('\n');
 			}

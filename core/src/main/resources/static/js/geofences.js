@@ -7,7 +7,7 @@
  * Zones come from GET /api/geofences and /topic/geofences; both carry the full
  * GeoJSON FeatureCollection. Effective zones are translucent polygons colored by
  * kind (tokens of map.css): PERMANENT (imported from OpenStreetMap) dark red with a lock
- * in the label, TEMPORARY orange and dashed with its end time, MISSION purple. Zones that
+ * in the label, TEMPORARY orange and dashed with its end time, MISSION purple and dashed. Zones that
  * are not effective (passive, not started yet or expired) are gray and dashed. Clicking a
  * zone opens a small panel; TEMPORARY and MISSION zones can be switched active/passive or
  * deleted there (with a confirmation inside the panel), PERMANENT ones cannot.
@@ -30,6 +30,11 @@ window.OtonomGeofences = (() => {
 		PERMANENT: '--zone-perm',
 		TEMPORARY: '--zone-temp',
 		MISSION: '--zone-mission',
+	};
+	/** Line dashes per kind (DESIGN.md 6); a permanent zone's line is solid. */
+	const KIND_DASHES = {
+		TEMPORARY: '8 5',
+		MISSION: '3 5',
 	};
 	const KIND_LABELS = {
 		PERMANENT: 'Kalıcı',
@@ -86,7 +91,7 @@ window.OtonomGeofences = (() => {
 			fillColor: color,
 			// DESIGN.md: permanent zones are filled at 18 %.
 			fillOpacity: properties.kind === 'PERMANENT' ? 0.18 : 0.12,
-			dashArray: properties.kind === 'TEMPORARY' ? '8 5' : null,
+			dashArray: KIND_DASHES[properties.kind] ?? null,
 		};
 	}
 
@@ -383,10 +388,10 @@ window.OtonomGeofences = (() => {
 			if (panel.confirming) {
 				const question = document.createElement('div');
 				question.className = 'geofence-question';
-				question.textContent = 'Bölge silinsin mi?';
+				question.textContent = `"${name}" bölgesi silinecek. Onaylıyor musun?`;
 				actions.append(question,
-					button('Evet, sil', 'danger', () => deleteZone(panel)),
-					button('Vazgeç', '', () => {
+					button('Sil', 'confirm-yes primary', () => deleteZone(panel)),
+					button('Vazgeç', 'ghost', () => {
 						panel.confirming = false;
 						panel.error = null;
 						refreshZonePanel();
@@ -394,7 +399,7 @@ window.OtonomGeofences = (() => {
 			} else {
 				actions.append(
 					button(active ? 'Pasif yap' : 'Aktif yap', '', () => setActive(panel, !active)),
-					button('Sil', 'danger-outline', () => {
+					button('Sil', 'ghost', () => {
 						panel.confirming = true;
 						panel.error = null;
 						refreshZonePanel();
@@ -402,6 +407,7 @@ window.OtonomGeofences = (() => {
 			}
 			actions.querySelectorAll('button').forEach((b) => {
 				b.disabled = panel.busy;
+				b.title = panel.busy ? 'İşlem sürüyor' : '';
 			});
 			root.append(actions);
 
@@ -418,7 +424,7 @@ window.OtonomGeofences = (() => {
 			const element = document.createElement('button');
 			element.type = 'button';
 			element.className = cls;
-			element.textContent = text;
+			element.textContent = Ui.upper(text);
 			element.addEventListener('click', (event) => {
 				L.DomEvent.stopPropagation(event);
 				onClick();
@@ -480,29 +486,29 @@ window.OtonomGeofences = (() => {
 			const container = document.createElement('div');
 			container.className = 'geofence-control';
 			container.innerHTML = `
-				<button type="button" class="geofence-draw">Yasak bölge çiz</button>
+				<button type="button" class="geofence-draw primary">YASAK BÖLGE ÇİZ</button>
 				<div class="geofence-hint" hidden></div>
 				<form class="geofence-form" hidden>
 					<div class="geofence-name-row">
-						<label>Bölge adı
+						<label>BÖLGE ADI
 							<input type="text" class="geofence-name" maxlength="${NAME_MAX_LENGTH}" required>
 						</label>
-						<label>Tür
+						<label>TÜR
 							<select class="geofence-kind">
 								<option value="TEMPORARY" selected>Geçici</option>
 								<option value="MISSION">Görev</option>
 							</select>
 						</label>
 					</div>
-					<label>Başlangıç (boş: hemen)
+					<label>BAŞLANGIÇ (BOŞ: HEMEN)
 						<input type="datetime-local" class="geofence-from">
 					</label>
-					<label>Bitiş (boş: süresiz)
+					<label>BİTİŞ (BOŞ: SÜRESİZ)
 						<input type="datetime-local" class="geofence-until">
 					</label>
 					<div class="geofence-form-actions">
-						<button type="submit" class="geofence-save">Kaydet</button>
-						<button type="button" class="geofence-cancel">Vazgeç</button>
+						<button type="submit" class="geofence-save primary">KAYDET</button>
+						<button type="button" class="geofence-cancel ghost">VAZGEÇ</button>
 					</div>
 					<div class="geofence-error" hidden></div>
 				</form>
@@ -526,10 +532,15 @@ window.OtonomGeofences = (() => {
 				event.preventDefault();
 				saveDraft();
 			});
-			nameInputEl.addEventListener('input', () => {
-				saveButtonEl.disabled = nameInputEl.value.trim() === '';
-			});
+			nameInputEl.addEventListener('input', updateSaveButton);
 			(hooks.controlEl ?? map.getContainer()).append(container);
+		}
+
+		/** A disabled "Kaydet" says why on hover. */
+		function updateSaveButton() {
+			const reason = saving ? 'İşlem sürüyor' : (nameInputEl.value.trim() === '' ? 'Bölge adı boş olamaz' : null);
+			saveButtonEl.disabled = reason !== null;
+			saveButtonEl.title = reason ?? '';
 		}
 
 		// --- Drawing -------------------------------------------------------------------
@@ -560,8 +571,10 @@ window.OtonomGeofences = (() => {
 			draftLine = L.polyline([], { color: draftColor, weight: 2, interactive: false }).addTo(draftLayer);
 			rubberBand = L.polyline([], { color: draftColor, weight: 2, dashArray: '4 6', interactive: false })
 				.addTo(draftLayer);
-			drawButtonEl.textContent = 'Çizimi iptal et';
+			drawButtonEl.textContent = 'ÇİZİMİ İPTAL ET';
 			drawButtonEl.classList.add('active');
+			// The form's "Kaydet" is the drawer's primary button now.
+			drawButtonEl.classList.remove('primary');
 			updateHint();
 		}
 
@@ -581,8 +594,9 @@ window.OtonomGeofences = (() => {
 				map.doubleClickZoom.enable();
 			}
 			map.getContainer().classList.remove('drawing-geofence');
-			drawButtonEl.textContent = 'Yasak bölge çiz';
+			drawButtonEl.textContent = 'YASAK BÖLGE ÇİZ';
 			drawButtonEl.classList.remove('active');
+			drawButtonEl.classList.add('primary');
 			drawHintEl.hidden = true;
 			drawFormEl.hidden = true;
 			drawErrorEl.hidden = true;
@@ -675,7 +689,7 @@ window.OtonomGeofences = (() => {
 			drawHintEl.hidden = true;
 			drawFormEl.hidden = false;
 			drawErrorEl.hidden = true;
-			saveButtonEl.disabled = nameInputEl.value.trim() === '';
+			updateSaveButton();
 			nameInputEl.focus();
 		}
 
@@ -697,7 +711,7 @@ window.OtonomGeofences = (() => {
 				return;
 			}
 			saving = true;
-			saveButtonEl.disabled = true;
+			updateSaveButton();
 			drawErrorEl.hidden = true;
 			try {
 				await request('/api/geofences', {
@@ -715,7 +729,7 @@ window.OtonomGeofences = (() => {
 				load();
 			} catch (error) {
 				saving = false;
-				saveButtonEl.disabled = false;
+				updateSaveButton();
 				drawErrorEl.textContent = `Kaydedilemedi: ${error.message}`;
 				drawErrorEl.hidden = false;
 			}
@@ -731,14 +745,14 @@ window.OtonomGeofences = (() => {
 			box.type = 'button';
 			box.className = 'coordinate-box';
 			box.title = 'Panoya kopyalamak için tıklayın';
-			box.innerHTML = '<span class="coordinate-text"></span><span class="coordinate-hint">Kopyala</span>';
+			box.innerHTML = '<span class="coordinate-text"></span><span class="coordinate-hint">KOPYALA</span>';
 			box.querySelector('.coordinate-text').textContent = text;
 			box.addEventListener('click', (clickEvent) => {
 				L.DomEvent.stopPropagation(clickEvent);
 				const hint = box.querySelector('.coordinate-hint');
 				copyText(text).then(
-					() => { hint.textContent = 'Kopyalandı'; },
-					() => { hint.textContent = 'Kopyalanamadı'; });
+					() => { hint.textContent = 'KOPYALANDI'; },
+					() => { hint.textContent = 'KOPYALANAMADI'; });
 			});
 			L.popup({ className: 'coordinate-popup', closeButton: false, offset: [0, -4] })
 				.setLatLng(event.latlng)

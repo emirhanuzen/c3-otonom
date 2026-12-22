@@ -7,7 +7,7 @@
 	<link rel="icon" href="favicon.svg" type="image/svg+xml">
 	<link rel="preconnect" href="https://fonts.googleapis.com">
 	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-	<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&display=swap">
+	<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
 	<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
 		integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 	<link rel="stylesheet" href="css/map.css">
@@ -41,11 +41,11 @@
 		<div class="brand">OTONOM-C3</div>
 		<div class="topbar-center">
 			<div class="topbar-operation" aria-label="Aktif operasyon" hidden>
-				<span class="operation-title"></span><span class="sep" aria-hidden="true">·</span><span class="num"></span>
+				<span class="operation-title"></span><span class="num"></span>
 			</div>
 			<div class="clock" aria-label="Saat">
 				<span class="clock-item"><span class="clock-zone">UTC</span><span class="clock-utc">--:--:--</span></span>
-				<span class="clock-item"><span class="clock-zone">Yerel</span><span class="clock-local">--:--:--</span></span>
+				<span class="clock-item"><span class="clock-zone">YEREL</span><span class="clock-local">--:--:--</span></span>
 			</div>
 		</div>
 		<div class="topbar-status">
@@ -62,26 +62,26 @@
 
 	<nav class="rail" aria-label="Çekmeceler">
 		<button type="button" class="rail-button" data-drawer="fleet" title="Filo (F)">
-			<svg class="icon" aria-hidden="true"><use href="#i-fleet"/></svg><span>Filo</span>
+			<svg class="icon" aria-hidden="true"><use href="#i-fleet"/></svg><span>FİLO</span>
 		</button>
-		<button type="button" class="rail-button" data-drawer="operations" title="Operasyonlar">
-			<svg class="icon" aria-hidden="true"><use href="#i-operations"/></svg><span>Operasyon</span>
+		<button type="button" class="rail-button" data-drawer="operations" title="Operasyonlar (O)">
+			<svg class="icon" aria-hidden="true"><use href="#i-operations"/></svg><span>OPERASYON</span>
 		</button>
 		<button type="button" class="rail-button" data-drawer="missions" title="Görevler (G)">
-			<svg class="icon" aria-hidden="true"><use href="#i-missions"/></svg><span>Görevler</span>
+			<svg class="icon" aria-hidden="true"><use href="#i-missions"/></svg><span>GÖREVLER</span>
 		</button>
 		<button type="button" class="rail-button" data-drawer="zones" title="Yasak bölgeler (B)">
-			<svg class="icon" aria-hidden="true"><use href="#i-zones"/></svg><span>Bölgeler</span>
+			<svg class="icon" aria-hidden="true"><use href="#i-zones"/></svg><span>BÖLGELER</span>
 		</button>
 		<button type="button" class="rail-button" data-drawer="alarms" title="Alarmlar (A)">
-			<svg class="icon" aria-hidden="true"><use href="#i-alarms"/></svg><span>Alarmlar</span>
+			<svg class="icon" aria-hidden="true"><use href="#i-alarms"/></svg><span>ALARMLAR</span>
 			<span class="rail-badge" hidden></span>
 		</button>
 		<button type="button" class="rail-button" data-drawer="layers" title="Katmanlar">
-			<svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span>Katmanlar</span>
+			<svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg><span>KATMANLAR</span>
 		</button>
 		<a class="rail-button rail-test" href="test.html" title="Simülasyon arızalarını tetikleme sayfası" hidden>
-			<svg class="icon" aria-hidden="true"><use href="#i-test"/></svg><span>Test</span>
+			<svg class="icon" aria-hidden="true"><use href="#i-test"/></svg><span>TEST</span>
 		</a>
 	</nav>
 
@@ -99,7 +99,7 @@
 				<div class="fleet-summary"></div>
 				<ul class="drone-list"><li class="empty">Henüz İHA yok</li></ul>
 				<p class="pane-hint">Kısayollar: <kbd>1</kbd>-<kbd>9</kbd> İHA seçer · <kbd>F</kbd> filo · <kbd>G</kbd> görevler ·
-					<kbd>B</kbd> bölgeler · <kbd>A</kbd> alarmlar · <kbd>Space</kbd> kritik alarmı onaylar · <kbd>Esc</kbd> kapatır</p>
+					<kbd>B</kbd> bölgeler · <kbd>O</kbd> operasyonlar · <kbd>A</kbd> alarmlar · <kbd>Space</kbd> kritik alarmı onaylar · <kbd>Esc</kbd> kapatır</p>
 			</section>
 			<section class="drawer-pane" data-pane="operations" data-title="Operasyonlar" hidden>
 				<div class="operation-body"></div>
@@ -116,23 +116,23 @@
 			</section>
 			<section class="drawer-pane" data-pane="layers" data-title="Katmanlar" hidden>
 				<div class="pane-group">
-					<h3 class="pane-group-title">Tema</h3>
+					<h3 class="pane-group-title">TEMA</h3>
 					<div class="segmented" role="radiogroup" aria-label="Tema">
-						<button type="button" role="radio" data-theme-choice="dark">Koyu</button>
-						<button type="button" role="radio" data-theme-choice="light">Açık</button>
+						<button type="button" role="radio" data-theme-choice="dark">KOYU</button>
+						<button type="button" role="radio" data-theme-choice="light">AÇIK</button>
 					</div>
 				</div>
 				<div class="pane-group">
-					<h3 class="pane-group-title">İHA sembolü</h3>
+					<h3 class="pane-group-title">İHA SEMBOLÜ</h3>
 					<div class="segmented" role="radiogroup" aria-label="İHA sembolü">
 						<button type="button" role="radio" data-symbology-choice="military"
-							title="MIL-STD-2525 / APP-6 dost hava unsuru, insansız hava aracı">Askerî semboloji</button>
+							title="MIL-STD-2525 / APP-6 dost hava unsuru, insansız hava aracı">ASKERÎ SEMBOLOJİ</button>
 						<button type="button" role="radio" data-symbology-choice="simple"
-							title="Yöne dönen uçak ikonu">Basit ikon</button>
+							title="Yöne dönen uçak ikonu">BASİT İKON</button>
 					</div>
 				</div>
 				<div class="pane-group trail-controls">
-					<h3 class="pane-group-title">İzler</h3>
+					<h3 class="pane-group-title">İZLER</h3>
 					<label class="control-row switch">
 						<span>İzleri göster</span>
 						<input type="checkbox" class="trail-visible" role="switch" checked>
@@ -142,10 +142,10 @@
 						<span>İz süresi</span>
 						<select class="trail-duration"></select>
 					</label>
-					<button type="button" class="button trail-clear">İzleri temizle</button>
+					<button type="button" class="ghost trail-clear">İZLERİ TEMİZLE</button>
 				</div>
 				<div class="pane-group fence-controls">
-					<h3 class="pane-group-title">Otopilot</h3>
+					<h3 class="pane-group-title">OTOPİLOT</h3>
 					<label class="control-row switch" title="Seçili İHA'nın otopilotuna yüklenen sadeleştirilmiş yasak bölgeler">
 						<span>Otopilot sınırlarını göster</span>
 						<input type="checkbox" class="fence-visible" role="switch">

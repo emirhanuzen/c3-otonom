@@ -14,8 +14,14 @@
 		ACTIVE: 'Aktif',
 		PAUSED: 'Duraklatıldı',
 		COMPLETED: 'Tamamlandı',
-		ABORTED: 'İptal edildi',
+		ABORTED: 'İptal',
 	};
+
+	/** Badge kind per status (map.css .pill, DESIGN.md 5); a status without one is neutral. */
+	const STATUS_BADGES = { ACTIVE: 'accent', PAUSED: 'warn', ABORTED: 'crit' };
+
+	/** The action the status leads to, the panel's one filled button; none while the operation runs. */
+	const PRIMARY_ACTIONS = { PLANNED: 'START', PAUSED: 'RESUME' };
 
 	/** path: of the POST; button and confirm: the labels; done: the toast's status text. */
 	const ACTIONS = {
@@ -195,6 +201,8 @@
 
 	root.OtonomOperationLogic = {
 		STATUS_LABELS,
+		STATUS_BADGES,
+		PRIMARY_ACTIONS,
 		ACTIONS,
 		runningOperationOf,
 		blockReason,

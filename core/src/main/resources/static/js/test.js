@@ -140,6 +140,7 @@
 		// The core refuses commands to a drone that is not ONLINE (409).
 		row.querySelectorAll('button, select').forEach((control) => {
 			control.disabled = link !== 'ONLINE' || control.dataset.sending === 'true';
+			setReason(control, link);
 		});
 	}
 
@@ -161,7 +162,7 @@
 		const linkDrop = document.createElement('span');
 		linkDrop.className = 'link-drop';
 		const select = document.createElement('select');
-		select.title = 'Bağlantının kesileceği süre';
+		select.dataset.hint = 'Bağlantının kesileceği süre';
 		select.setAttribute('aria-label', `${label(droneId)} bağlantı kesme süresi`);
 		select.innerHTML = LINK_DROP_SECONDS.map((s) => `<option value="${s}">${s} sn</option>`).join('');
 		linkDrop.append(faultButton(droneId, 'Bağlantıyı kes', 'FAULT_LINK_DROP',
@@ -181,21 +182,30 @@
 	function faultButton(droneId, text, type, params) {
 		const button = document.createElement('button');
 		button.type = 'button';
-		button.textContent = text;
+		button.textContent = Ui.upper(text);
 		button.addEventListener('click', () => send(droneId, type, params(), button, text));
 		return button;
+	}
+
+	/** A disabled control says why on hover; an enabled one shows its own hint, if it has one. */
+	function setReason(control, link) {
+		control.title = !control.disabled ? (control.dataset.hint ?? '')
+			: (link === 'ONLINE' ? 'Komut gönderiliyor' : 'İHA çevrimiçi değil, komut gönderilemez');
 	}
 
 	async function send(droneId, type, params, button, text) {
 		button.dataset.sending = 'true';
 		button.disabled = true;
+		setReason(button, 'ONLINE');
 		try {
 			showCommand(await Commands.send(droneId, type, params));
 		} catch (error) {
 			showLocalError(droneId, text, error.message);
 		} finally {
 			delete button.dataset.sending;
-			button.disabled = drones.get(droneId)?.state.linkStatus !== 'ONLINE';
+			const link = drones.get(droneId)?.state.linkStatus;
+			button.disabled = link !== 'ONLINE';
+			setReason(button, link);
 		}
 	}
 

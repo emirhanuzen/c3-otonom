@@ -10,10 +10,10 @@
  * shows its progress ("IHA-2 · 4/12 · %37" and a thin bar), from the core's missionProgress
  * (by distance), missionLap and missionPhase of the live drone state ("1. noktaya gidiyor · 2,4 km"
  * before the first waypoint, "Tamamlandı", "Durduruldu").
- * Choosing a mission, "Yeni görev" or "İçe aktar (.waypoints)" opens the editor:
+ * Choosing a mission, "Yeni görev" or "İçe aktar" (a .waypoints file) opens the editor:
  * a map click adds a waypoint, a numbered marker is dragged to move it and clicked to change
  * its altitude or delete it. Every change is checked with POST /api/missions/validate: blocked
- * legs are red, clear legs green and dashed, waypoints inside a zone get a red ring.
+ * legs are red, clear legs violet (--accent) and dashed, waypoints inside a zone get a red ring.
  * Turns sharper than otonom.mission.sharp-turn-deg come back as validation warnings: listed under the
  * summary, their waypoints get an orange ring. With "Köşe yumuşatma" on, "Otomatik düzelt" also adds
  * two points after each sharp corner (smoothCorners=true).
@@ -42,9 +42,10 @@ window.OtonomMissions = (() => {
 	const MAX_WAYPOINTS = 100;
 	const NAME_MAX_LENGTH = 100;
 	const VALIDATE_DELAY_MS = 300;
-	/** Leg colors of the editor, as color tokens: blocked red, clear green, unchecked gray; the autofix preview orange. */
+	/** Leg colors of the editor, as color tokens: blocked red, clear --accent, unchecked gray (green is kept
+	 * for status dots, DESIGN.md 2); the autofix preview orange. */
 	const BLOCKED_COLOR = '--crit';
-	const CLEAR_COLOR = '--ok';
+	const CLEAR_COLOR = '--accent';
 	const PENDING_COLOR = '--text-3';
 	const PREVIEW_COLOR = '--warn';
 	/** TAKEOFF limits of the core (CommandValidator), for the launch question. */
@@ -181,8 +182,8 @@ window.OtonomMissions = (() => {
 			<ul class="mission-list"><li class="empty">Kayıtlı görev yok</li></ul>
 			<p class="pane-hint">Satıra tıklamak görevi çizer, harita yerinde kalır; hedef ikonu haritayı göreve götürür.</p>
 			<div class="mission-actions">
-				<button type="button" class="mission-new">Yeni görev</button>
-				<button type="button" class="mission-import">İçe aktar (.waypoints)</button>
+				<button type="button" class="mission-new primary">YENİ GÖREV</button>
+				<button type="button" class="mission-import" title="Bir .waypoints dosyasından görev yükler">İÇE AKTAR</button>
 				<input type="file" class="mission-file" accept=".waypoints,.txt" hidden>
 			</div>
 			<div class="mission-editor" hidden>
@@ -196,8 +197,8 @@ window.OtonomMissions = (() => {
 				<ul class="mission-warnings" hidden></ul>
 				<div class="mission-hint"></div>
 				<div class="mission-move-buttons">
-					<button type="button" class="mission-move">Görevi taşı</button>
-					<button type="button" class="mission-to-drone">Seçili İHA'nın yanına taşı</button>
+					<button type="button" class="mission-move">GÖREVİ TAŞI</button>
+					<button type="button" class="mission-to-drone">SEÇİLİ İHA'NIN YANINA TAŞI</button>
 				</div>
 				<label class="control-row switch" title="Otomatik düzelt, keskin köşelere dönüş yarıçapına göre iki ara nokta da ekler">
 					<span>Köşe yumuşatma</span>
@@ -205,23 +206,23 @@ window.OtonomMissions = (() => {
 					<span class="switch-track" aria-hidden="true"></span>
 				</label>
 				<div class="mission-buttons">
-					<button type="button" class="mission-autofix">Otomatik düzelt</button>
-					<button type="button" class="mission-save">Kaydet</button>
-					<button type="button" class="mission-delete">Sil</button>
-					<button type="button" class="mission-close">Kapat</button>
+					<button type="button" class="mission-autofix">OTOMATİK DÜZELT</button>
+					<button type="button" class="mission-save">KAYDET</button>
+					<button type="button" class="mission-delete ghost">SİL</button>
+					<button type="button" class="mission-close ghost">KAPAT</button>
 				</div>
 				<div class="mission-reason mission-save-reason" hidden></div>
 				<div class="mission-assign">
 					<select class="mission-drone" aria-label="Görevin atanacağı İHA"></select>
-					<button type="button" class="mission-assign-button">İHA'ya ata</button>
-					<button type="button" class="mission-launch-button primary">Görevi başlat</button>
+					<button type="button" class="mission-assign-button">İHA'YA ATA</button>
+					<button type="button" class="mission-launch-button">GÖREVİ BAŞLAT</button>
 				</div>
 				<div class="mission-reason mission-assign-reason" hidden></div>
 				<div class="mission-confirm" hidden>
 					<div class="text"></div>
 					<div class="confirm-actions">
 						<button type="button" class="confirm-yes"></button>
-						<button type="button" class="confirm-no">Vazgeç</button>
+						<button type="button" class="confirm-no ghost">VAZGEÇ</button>
 					</div>
 				</div>
 				<div class="mission-error" hidden></div>
@@ -267,7 +268,8 @@ window.OtonomMissions = (() => {
 		const errorEl = sectionEl.querySelector('.mission-error');
 		const infoEl = sectionEl.querySelector('.mission-info');
 
-		sectionEl.querySelector('.mission-new').addEventListener('click', () => guardDirty(() => openEditor(null)));
+		const newEl = sectionEl.querySelector('.mission-new');
+		newEl.addEventListener('click', () => guardDirty(() => openEditor(null)));
 		sectionEl.querySelector('.mission-import').addEventListener('click', () => guardDirty(() => fileEl.click()));
 		fileEl.addEventListener('change', () => importFile(fileEl.files[0]));
 		sectionEl.querySelector('.mission-close').addEventListener('click', () => guardDirty(closeEditor));
@@ -282,7 +284,7 @@ window.OtonomMissions = (() => {
 		});
 		autofixEl.addEventListener('click', autofix);
 		saveEl.addEventListener('click', () => save());
-		deleteEl.addEventListener('click', () => askConfirm(`"${editor.name}" görevi silinsin mi?`, 'Evet, sil',
+		deleteEl.addEventListener('click', () => askConfirm(`"${editor.name}" görevi silinsin mi?`, 'Görevi sil',
 			deleteMission));
 		moveEl.addEventListener('click', () => (editor?.moving ? stopMoving() : startMoving()));
 		toDroneEl.addEventListener('click', moveNearSelectedDrone);
@@ -354,6 +356,7 @@ window.OtonomMissions = (() => {
 		function renderList() {
 			if (missions.length === 0) {
 				listEl.innerHTML = '<li class="empty">Kayıtlı görev yok</li>';
+				updatePrimary();
 				return;
 			}
 			listEl.replaceChildren(...missions.flatMap((mission) => {
@@ -380,7 +383,7 @@ window.OtonomMissions = (() => {
 				const launchButton = document.createElement('button');
 				launchButton.type = 'button';
 				launchButton.className = 'mission-item-launch';
-				launchButton.textContent = 'Başlat';
+				launchButton.textContent = 'BAŞLAT';
 				launchButton.title = 'Görevi başlat';
 				launchButton.addEventListener('click', (event) => {
 					event.stopPropagation();
@@ -398,6 +401,27 @@ window.OtonomMissions = (() => {
 				return listLaunch?.missionId === mission.id ? [item, listLaunchRow(mission)] : [item];
 			}));
 			updateProgress();
+			updatePrimary();
+		}
+
+		/**
+		 * DESIGN.md 1.8: the drawer has one filled button. It is the step the operator is at: the open question,
+		 * the launch row, the editor ("Kaydet" while there is something to save, then "Görevi başlat"), and
+		 * "Yeni görev" when nothing is open.
+		 */
+		function updatePrimary() {
+			const launchRowEl = listEl.querySelector('.mission-launch-row :is(.confirm-yes, .launch-start)');
+			let primary = newEl;
+			if (editor?.confirm) {
+				primary = confirmYesEl;
+			} else if (launchRowEl) {
+				primary = launchRowEl;
+			} else if (editor) {
+				primary = saveEl.disabled ? launchEl : saveEl;
+			}
+			[newEl, confirmYesEl, saveEl, launchEl, launchRowEl].forEach((button) => {
+				button?.classList.toggle('primary', button === primary);
+			});
 		}
 
 		/** One progress line under a listed mission, filled by updateProgress(). */
@@ -407,7 +431,6 @@ window.OtonomMissions = (() => {
 			row.dataset.droneId = droneId;
 			row.innerHTML = '<span class="swatch"></span><span class="text"></span>'
 				+ '<span class="meter progress-meter"><span class="meter-fill"></span></span>';
-			row.style.setProperty('--drone-color', hooks.droneColor(droneId));
 			row.querySelector('.swatch').style.background = hooks.droneColor(droneId);
 			return row;
 		}
@@ -477,19 +500,19 @@ window.OtonomMissions = (() => {
 				text.textContent = launchQuestion(mission, state.droneId);
 				actions.append(
 					smallButton('Başlat', 'confirm-yes', () => launchFromList(mission, state), state.busy),
-					smallButton('Vazgeç', '', () => {
+					smallButton('Vazgeç', 'ghost', () => {
 						state.confirming = false;
 						renderList();
 					}, state.busy));
 				row.append(text, actions);
 			} else {
-				const start = smallButton('Başlat', 'primary', () => {
+				const start = smallButton('Başlat', 'launch-start', () => {
 					state.confirming = true;
 					state.error = null;
 					renderList();
 				}, blockReason !== null);
 				start.title = blockReason ?? '';
-				actions.append(select, start, smallButton('Vazgeç', '', () => {
+				actions.append(select, start, smallButton('Vazgeç', 'ghost', () => {
 					listLaunch = null;
 					renderList();
 				}));
@@ -536,8 +559,9 @@ window.OtonomMissions = (() => {
 			const button = document.createElement('button');
 			button.type = 'button';
 			button.className = cls;
-			button.textContent = text;
+			button.textContent = Ui.upper(text);
 			button.disabled = disabled;
+			button.title = disabled ? 'İşlem sürüyor' : '';
 			button.addEventListener('click', (event) => {
 				event.stopPropagation();
 				onClick();
@@ -779,7 +803,7 @@ window.OtonomMissions = (() => {
 		/** Runs the action at once, or after a confirmation when the open mission has unsaved changes. */
 		function guardDirty(action) {
 			if (editor?.dirty && editor.waypoints.length > 0) {
-				askConfirm('Kaydedilmemiş değişiklikler silinsin mi?', 'Evet, sil', () => {
+				askConfirm('Kaydedilmemiş değişiklikler silinsin mi?', 'Değişiklikleri sil', () => {
 					editor.dirty = false;
 					cancelConfirm();
 					action();
@@ -876,7 +900,7 @@ window.OtonomMissions = (() => {
 		}
 
 		/**
-		 * Legs colored by the validation: blocked red, clear green and dashed; gray while the
+		 * Legs colored by the validation: blocked red, clear --accent and dashed; gray while the
 		 * validation is pending (or while a waypoint is dragged).
 		 */
 		function renderLegs(dragging = false) {
@@ -940,13 +964,13 @@ window.OtonomMissions = (() => {
 			root.className = 'mission-point-panel';
 			root.innerHTML = `
 				<h3>Nokta ${index + 1}</h3>
-				<label>İrtifa (${altitudeReference()})
+				<label>İRTİFA (${Ui.upper(altitudeReference())})
 					<input type="number" min="${MIN_ALT_M}" max="${MAX_ALT_M}" step="1" inputmode="numeric">
 					<span>m</span>
 				</label>
 				<div class="mission-point-actions">
-					<button type="button" class="apply">Uygula</button>
-					<button type="button" class="danger-outline remove">Sil</button>
+					<button type="button" class="apply primary">UYGULA</button>
+					<button type="button" class="ghost remove">SİL</button>
 				</div>
 				<div class="mission-point-error" hidden></div>`;
 			const input = root.querySelector('input');
@@ -1198,7 +1222,15 @@ window.OtonomMissions = (() => {
 			const busy = editor.busy || editor.confirm !== null;
 			const smoothable = smoothEl.checked && warnings.length > 0;
 			autofixEl.disabled = busy || !validation || (validation.ok && !smoothable);
-			if (validation?.waypointsInZone.length) {
+			const busyReason = busy ? 'İşlem sürüyor' : null;
+			const tooFew = count === 0 ? 'Görevde henüz nokta yok' : null;
+			if (busy) {
+				autofixEl.title = busyReason;
+			} else if (count < 2) {
+				autofixEl.title = 'En az 2 nokta gerekli';
+			} else if (!validation) {
+				autofixEl.title = 'Görev doğrulanıyor';
+			} else if (validation?.waypointsInZone.length) {
 				autofixEl.title = 'Bölge içindeki noktalar önce taşınmalı';
 			} else if (validation?.ok && !smoothable) {
 				autofixEl.title = warnings.length > 0 ? 'Keskin köşeler için "Köşe yumuşatma"yı açın'
@@ -1215,15 +1247,17 @@ window.OtonomMissions = (() => {
 			setReason(saveEl, saveReasonEl, reasons.save);
 			deleteEl.hidden = editor.id === null;
 			deleteEl.disabled = busy;
+			deleteEl.title = busyReason ?? '';
 
-			moveEl.textContent = editor.moving ? 'Taşımayı bitir' : 'Görevi taşı';
+			moveEl.textContent = editor.moving ? 'TAŞIMAYI BİTİR' : 'GÖREVİ TAŞI';
 			moveEl.classList.toggle('active', editor.moving);
 			moveEl.disabled = busy || count === 0;
+			moveEl.title = busyReason ?? tooFew ?? '';
 			const selected = hooks.selectedDroneId();
 			toDroneEl.disabled = busy || count === 0 || selected == null;
-			toDroneEl.title = selected == null
+			toDroneEl.title = busyReason ?? tooFew ?? (selected == null
 				? 'Önce haritada veya listede bir İHA seçin'
-				: `Görevin ortası ${hooks.droneLabel(selected)}'nin 1 km kuzeyine taşınır`;
+				: `Görevin ortası ${hooks.droneLabel(selected)}'nin 1 km kuzeyine taşınır`);
 			hintEl.textContent = editor.moving
 				? 'Görevi çizgisinden veya bir noktasından tutup sürükleyin; şekli ve irtifalar korunur. Boş alanda '
 					+ 'sürüklemek haritayı kaydırır. Bitirmek için "Taşımayı bitir" veya ESC.'
@@ -1238,9 +1272,10 @@ window.OtonomMissions = (() => {
 			confirmEl.hidden = editor.confirm === null;
 			if (editor.confirm) {
 				confirmTextEl.textContent = editor.confirm.text;
-				confirmYesEl.textContent = editor.confirm.yesLabel;
+				confirmYesEl.textContent = Ui.upper(editor.confirm.yesLabel);
 				confirmYesEl.disabled = editor.busy;
-				confirmNoEl.textContent = editor.confirm.noLabel ?? 'Vazgeç';
+				confirmYesEl.title = editor.busy ? 'İşlem sürüyor' : '';
+				confirmNoEl.textContent = Ui.upper(editor.confirm.noLabel ?? 'Vazgeç');
 			}
 			errorEl.hidden = !editor.error;
 			errorEl.textContent = editor.error ?? '';
@@ -1255,6 +1290,7 @@ window.OtonomMissions = (() => {
 					}
 				}
 			});
+			updatePrimary();
 		}
 
 		/**

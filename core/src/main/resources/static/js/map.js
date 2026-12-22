@@ -116,6 +116,8 @@
 
 	/** STALE and LOST data is old: shown faded, with its age. */
 	const isStale = (state) => state.linkStatus !== 'ONLINE';
+	/** How much a stale drone's trail and vector fade; --stale-opacity of map.css does the rest. */
+	const STALE_OPACITY = 0.5;
 
 	// --- Alarm settings ------------------------------------------------------------
 
@@ -373,7 +375,7 @@
 	/** One command button of the card: icon and short verb; the full name is the tooltip while it is enabled. */
 	function commandButton(type, iconName, text, title, cls = '') {
 		return `<button type="button" class="cmd ghost ${cls}" data-command="${type}" data-title="${title}">`
-			+ `${icon(iconName)}<span>${text}</span></button>`;
+			+ `${icon(iconName)}<span>${Ui.upper(text)}</span></button>`;
 	}
 
 	// --- Flight instruments of the card ------------------------------------------------------
@@ -395,7 +397,7 @@
 		return parts.join('');
 	}
 
-	/** A plain two-gray attitude indicator (96 px): sky, ground, horizon, pitch ladder, fixed aircraft mark. */
+	/** A plain two-tone attitude indicator (96 px): sky, ground, horizon, pitch ladder, fixed aircraft mark. */
 	function attitudeSvg() {
 		const ladder = [-20, -10, 10, 20].map((deg) => {
 			const y = -deg * ADI_PX_PER_DEG;
@@ -440,13 +442,14 @@
 					<span class="pill arm-pill"></span>
 					<span class="card-link"><span class="link-icon"></span><span class="link-text"></span></span>
 					<span class="command-target" hidden></span>
+					<span class="card-operation" hidden></span>
 					<button type="button" class="icon-button card-close" title="Seçimi kaldır (Esc ile çekmece kapanır)"
 						aria-label="Seçimi kaldır">${icon('close')}</button>
 				</div>
 				<div class="card-body">
 					<div class="adi-wrap">${attitudeSvg()}<span class="adi-unknown" hidden>yönelim yok</span></div>
 					<div class="big-value alt-box">
-						<span class="label">İrtifa</span>
+						<span class="label">İRTİFA</span>
 						<span class="alt-row" data-row="agl"><span class="alt-ref">YER</span>
 							<span class="value" data-field="agl"></span></span>
 						<span class="alt-row" title="Kalkış (home) noktasına göre"><span class="alt-ref">KALKIŞ</span>
@@ -455,29 +458,29 @@
 							<path d="M5 1 L9 8 H1 Z"/></svg><span data-field="climb"></span></span>
 					</div>
 					<div class="big-value">
-						<span class="label">Yer hızı</span>
+						<span class="label">YER HIZI</span>
 						<span class="value" data-field="speed"></span>
 						<span class="sub">Hava <span data-field="airspeed"></span></span>
 					</div>
 					<dl class="card-tiles">
-						<div class="tile"><dt>Yön</dt><dd data-field="heading"></dd></div>
-						<div class="tile"><dt>Batarya</dt><dd><span data-field="battery"></span>
+						<div class="tile"><dt>YÖN</dt><dd data-field="heading"></dd></div>
+						<div class="tile"><dt>BATARYA</dt><dd><span data-field="battery"></span>
 							<span class="meter battery-meter"><span class="meter-fill"></span></span></dd></div>
 						<div class="tile"><dt>GPS</dt><dd data-field="gps"></dd></div>
-						<div class="tile"><dt>Bağlantı</dt><dd data-field="link"></dd></div>
-						<div class="tile wide"><dt>Otopilot bölgeleri</dt><dd data-field="fence"></dd></div>
+						<div class="tile"><dt>BAĞLANTI</dt><dd data-field="link"></dd></div>
+						<div class="tile wide"><dt>OTOPİLOT BÖLGELERİ</dt><dd data-field="fence"></dd></div>
 					</dl>
 				</div>
 				<div class="card-mission" hidden>
-					<div class="card-mission-head"><div class="mission-line"></div><span class="card-operation"></span></div>
+					<div class="mission-line"></div>
 					<span class="meter progress-meter"><span class="meter-fill"></span></span>
 				</div>
 				<div class="command-hint" hidden>Hedef için haritaya tıklayın · Esc: iptal</div>
 				<div class="command-confirm" hidden>
 					<div class="text"></div>
 					<div class="confirm-actions">
-						<button type="button" class="confirm-yes">Gönder</button>
-						<button type="button" class="confirm-no">Vazgeç</button>
+						<button type="button" class="confirm-yes primary">GÖNDER</button>
+						<button type="button" class="confirm-no ghost">VAZGEÇ</button>
 					</div>
 				</div>
 				<div class="command-bar">
@@ -537,7 +540,7 @@
 
 		const armed = state.status?.armed;
 		card.arm.textContent = armed == null ? 'ARM ?' : (armed ? 'ARMED' : 'SAFE');
-		card.arm.className = `pill arm-pill${armed ? ' arm-armed' : ''}`;
+		card.arm.className = `pill arm-pill${armed ? ' crit' : ''}`;
 		card.arm.title = armed == null ? 'Motorların durumu bilinmiyor' : (armed ? 'Motorlar açık' : 'Motorlar kapalı');
 
 		const ageS = state.ageMs / 1000;
@@ -575,15 +578,14 @@
 
 		const mission = missions.progress(state);
 		const operation = operations?.operationOf(state.droneId) ?? null;
-		card.mission.hidden = !mission && !operation;
+		card.mission.hidden = !mission;
 		card.operation.hidden = !operation;
 		if (operation) {
 			card.operation.textContent = `Operasyon: ${operation.name}${operation.status === 'PAUSED' ? ' (duraklatıldı)' : ''}`;
 			card.operation.title = card.operation.textContent;
 		}
-		card.missionLine.hidden = !mission;
-		card.missionMeter.hidden = mission?.fraction == null;
 		if (mission) {
+			card.missionMeter.hidden = mission.fraction == null;
 			const parts = mission.launch ? [`<span class="muted">${Ui.escapeHtml(mission.launch)}</span>`]
 				: missions.progressParts(mission);
 			// How far the drone is from the planned line of the leg it flies (core: missionDeviation).
@@ -1127,7 +1129,7 @@
 		const style = {
 			color: droneColor(state.droneId),
 			weight: 2,
-			opacity: isStale(state) ? 0.9 * 0.45 : 0.9,
+			opacity: isStale(state) ? 0.9 * STALE_OPACITY : 0.9,
 			interactive: false,
 			pane: 'vectors',
 		};
@@ -1290,6 +1292,8 @@
 		// A GOTO waits for its route preview and cannot go when the preview found no route.
 		const routeNotReady = pendingCommand?.type === 'GOTO' && !pendingCommand.route;
 		confirmYesEl.disabled = !(pendingCommand && isOnline(pendingCommand.droneId)) || pendingBlocked || routeNotReady;
+		confirmYesEl.title = confirmYesEl.disabled
+			? (routeNotReady ? 'Rota hazır değil' : 'Komut şu an gönderilemez') : '';
 		// A drone that drops offline, or whose state no longer allows the command (it
 		// landed during a GOTO, took off during a TAKEOFF), cannot take it.
 		if ((pickingTarget && !online) || pendingBlocked) {
@@ -1451,7 +1455,7 @@
 	function askConfirm(command, text, yesLabel = 'Gönder') {
 		pendingCommand = command;
 		confirmTextEl.textContent = text;
-		confirmYesEl.textContent = yesLabel;
+		confirmYesEl.textContent = Ui.upper(yesLabel);
 		confirmEl.hidden = false;
 		updateCommandControls();
 		confirmYesEl.focus();
@@ -1823,7 +1827,7 @@
 			const more = document.createElement('button');
 			more.type = 'button';
 			more.className = 'alarm-more';
-			more.textContent = `+${rest} alarm daha`;
+			more.textContent = `+${rest} ALARM DAHA`;
 			more.title = 'Tüm alarmlar';
 			more.addEventListener('click', () => Layout.open('alarms'));
 			stacked.push(more);
@@ -1864,7 +1868,7 @@
 			selectDrone(alarm.droneId);
 			focusDrone(alarm.droneId);
 		});
-		item.querySelector('.alarm-severity').textContent = ALARM_SEVERITY_LABELS[alarm.severity] ?? alarm.severity;
+		item.querySelector('.alarm-severity').textContent = Ui.upper(severityLabel);
 		const message = item.querySelector('.alarm-message');
 		message.textContent = alarm.message;
 		message.title = alarm.message;
@@ -1876,10 +1880,12 @@
 		} else {
 			const button = document.createElement('button');
 			button.type = 'button';
-			button.className = 'alarm-ack';
-			button.textContent = 'Onayla';
+			button.className = 'alarm-ack ghost';
+			button.textContent = 'ONAYLA';
 			button.disabled = acknowledging.has(alarm.id);
-			if (alarm.id === spaceTargetId) {
+			if (button.disabled) {
+				button.title = ACKNOWLEDGING;
+			} else if (alarm.id === spaceTargetId) {
 				button.title = 'Onayla (Space)';
 			}
 			button.addEventListener('click', () => acknowledgeAlarm(alarm.id));
@@ -1899,6 +1905,7 @@
 
 	/** Ids of alarms whose acknowledgement is on its way; their buttons stay disabled meanwhile. */
 	const acknowledging = new Set();
+	const ACKNOWLEDGING = 'Onay gönderiliyor';
 
 	function acknowledgeAlarm(alarmId) {
 		if (acknowledging.has(alarmId)) {
@@ -1908,6 +1915,7 @@
 		const buttons = () => document.querySelectorAll(`.alarm-item[data-alarm-id="${alarmId}"] .alarm-ack`);
 		buttons().forEach((b) => {
 			b.disabled = true;
+			b.title = ACKNOWLEDGING;
 		});
 		fetch(`/api/alarms/${alarmId}/ack`, { method: 'POST' })
 			.then((response) => {
@@ -1924,6 +1932,7 @@
 				showToast('failed', 'Alarm', 'Onaylanamadı', error.message, TOAST_FAILED_MS);
 				buttons().forEach((b) => {
 					b.disabled = false;
+					b.title = '';
 				});
 			})
 			.finally(() => acknowledging.delete(alarmId));
@@ -1956,7 +1965,7 @@
 
 	/** A stale drone's trail is faded like its symbol. */
 	function trailOpacity(entry) {
-		return isStale(entry.state) ? TRAIL_OPACITY * 0.45 : TRAIL_OPACITY;
+		return isStale(entry.state) ? TRAIL_OPACITY * STALE_OPACITY : TRAIL_OPACITY;
 	}
 
 	function restyleTrail(entry) {

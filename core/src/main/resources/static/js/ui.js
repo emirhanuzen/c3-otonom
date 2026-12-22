@@ -9,6 +9,8 @@
  *   into the page once; statusIcon(kind) returns the markup that uses them.
  * - color(token): the current value of a color token of map.css (e.g. "--crit"), for the map
  *   layers that Leaflet draws as SVG attributes, where var() does not work.
+ * - upper(text): the text of buttons, labels and badges in Turkish upper case (i -> İ). DESIGN.md 3: never by
+ *   CSS text-transform.
  * - Number formatting with the unit next to the value (mono and tabular via the .num class).
  *
  * Loaded before the page's other scripts and after theme.js.
@@ -76,6 +78,10 @@ window.OtonomUi = (() => {
 		return colorCache.get(key);
 	}
 
+	function upper(text) {
+		return String(text).toLocaleUpperCase('tr-TR');
+	}
+
 	function formatNumber(value, digits) {
 		return value == null || !Number.isFinite(value) ? null : value.toLocaleString('tr-TR', {
 			minimumFractionDigits: digits,
@@ -104,6 +110,7 @@ window.OtonomUi = (() => {
 		statusIcon,
 		setStatusIcon,
 		color,
+		upper,
 		formatNumber,
 		numHtml,
 		escapeHtml,

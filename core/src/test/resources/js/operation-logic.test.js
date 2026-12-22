@@ -48,6 +48,16 @@ const tests = {
 		});
 	},
 
+	'only what is active, paused or aborted stands out, and only a step forward is the main button'() {
+		const statuses = Object.keys(Logic.STATUS_LABELS);
+		assertEqual(statuses.map((s) => Logic.STATUS_BADGES[s] ?? 'neutral'),
+			['neutral', 'accent', 'warn', 'neutral', 'crit'], 'badges');
+		assertEqual(statuses.map((s) => Logic.PRIMARY_ACTIONS[s] ?? null), ['START', null, 'RESUME', null, null], 'primary');
+		Object.entries(Logic.PRIMARY_ACTIONS).forEach(([status, action]) => {
+			assertEqual(Logic.blockReason(action, operation(status)), null, `${action} in ${status}`);
+		});
+	},
+
 	'a refused action says why'() {
 		assertEqual(Logic.blockReason('PAUSE', operation('PLANNED')), 'Operasyon henüz başlatılmadı', 'planned');
 		assertEqual(Logic.blockReason('START', operation('PAUSED')), 'Operasyon zaten başlatıldı', 'started');
