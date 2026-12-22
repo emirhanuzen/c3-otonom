@@ -136,6 +136,22 @@ class OperationEventLogTest {
 						tuple(OperationEventType.STATUS_CHANGED, null, "Operasyon devam ettirildi"),
 						tuple(OperationEventType.DRONE_LEFT, MEMBER, "IHA-9201 operasyondan çıkarıldı"),
 						tuple(OperationEventType.STATUS_CHANGED, null, "Operasyon tamamlandı"));
+		assertThat(log(id)).extracting(OperationEventDto::severity).containsOnly(OperationEventSeverity.INFO);
+		assertThat(log(id)).extracting(OperationEventDto::droneLabel)
+				.containsExactly("IHA-9201", null, null, null, "IHA-9201", null);
+	}
+
+	@Test
+	void anEventWrittenBeforeTheSeverityExistedIsInfo() {
+		long id = create();
+		// As V11 wrote it: no severity column yet.
+		jdbcTemplate.update("INSERT INTO operation_event (operation_id, at, type, drone_id, summary) "
+				+ "VALUES (?, now(), 'NOTE', 7, 'Eski olay')", id);
+
+		assertThat(log(id)).singleElement().satisfies(event -> {
+			assertThat(event.severity()).isEqualTo(OperationEventSeverity.INFO);
+			assertThat(event.droneLabel()).isEqualTo("IHA-7");
+		});
 	}
 
 	@Test
@@ -162,7 +178,9 @@ class OperationEventLogTest {
 				"IHA-9201: Bekle reddedildi: İHA'dan hiç veri alınmadı",
 				"IHA-9201: Eve dön ertelendi: Görev yüklemesi sürüyor; bitince İHA bekletilecek");
 		assertThat(log(id)).filteredOn(event -> event.type() == OperationEventType.COMMAND_RESULT).hasSize(3)
-				.allSatisfy(event -> assertThat(event.refId()).isNull());
+				.allSatisfy(event -> assertThat(event.refId()).isNull())
+				.extracting(OperationEventDto::severity)
+				.containsExactly(OperationEventSeverity.WARN, OperationEventSeverity.ERROR, OperationEventSeverity.WARN);
 	}
 
 	@Test
@@ -205,6 +223,10 @@ class OperationEventLogTest {
 		assertThat(log).extracting(OperationEventDto::refId).containsExactly(rtl.id().toString(), rtl.id().toString(),
 				loiter.id().toString(), loiter.id().toString(), resume.id().toString(), resume.id().toString());
 		assertThat(log).allSatisfy(event -> assertThat(event.droneId()).isEqualTo(MEMBER));
+		assertThat(log).allSatisfy(event -> assertThat(event.droneLabel()).isEqualTo("IHA-9201"));
+		assertThat(log).extracting(OperationEventDto::severity).containsExactly(OperationEventSeverity.INFO,
+				OperationEventSeverity.INFO, OperationEventSeverity.INFO, OperationEventSeverity.ERROR,
+				OperationEventSeverity.INFO, OperationEventSeverity.ERROR);
 		assertThat(log.get(0).summary()).isEqualTo("IHA-9201: Eve dön komutu verildi (Not)");
 		assertThat(log.get(1).summary()).isEqualTo("IHA-9201: Eve dön kabul edildi");
 		assertThat(log.get(3).summary())
@@ -225,6 +247,8 @@ class OperationEventLogTest {
 				issued -> assertThat(issued).isEqualTo("IHA-9201: Eve dön komutu verildi"),
 				failed -> assertThat(failed)
 						.startsWith("IHA-9201: Eve dön başarısız: Komut kenar adaptörüne gönderilemedi"));
+		assertThat(since(id)).extracting(OperationEventDto::severity)
+				.containsExactly(OperationEventSeverity.INFO, OperationEventSeverity.ERROR);
 	}
 
 	@Test
@@ -294,6 +318,7 @@ class OperationEventLogTest {
 			assertThat(event.type()).isEqualTo(OperationEventType.ALARM);
 			assertThat(event.droneId()).isEqualTo(MEMBER);
 			assertThat(event.refId()).isEqualTo(alarm.id().toString());
+			assertThat(event.severity()).isEqualTo(OperationEventSeverity.INFO);
 		});
 	}
 
@@ -312,7 +337,7 @@ class OperationEventLogTest {
 	@Test
 	void aFailingLogDisturbsNeitherCommandsNorAlarmsNorOperations() throws Exception {
 		long id = running(MEMBER);
-		doThrow(new IllegalStateException("log")).when(events).add(anyLong(), any(), any(), any(), anyString());
+		doThrow(new IllegalStateException("log")).when(events).add(anyLong(), any(), any(), any(), any(), anyString());
 
 		CommandDto command = commands.issue(MEMBER, CommandType.RTL, null);
 		result(command, "ACCEPTED", "ok");

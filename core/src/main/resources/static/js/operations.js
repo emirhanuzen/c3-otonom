@@ -441,8 +441,11 @@ window.OtonomOperations = (() => {
 				const time = element('time', 'num', timeText(at));
 				time.dateTime = event.at;
 				time.title = `${at.toLocaleString('tr-TR')} (yerel saat)`;
-				const item = document.createElement('li');
-				item.append(time, element('span', 'summary', event.summary));
+				// Empty for an event about the whole operation, so the summaries stay in one column.
+				const drone = element('span', 'drone mono', event.droneLabel ?? '');
+				// A missing or unknown severity counts as INFO (docs/contracts/operation-events-v1.md).
+				const item = element('li', event.severity === 'ERROR' ? 'is-error' : '');
+				item.append(time, drone, element('span', 'summary', event.summary));
 				return item;
 			}));
 		}

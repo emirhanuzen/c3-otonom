@@ -77,8 +77,9 @@ public class OperationEventRecorder {
 		safely(event, () -> {
 			CommandDto command = event.command();
 			events.operationOf(command.id()).or(() -> events.runningOperationOf(command.droneId()))
-					.ifPresent(operation -> add(operation, OperationEventType.COMMAND_RESULT, command.droneId(),
-							command.id().toString(), OperationEventSummary.completed(command)));
+					.ifPresent(operation -> add(operation, OperationEventType.COMMAND_RESULT,
+							OperationEventSeverity.of(command.status()), command.droneId(), command.id().toString(),
+							OperationEventSummary.completed(command)));
 		});
 	}
 
@@ -144,8 +145,8 @@ public class OperationEventRecorder {
 		if (result.outcome() == Outcome.SENT) {
 			return;
 		}
-		safely(event, () -> add(event.operationId(), OperationEventType.COMMAND_RESULT, result.droneId(), null,
-				OperationEventSummary.notSent(result)));
+		safely(event, () -> add(event.operationId(), OperationEventType.COMMAND_RESULT,
+				OperationEventSeverity.of(result.outcome()), result.droneId(), null, OperationEventSummary.notSent(result)));
 	}
 
 	/** The operations go on after a restart, but no command is sent by itself; the log tells about the gap. */
@@ -179,7 +180,12 @@ public class OperationEventRecorder {
 	}
 
 	private void add(long operationId, OperationEventType type, Integer droneId, String refId, String summary) {
-		broadcaster.send(events.add(operationId, type, droneId, refId, summary));
+		add(operationId, type, OperationEventSeverity.INFO, droneId, refId, summary);
+	}
+
+	private void add(long operationId, OperationEventType type, OperationEventSeverity severity, Integer droneId,
+			String refId, String summary) {
+		broadcaster.send(events.add(operationId, type, severity, droneId, refId, summary));
 	}
 
 	private static OperationDroneDto member(OperationDto operation, int droneId) {

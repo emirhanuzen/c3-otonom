@@ -65,12 +65,13 @@ public class OperationEventService {
 	}
 
 	/** Adds an event that happens now. */
-	public OperationEventDto add(long operationId, OperationEventType type, Integer droneId, String refId,
-			String summary) {
+	public OperationEventDto add(long operationId, OperationEventType type, OperationEventSeverity severity,
+			Integer droneId, String refId, String summary) {
 		OperationEventEntity event = new OperationEventEntity();
 		event.setOperationId(operationId);
 		event.setAt(clock.instant().truncatedTo(ChronoUnit.MICROS));
 		event.setType(type);
+		event.setSeverity(severity);
 		event.setDroneId(droneId);
 		event.setRefId(refId);
 		event.setSummary(summary);

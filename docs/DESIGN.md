@@ -18,7 +18,7 @@ Görsel dil, koyu ve veri yoğun geliştirici panellerinden esinlenmiştir; hiç
 
 1. **Sessiz normal, yüksek sesli anormal.** Her şey yolundayken ekran mor-gri tonlarda, neredeyse tek renkli olmalı. Göze batan her renk bir şey anlatmalı: uyarı, kritik durum, seçim. Dekoratif renk, gradyan, parlama yok.
 2. **Önce durum, sonra detay.** Operatör 2 saniyede "filo iyi mi?" sorusunu cevaplayabilmeli: üst şerit + İHA listesindeki durum noktaları + alarm rozeti. Ayrıntı ancak tıklayınca.
-3. **Harita kutsaldır.** Ekranın en az %70'i harita. Paneller kenarlarda, yarı saydam ve kapanabilir. Hiçbir panel haritanın merkezini kalıcı olarak kapatmaz.
+3. **Harita kutsaldır.** Ekranın en az %70'i harita. Paneller kenarlarda, yarı saydam ve kapanabilir. Hiçbir panel haritanın merkezini kalıcı olarak kapatmaz. %70 kuralı çekmece kapalıyken geçerlidir; çekmece geçici bir paneldir.
 4. **Tehlikeli eylem iki adım.** Havalan, Eve dön, İniş, Motoru kapat, görev ve operasyon başlat/iptal: önce seçim, sonra açık metinli onay ("IHA-2 60 m'ye havalanacak"). Onay butonu eylemin adını taşır ("HAVALAN"), "Tamam" değil.
 5. **Neden pasif?** Kullanılamayan her kontrol, sebebini yanında ya da tooltip'te söyler. Sessizce gri buton yok.
 6. **Bayat veri belli olur.** Bağlantı gecikmeli veya kayıpsa o İHA'nın tüm değerleri soluklaşır (opacity 0.5) ve "son veri: 12 sn önce" yazar. Eski veri asla canlı veri gibi görünmez.
@@ -76,11 +76,18 @@ Kurallar:
 Aynı token adlarıyla `:root[data-theme="light"]` altında:
 `--bg-0 #f6f5f9`, `--bg-1 #ffffff`, `--bg-2 #efedf4`, `--line #e5e7eb`, `--text-1 #1f1633`, `--text-2 #5b5470`, `--text-3 #9a94a8`, `--ghost rgba(31,22,51,0.06)`, `--accent #6a5fc1`, `--accent-strong #422082`, `--primary-fill #150f23`, `--primary-text #ffffff`. Durum ve bölge renkleri aynı kalır.
 
+Durum renkleri açık zeminde metin olarak 4.5:1 kontrastı tutturamaz; metin olarak kullanıldıklarında türevleri kullanılır. Dolgu, kenarlık, şerit ve noktada her iki temada da `--warn` / `--crit` kullanılır.
+
+| Token | Koyu tema | Açık tema | Kullanım |
+|---|---|---|---|
+| `--warn-text` | `var(--warn)` | `color-mix(in srgb, var(--warn) 55%, var(--text-1))` | Uyarı rengindeki metin (uyarı rozeti, `SİMÜLASYON` etiketi) |
+| `--crit-text` | `var(--crit)` | `color-mix(in srgb, var(--crit) 70%, var(--text-1))` | Kritik renkteki metin (kritik rozet, hata metni, kritik batarya değeri) |
+
 ## 3. Tipografi
 
 - Arayüz metni: **Rubik** (Google Fonts; 400, 500, 600, 700). Gövde 13 px, satır yüksekliği 1.5. Başlık 14-16 px, 500. Bu bir operasyon ekranıdır: pazarlama sitelerindeki büyük başlık boyutları kullanılmaz, 20 px üstü yazı yok.
 - **Etiketler ve butonlar büyük harf:** butonlar 12 px / 700, etiketler (`İRTİFA`, `BATARYA`) 11 px / 600, ikisinde de `letter-spacing: 0.02em`. Bu "konsol" ritmi arayüzün imzasıdır.
-- Durum rozetleri ve mikro etiketler: 10 px / 600, büyük harf, `letter-spacing: 0.025em`.
+- Durum rozetleri ve mikro etiketler (sol ray etiketleri dahil): 10 px / 600, büyük harf, `letter-spacing: 0.025em`.
 - Sayısal telemetri, koordinatlar, saatler ve olay günlüğü: **JetBrains Mono** (Google Fonts), `font-variant-numeric: tabular-nums`. Değer değişirken genişlik oynamaz.
 - Birim her zaman değerin yanında, daha soluk: `120` `m`. Ondalık hassasiyet sabit: irtifa 0 ondalık, hız 1 ondalık, koordinat 6 ondalık.
 - Cümleler normal yazılır; büyük harf yalnız buton, etiket ve rozetlerde. Türkçe büyük harf dönüşümü `text-transform` yerine `toLocaleUpperCase('tr-TR')` ile yapılır (i → İ).
@@ -128,6 +135,7 @@ Sol: ürün adı (büyük harf, 13 px / 700, geniş harf aralığı). Orta: akti
 `● IHA-2  ▬  AUTO  98 m  22 m/s  %76  ⚠` tek satır. Durum noktası bağlantıyı, son sütun en yüksek aktif alarm seviyesini gösterir. Seçili satır `--bg-2` zemin ve sol kenarda 2 px `--accent` çizgi.
 
 ### Seçili İHA kartı
+- Genişlik en fazla 720 px; dar ekranda haritanın serbest kısmına sığacak kadar daralır.
 - Üst satır: İHA rengi şeridi, ad, mod rozeti, arm durumu (`ARMED` kritik rozet / `SAFE` nötr rozet), varsa operasyon adı (nötr metin).
 - Telemetri kutucukları (mono): İRTİFA, HIZ, YÖN, BATARYA (çubuk; %30 altı `--warn`, %15 altı `--crit`), GPS (fix + uydu), BAĞLANTI (yaş). Kutucuk `--bg-2` zemin, 8 px köşe. Değer bayatsa kutucuk soluklaşır.
 - **Mini uçuş göstergeleri**: yön şeridi (pusula bandı) ve irtifa/hız sayısal kutuları. Yapay ufuk sade, iki tonlu (gök/yer mor-gri tonları), dekorsuz.
@@ -147,7 +155,7 @@ Panel içinde, eylemin hemen altında açılır (modal ve `window.confirm` yok).
 `--bg-0` zemin, 1 px `--line` kenarlık, 6 px köşe, 13 px metin, iç boşluk 6px 10px. Odakta 2 px `--accent` halka.
 
 ### Olay günlüğü
-Satır başına tek olay: mono zaman (`14:32:07`), İHA etiketi, tek satır Türkçe özet. Satırlar arasında 1 px `--line`. Red ve hata satırlarında solda 2 px `--crit` şerit; başka renk yok.
+Satır başına tek olay, üç sütun: mono zaman (`14:32:07`), İHA etiketi (mono, ayrı sütun; operasyonun bütünüyle ilgili olayda boş), tek satır Türkçe özet. Satırlar arasında 1 px `--line`. `ERROR` önem derecesindeki satırlarda (komut reddedildi, başarısız, süresi doldu, zaman aşımı) solda 2 px `--crit` şerit; `WARN` (ertelendi, atlandı) ve `INFO` satırları renksizdir. Başka renk yok.
 
 ## 6. Harita sembolojisi
 
@@ -182,7 +190,7 @@ Satır başına tek olay: mono zaman (`14:32:07`), İHA etiketi, tek satır Tür
 - [ ] Bayat veri soluk ve "son veri" yaşıyla mı gösteriliyor?
 - [ ] Pasif her kontrol sebebini söylüyor mu?
 - [ ] Tehlikeli her eylem açık metinli onay istiyor mu?
-- [ ] 1366×768 ekranda harita en az %70 görünür mü?
+- [ ] 1366×768 ekranda harita en az %70 görünür mü? (%70 kuralı çekmece kapalıyken geçerlidir; çekmece geçici bir paneldir.)
 - [ ] Koyu ve açık temada tüm metinler okunur kontrastta mı (en az 4.5:1)?
 - [ ] Sayılar mono ve tabular mı, birimler yanında mı?
 - [ ] Buton ve etiketler büyük harf mi, Türkçe "İ" doğru mu?

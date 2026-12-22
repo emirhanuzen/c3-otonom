@@ -114,7 +114,7 @@
 	--topbar-h: 48px;
 	--rail-w: 68px;
 	--drawer-w: 340px;
-	--card-w: 760px;
+	--card-w: 720px;
 	--gap: 8px;
 	--radius-badge: 4px;
 	--radius-field: 6px;
@@ -655,8 +655,10 @@ body {
 	background: transparent;
 	color: var(--text-2);
 	font: inherit;
+	/* A micro label (DESIGN.md 3): 10 px / 600. */
 	font-size: 10px;
 	font-weight: 600;
+	letter-spacing: 0.025em;
 	text-decoration: none;
 	cursor: pointer;
 }
@@ -2445,19 +2447,35 @@ body.alarms-open .alarm-stack {
 	margin-top: 16px;
 }
 
+/* Time, drone and summary in three columns. The left padding leaves room for the --crit stripe of an
+   ERROR line (DESIGN.md 5, event log), so every line starts at the same place. */
 .operation-events li:not(.empty) {
 	display: flex;
 	align-items: baseline;
 	gap: 8px;
-	padding: 4px 0;
+	padding: 4px 0 4px 8px;
 	border-bottom: 1px solid var(--line);
 	font-size: 12px;
+}
+
+.operation-events li.is-error {
+	padding-left: 6px;
+	border-left: 2px solid var(--crit);
 }
 
 .operation-events time {
 	flex: none;
 	color: var(--text-2);
 	font-size: 11px;
+}
+
+/* Wide enough for IHA-10; a longer name widens its line rather than being cut. */
+.operation-events .drone {
+	flex: none;
+	min-width: 7ch;
+	color: var(--text-2);
+	font-size: 11px;
+	white-space: nowrap;
 }
 
 /* One line where it fits; a long reason goes on below rather than being cut. */

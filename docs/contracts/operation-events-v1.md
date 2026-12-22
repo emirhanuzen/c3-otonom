@@ -59,7 +59,9 @@ Kanal geçmişi tekrarlamaz: bağlanan (ya da yeniden bağlanan) istemci önce a
     "operationId": 1,
     "at": "2026-12-21T09:14:32.120Z",
     "type": "COMMAND_RESULT",
+    "severity": "INFO",
     "droneId": 2,
+    "droneLabel": "IHA-2",
     "refId": "3f2b8c1e-7d4a-4b6e-9f10-2a3b4c5d6e7f",
     "summary": "IHA-2: Eve dön kabul edildi"
   }
@@ -72,9 +74,19 @@ Kanal geçmişi tekrarlamaz: bağlanan (ya da yeniden bağlanan) istemci önce a
 | `operationId` | int | Günlüğüne yazıldığı operasyon |
 | `at` | ISO 8601 | Core'un olayı kaydettiği an (core'un saati) |
 | `type` | metin | Aşağıdaki tiplerden biri |
+| `severity` | metin | `INFO`, `WARN` ya da `ERROR`; aşağıdaki tabloya bakın. Sonradan eklendi |
 | `droneId` | int, `null` olabilir | İHA; olay operasyonun bütünüyle ilgiliyse `null` |
+| `droneLabel` | metin, `null` olabilir | İHA'nın arayüzdeki adı (`IHA-2`); `droneId` `null` ise `null`. Sonradan eklendi |
 | `refId` | metin, `null` olabilir | Komutun UUID'si ya da alarmın kimliği |
-| `summary` | metin | Operatöre gösterilen tek satır Türkçe açıklama; metni ayrıştırmayın, değişebilir |
+| `summary` | metin | Operatöre gösterilen tek satır Türkçe açıklama; metni ayrıştırmayın, değişebilir. İHA'nın adı geriye uyum için metinde de geçer |
+
+| `severity` | Ne zaman |
+|---|---|
+| `ERROR` | `COMMAND_RESULT`: komut reddedildi, başarısız oldu, süresi doldu ya da zaman aşımına uğradı; operasyon değişikliğinde İHA'nın komutu reddedildi |
+| `WARN` | `COMMAND_RESULT`: operasyon değişikliğinde İHA'nın komutu ertelendi ya da İHA atlandı |
+| `INFO` | Diğer bütün olaylar (alarmlar dahil; alarmın seviyesi `/topic/alarms` ile izlenir) |
+
+**Geriye uyum.** `severity` ve `droneLabel` sürüm 1'e sonradan eklendi; sürüm numarası değişmedi. Eski istemci bu alanları yok sayar. Alanlar eklenmeden önce yazılmış olaylar `INFO` döner; istemci bilinmeyen ya da eksik `severity` değerini `INFO` saymalıdır.
 
 | `type` | Anlamı | `refId` |
 |---|---|---|

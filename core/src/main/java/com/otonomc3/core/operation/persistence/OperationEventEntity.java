@@ -2,6 +2,7 @@ package com.otonomc3.core.operation.persistence;
 
 import java.time.Instant;
 
+import com.otonomc3.core.operation.service.OperationEventSeverity;
 import com.otonomc3.core.operation.service.OperationEventType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -37,6 +38,11 @@ public class OperationEventEntity {
 	@Enumerated(EnumType.STRING)
 	@Column(name = "type", nullable = false, length = 32)
 	private OperationEventType type;
+
+	/** Added by V12; the events logged before are INFO. */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "severity", nullable = false, length = 8)
+	private OperationEventSeverity severity;
 
 	/** Null when the event is about the whole operation. */
 	@Column(name = "drone_id")

@@ -1,6 +1,7 @@
 package com.otonomc3.core.operation.api;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -34,6 +35,7 @@ import com.otonomc3.core.operation.service.OperationAction;
 import com.otonomc3.core.operation.service.OperationCommandService;
 import com.otonomc3.core.operation.service.OperationDroneNotFoundException;
 import com.otonomc3.core.operation.service.OperationEventService;
+import com.otonomc3.core.operation.service.OperationEventSeverity;
 import com.otonomc3.core.operation.service.OperationEventType;
 import com.otonomc3.core.operation.service.OperationNotFoundException;
 import com.otonomc3.core.operation.service.OperationService;
@@ -71,8 +73,10 @@ class OperationControllerTest {
 	@Test
 	void eventsAreListedAsTheServiceOrdersThem() throws Exception {
 		when(eventService.find(3, 2)).thenReturn(List.of(
-				new OperationEventDto(9L, 3L, T0, OperationEventType.COMMAND_RESULT, 2, "ref", "IHA-2: Eve dön kabul edildi"),
-				new OperationEventDto(8L, 3L, T0, OperationEventType.STATUS_CHANGED, null, null, "Operasyon başlatıldı")));
+				new OperationEventDto(9L, 3L, T0, OperationEventType.COMMAND_RESULT, OperationEventSeverity.ERROR, 2,
+						"IHA-2", "ref", "IHA-2: Eve dön reddedildi"),
+				new OperationEventDto(8L, 3L, T0, OperationEventType.STATUS_CHANGED, OperationEventSeverity.INFO, null,
+						null, null, "Operasyon başlatıldı")));
 
 		mvc.perform(get("/api/operations/3/events").param("limit", "2"))
 				.andExpect(status().isOk())
@@ -81,10 +85,14 @@ class OperationControllerTest {
 				.andExpect(jsonPath("$[0].operationId").value(3))
 				.andExpect(jsonPath("$[0].at").value("2026-12-21T12:00:00Z"))
 				.andExpect(jsonPath("$[0].type").value("COMMAND_RESULT"))
+				.andExpect(jsonPath("$[0].severity").value("ERROR"))
 				.andExpect(jsonPath("$[0].droneId").value(2))
+				.andExpect(jsonPath("$[0].droneLabel").value("IHA-2"))
 				.andExpect(jsonPath("$[0].refId").value("ref"))
-				.andExpect(jsonPath("$[0].summary").value("IHA-2: Eve dön kabul edildi"))
-				.andExpect(jsonPath("$[1].id").value(8));
+				.andExpect(jsonPath("$[0].summary").value("IHA-2: Eve dön reddedildi"))
+				.andExpect(jsonPath("$[1].id").value(8))
+				.andExpect(jsonPath("$[1].severity").value("INFO"))
+				.andExpect(jsonPath("$[1].droneLabel").value(nullValue()));
 	}
 
 	@Test

@@ -97,7 +97,7 @@ final class OperationEventSummary {
 	}
 
 	private static String drone(int droneId) {
-		return "IHA-" + droneId;
+		return DroneLabel.of(droneId);
 	}
 
 	private static String label(CommandType type) {
