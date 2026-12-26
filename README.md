@@ -185,6 +185,8 @@ Tüm uç noktalar açıklamalarıyla Swagger'da (`/swagger-ui.html`) listelenir.
 | PUT | `/api/operations/{id}` | Ad ve amacı düzenle (yalnızca Planlandı) |
 | DELETE | `/api/operations/{id}` | Operasyonu sil (yalnızca Planlandı) |
 | GET | `/api/operations/{id}/events` | Olay günlüğü, yeniden eskiye; `?limit=` (1–1000, varsayılan 200) |
+| GET | `/api/operations/{id}/replay` | Uçuş tekrarı özeti: pencere, İHA'ların operasyonda oldukları aralıklar, duraklatmalar, alarm/durum işaretleri, rotalar, home'lar. Başlatılmamış operasyonda 409 |
+| GET | `/api/operations/{id}/replay/track` | Sütunlu, örneklenmiş izler; `?from=&to=` (ISO 8601, `[from, to)`), `?hz=` (0.2, 1, 2 ya da 10; varsayılan 2). Yanıt başına en fazla 100 000 örnek, fazlası 400 |
 | POST | `/api/operations/{id}/start` | Başlat: Planlandı → Aktif |
 | POST | `/api/operations/{id}/pause` | Duraklat: Aktif → Duraklatıldı |
 | POST | `/api/operations/{id}/resume` | Devam: Duraklatıldı → Aktif |

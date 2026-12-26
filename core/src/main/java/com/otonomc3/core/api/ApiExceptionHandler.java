@@ -28,6 +28,8 @@ import com.otonomc3.core.operation.service.InvalidOperationQueryException;
 import com.otonomc3.core.operation.service.OperationDroneNotFoundException;
 import com.otonomc3.core.operation.service.OperationNotFoundException;
 import com.otonomc3.core.operation.service.OperationStateException;
+import com.otonomc3.core.replay.service.InvalidReplayQueryException;
+import com.otonomc3.core.replay.service.ReplayNotAvailableException;
 import com.otonomc3.core.route.service.RouteBlockedException;
 import com.otonomc3.core.geofence.service.GeofenceImportDisabledException;
 import com.otonomc3.core.geofence.service.GeofenceNotFoundException;
@@ -263,6 +265,21 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		problem.setProperty("operationId", e.getOperationId());
 		// Not "status": that is the problem detail's own member, the HTTP status.
 		problem.setProperty("operationStatus", e.getStatus());
+		return problem;
+	}
+
+	@ExceptionHandler(ReplayNotAvailableException.class)
+	ProblemDetail handleReplayNotAvailable(ReplayNotAvailableException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+		problem.setTitle("Replay not available");
+		problem.setProperty("operationId", e.getOperationId());
+		return problem;
+	}
+
+	@ExceptionHandler(InvalidReplayQueryException.class)
+	ProblemDetail handleInvalidReplayQuery(InvalidReplayQueryException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+		problem.setTitle("Invalid replay query");
 		return problem;
 	}
 

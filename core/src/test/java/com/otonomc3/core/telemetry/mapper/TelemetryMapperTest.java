@@ -65,6 +65,60 @@ class TelemetryMapperTest {
 		assertThat(entity.getAltMsl()).isEqualTo(1210.0);
 	}
 
+	// --- V14: the replay's fields ------------------------------------------------------
+
+	@Test
+	void theReplayFieldsAreStoredWithTheirSigns() {
+		TelemetryMessageDto message = new TelemetryMessageDto(TelemetryMessageDto.SCHEMA_VERSION, SESSION, 3, 42L, T0,
+				new TelemetryMessageDto.Position(38.61, 39.28, 1210.0, 120.0, 90.0),
+				new TelemetryMessageDto.Velocity(22.0, 23.5, 0.4, 0.7, 21.9, -0.4),
+				new TelemetryMessageDto.Battery(64, 15.8), new TelemetryMessageDto.Gps(3, 14),
+				new TelemetryMessageDto.Status("AUTO", true, false, 0, 4),
+				new TelemetryMessageDto.Home(38.6125, 39.285, 1100.0),
+				// A right turn: right wing down (positive roll), nose a little down.
+				new TelemetryMessageDto.Attitude(25.0, -2.5),
+				new TelemetryMessageDto.Terrain(1090.0, 120.0, TelemetryMessageDto.TERRAIN_OK),
+				new TelemetryMessageDto.Navigation(3.0, 400.0),
+				new TelemetryMessageDto.SimFaults(false, 1.0, false, 0.0, false, false, 130.0, false));
+
+		TelemetryEntity entity = mapper.toEntity(message, T0, false);
+
+		assertThat(entity.getVn()).isEqualTo(0.7);
+		assertThat(entity.getVe()).isEqualTo(21.9);
+		assertThat(entity.getVd()).isEqualTo(-0.4);
+		assertThat(entity.getRoll()).isEqualTo(25.0);
+		assertThat(entity.getPitch()).isEqualTo(-2.5);
+		assertThat(entity.getHomeLat()).isEqualTo(38.6125);
+		assertThat(entity.getHomeLon()).isEqualTo(39.285);
+		assertThat(entity.getHomeAltMsl()).isEqualTo(1100.0);
+		assertThat(entity.getTerrainHeight()).isEqualTo(1090.0);
+		assertThat(entity.getMissionSeq()).isEqualTo(4);
+		assertThat(entity.getRtlAltitudeM()).isEqualTo(130.0);
+	}
+
+	@Test
+	void anOlderMessageLeavesTheReplayFieldsNull() {
+		// Schema v2 without velocity.vn/ve/vd, attitude, home, terrain, mission item or sim faults.
+		TelemetryEntity entity = mapper.toEntity(message(new TelemetryMessageDto.Position(38.61, 39.28, 1210.0, 120.0,
+				90.0), new TelemetryMessageDto.Velocity(22.0, 23.5, 0.4), null, null,
+				new TelemetryMessageDto.Status("AUTO", true)), T0, false);
+
+		assertThat(entity).extracting(TelemetryEntity::getVn, TelemetryEntity::getVe, TelemetryEntity::getVd,
+				TelemetryEntity::getRoll, TelemetryEntity::getPitch, TelemetryEntity::getHomeLat,
+				TelemetryEntity::getHomeLon, TelemetryEntity::getHomeAltMsl, TelemetryEntity::getTerrainHeight,
+				TelemetryEntity::getMissionSeq, TelemetryEntity::getRtlAltitudeM)
+				.containsOnlyNulls();
+	}
+
+	@Test
+	void anUnknownGroundIsNotStoredAsTheTerrainHeight() {
+		TelemetryMessageDto message = new TelemetryMessageDto(TelemetryMessageDto.SCHEMA_VERSION, SESSION, 3, 42L, T0,
+				null, null, null, null, null, null, null,
+				new TelemetryMessageDto.Terrain(1090.0, 120.0, "PENDING"), null);
+
+		assertThat(mapper.toEntity(message, T0, false).getTerrainHeight()).isNull();
+	}
+
 	// --- entity -> history item --------------------------------------------------------
 
 	@Test

@@ -51,6 +51,18 @@ public interface TelemetryMapper {
 	@Mapping(target = "gpsSatellites", source = "message.gps.satellites")
 	@Mapping(target = "mode", source = "message.status.mode")
 	@Mapping(target = "armed", source = "message.status.armed")
+	@Mapping(target = "vn", source = "message.velocity.vn")
+	@Mapping(target = "ve", source = "message.velocity.ve")
+	@Mapping(target = "vd", source = "message.velocity.vd")
+	@Mapping(target = "roll", source = "message.attitude.roll")
+	@Mapping(target = "pitch", source = "message.attitude.pitch")
+	@Mapping(target = "homeLat", source = "message.home.lat")
+	@Mapping(target = "homeLon", source = "message.home.lon")
+	@Mapping(target = "homeAltMsl", source = "message.home.altMsl")
+	@Mapping(target = "terrainHeight", source = "message", qualifiedByName = "terrainHeight")
+	@Mapping(target = "missionSeq", source = "message.status.missionSeq")
+	// K6: until the edge adapter sends status.rtlAltitudeM (phase 4), only the simulator's value is known.
+	@Mapping(target = "rtlAltitudeM", source = "message.simFaults.rtlAltitudeM")
 	TelemetryEntity toEntity(TelemetryMessageDto message, Instant receivedAt, boolean late);
 
 	/** Null unless both lat and lon are known. */
@@ -60,6 +72,15 @@ public interface TelemetryMapper {
 			return null;
 		}
 		return WGS84.createPoint(new Coordinate(position.lon(), position.lat()));
+	}
+
+	/** The ground's height only when the terrain data is OK (an unknown ground is not stored as one). */
+	@Named("terrainHeight")
+	default Double terrainHeight(TelemetryMessageDto message) {
+		TelemetryMessageDto.Terrain terrain = message.terrain();
+		return terrain != null && TelemetryMessageDto.TERRAIN_OK.equals(terrain.terrainStatus())
+				? terrain.terrainHeight()
+				: null;
 	}
 
 	/** Null when the position is unknown. */

@@ -17,6 +17,20 @@ final class OperationEventSummary {
 
 	static final String RESTARTED = "Sunucu yeniden başladı";
 
+	// The middle part of an alarm row ("<drones>: <what>: <message>"); OperationEventKinds reads them back.
+	static final String RAISED_CRITICAL = "Kritik alarm";
+	static final String RAISED_WARNING = "Uyarı";
+	static final String PAIR_RAISED_SUFFIX = " oluştu";
+	static final String ESCALATED = "Alarm kritik seviyeye yükseldi";
+	static final String PAIR_ESCALATED_SUFFIX = " kritik";
+	static final String ACKNOWLEDGED = "Alarm onaylandı";
+	static final String CLEARED = "Alarm kapandı";
+	/** The labels pairLabel gives. */
+	static final String COLLISION_LABEL = "Çarpışma riski";
+	static final String PAIR_LABEL = "Alarm";
+	/** A status row is this + the action's done(). */
+	static final String STATUS_PREFIX = "Operasyon ";
+
 	/** The names the UI shows (static/js/commands.js). */
 	private static final Map<CommandType, String> COMMANDS = Map.ofEntries(
 			Map.entry(CommandType.RTL, "Eve dön"),
@@ -44,7 +58,7 @@ final class OperationEventSummary {
 	}
 
 	static String status(OperationAction action) {
-		return "Operasyon " + action.done();
+		return STATUS_PREFIX + action.done();
 	}
 
 	static String joined(OperationDroneDto drone) {
@@ -84,21 +98,21 @@ final class OperationEventSummary {
 
 	static String raised(AlarmDto alarm) {
 		if (alarm.peerDroneId() != null) {
-			return alarm(alarm, pairLabel(alarm) + " oluştu");
+			return alarm(alarm, pairLabel(alarm) + PAIR_RAISED_SUFFIX);
 		}
-		return alarm(alarm, alarm.severity() == AlarmSeverity.CRITICAL ? "Kritik alarm" : "Uyarı");
+		return alarm(alarm, alarm.severity() == AlarmSeverity.CRITICAL ? RAISED_CRITICAL : RAISED_WARNING);
 	}
 
 	static String escalated(AlarmDto alarm) {
-		return alarm(alarm, alarm.peerDroneId() != null ? pairLabel(alarm) + " kritik" : "Alarm kritik seviyeye yükseldi");
+		return alarm(alarm, alarm.peerDroneId() != null ? pairLabel(alarm) + PAIR_ESCALATED_SUFFIX : ESCALATED);
 	}
 
 	static String acknowledged(AlarmDto alarm) {
-		return alarm(alarm, "Alarm onaylandı");
+		return alarm(alarm, ACKNOWLEDGED);
 	}
 
 	static String cleared(AlarmDto alarm) {
-		return alarm(alarm, "Alarm kapandı");
+		return alarm(alarm, CLEARED);
 	}
 
 	/**
@@ -106,7 +120,7 @@ final class OperationEventSummary {
 	 * "IHA-1 ↔ IHA-2: Alarm kapandı (en yakın 41 m / 4 m): …".
 	 */
 	static String cleared(AlarmDto alarm, double closestHorizontalM, double closestVerticalM) {
-		return alarm(alarm, "Alarm kapandı (en yakın " + Math.round(closestHorizontalM) + " m / "
+		return alarm(alarm, CLEARED + " (en yakın " + Math.round(closestHorizontalM) + " m / "
 				+ Math.round(closestVerticalM) + " m)");
 	}
 
@@ -119,7 +133,7 @@ final class OperationEventSummary {
 
 	/** The UI's name of a pair alarm's type (static/js/map.js). */
 	private static String pairLabel(AlarmDto alarm) {
-		return alarm.type() == AlarmType.COLLISION_RISK ? "Çarpışma riski" : "Alarm";
+		return alarm.type() == AlarmType.COLLISION_RISK ? COLLISION_LABEL : PAIR_LABEL;
 	}
 
 	private static String drone(int droneId) {

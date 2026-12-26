@@ -91,6 +91,48 @@ public class TelemetryEntity {
 	@Column(name = "armed")
 	private Boolean armed;
 
+	// Added by V14 for the flight replay; null in older rows.
+
+	/** Ground velocity towards north, m/s. */
+	@Column(name = "vn")
+	private Double vn;
+
+	/** Ground velocity towards east, m/s. */
+	@Column(name = "ve")
+	private Double ve;
+
+	/** Vertical velocity, m/s, positive when descending (NED). */
+	@Column(name = "vd")
+	private Double vd;
+
+	/** Degrees, positive when the right wing is down. */
+	@Column(name = "roll")
+	private Double roll;
+
+	/** Degrees, positive when the nose is up. */
+	@Column(name = "pitch")
+	private Double pitch;
+
+	@Column(name = "home_lat")
+	private Double homeLat;
+
+	@Column(name = "home_lon")
+	private Double homeLon;
+
+	@Column(name = "home_alt_msl")
+	private Double homeAltMsl;
+
+	/** Metres above mean sea level of the ground under the drone; null unless the terrain data was OK. */
+	@Column(name = "terrain_height")
+	private Double terrainHeight;
+
+	@Column(name = "mission_seq")
+	private Integer missionSeq;
+
+	/** The RTL altitude above home, metres. */
+	@Column(name = "rtl_altitude_m")
+	private Double rtlAltitudeM;
+
 	public TelemetryKey key() {
 		return new TelemetryKey(droneId, sessionId, seq);
 	}
