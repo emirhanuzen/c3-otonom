@@ -49,6 +49,11 @@ public final class AlarmTestData {
 		private Integer fenceBreachCount;
 		private TelemetryMessageDto.Terrain terrain;
 		private TelemetryMessageDto.Navigation navigation;
+		private double lat = 38.6;
+		private double lon = 39.3;
+		private Double altMsl = 1000.0;
+		private Double heading = 90.0;
+		private TelemetryMessageDto.Velocity velocity;
 
 		private StateBuilder(int droneId) {
 			this.droneId = droneId;
@@ -124,6 +129,30 @@ public final class AlarmTestData {
 			return this;
 		}
 
+		/** The position; altMsl may be null (unknown). */
+		public StateBuilder at(double lat, double lon, Double altMsl) {
+			this.lat = lat;
+			this.lon = lon;
+			this.altMsl = altMsl;
+			return this;
+		}
+
+		public StateBuilder heading(Double heading) {
+			this.heading = heading;
+			return this;
+		}
+
+		/** The NED ground velocity (vd positive downward); no velocity at all by default. */
+		public StateBuilder ned(double vn, double ve, double vd) {
+			this.velocity = new TelemetryMessageDto.Velocity(Math.hypot(vn, ve), null, -vd, vn, ve, vd);
+			return this;
+		}
+
+		public StateBuilder velocity(TelemetryMessageDto.Velocity velocity) {
+			this.velocity = velocity;
+			return this;
+		}
+
 		public StateBuilder noStatus() {
 			this.hasStatus = false;
 			return this;
@@ -131,8 +160,8 @@ public final class AlarmTestData {
 
 		public DroneLiveState build() {
 			TelemetryMessageDto message = new TelemetryMessageDto(2, SESSION, droneId, 1L, T0,
-					hasPosition ? new TelemetryMessageDto.Position(38.6, 39.3, 1000.0, altRel, 90.0) : null,
-					null,
+					hasPosition ? new TelemetryMessageDto.Position(lat, lon, altMsl, altRel, heading) : null,
+					velocity,
 					hasBattery ? new TelemetryMessageDto.Battery(batteryPercent, 15.8) : null,
 					hasGps ? new TelemetryMessageDto.Gps(fixType, satellites) : null,
 					hasStatus ? new TelemetryMessageDto.Status(mode, armed, fenceBreached, fenceBreachCount) : null,

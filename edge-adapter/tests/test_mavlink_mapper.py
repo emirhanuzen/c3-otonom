@@ -247,3 +247,26 @@ def test_nav_controller_output_gives_cross_track_error_and_waypoint_distance():
 
 def test_without_nav_controller_output_navigation_is_unknown():
     assert to_telemetry(1, DroneState()).navigation == Navigation()
+
+
+def test_ground_velocity_comes_from_global_position_int_in_metres_per_second():
+    # vx/vy/vz are cm/s, north / east / down: this is the track over the ground, the wind's crab angle included.
+    position = mavlink.MAVLink_global_position_int_message(
+        time_boot_ms=1000, lat=386063123, lon=392914123, alt=1012345, relative_alt=100250,
+        vx=1950, vy=-1025, vz=-310, hdg=8755)
+    telemetry = to_telemetry(1, state_with(position, vfr_hud()))
+    assert telemetry.velocity.vn == pytest.approx(19.5)
+    assert telemetry.velocity.ve == pytest.approx(-10.25)
+    assert telemetry.velocity.vd == pytest.approx(-3.1)          # climbing: vd is negative
+    assert telemetry.velocity.ground_speed == pytest.approx(22.25)  # VFR_HUD as before
+
+
+def test_ground_velocity_is_unknown_without_global_position_int():
+    telemetry = to_telemetry(1, state_with(vfr_hud()))
+    assert (telemetry.velocity.vn, telemetry.velocity.ve, telemetry.velocity.vd) == (None, None, None)
+    assert telemetry.velocity.climb_rate == pytest.approx(-0.75)
+
+
+def test_ground_velocity_is_known_without_vfr_hud():
+    telemetry = to_telemetry(1, state_with(global_position_int()))
+    assert telemetry.velocity == Velocity(vn=0.0, ve=0.0, vd=0.0)

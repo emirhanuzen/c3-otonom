@@ -61,6 +61,8 @@
 	const SimFaultLogic = window.OtonomSimFaults;
 	/** Texts of the estimated impact point of a drone that cannot make it home (impact-logic.js). */
 	const Impact = window.OtonomImpact;
+	/** Texts and rules of the collision warning between two drones (conflict-logic.js). */
+	const Conflict = window.OtonomConflict;
 	const MissionLogic = window.OtonomMissionLogic;
 	const CENTER = [38.6069, 39.2914]; // Elazığ Airport
 	const ZOOM = 14;
@@ -137,6 +139,7 @@
 		ROUTE_DEVIATION: 'Rotadan sapma',
 		BINGO: 'Dönüş enerjisi (bingo)',
 		HOME_UNREACHABLE: 'Eve ulaşamaz',
+		COLLISION_RISK: 'Çarpışma riski',
 	};
 	const ALARM_SEVERITY_LABELS = {
 		CRITICAL: 'Kritik',
@@ -181,6 +184,7 @@
 			}
 			updateImpact(entry);
 		});
+		renderConflicts();
 	});
 
 	/**
@@ -209,6 +213,32 @@
 		iconSize: [16, 16],
 		iconAnchor: [8, 8],
 	});
+	/**
+	 * Collision warnings between two drones (core: /topic/conflicts), only of pairs with an active COLLISION_RISK
+	 * alarm; nothing otherwise (DESIGN.md 1.1). Per pair: a line between the drones, and before the closest approach
+	 * dashed lines to the predicted positions and a hollow diamond between them.
+	 */
+	const conflictLayer = L.layerGroup().addTo(map);
+	const conflictIcon = (severity) => L.divIcon({
+		className: `conflict-mark ${severity === 'CRITICAL' ? 'crit' : 'warn'}`,
+		html: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 1.5 L14.5 8 L8 14.5 L1.5 8 Z"/></svg>',
+		iconSize: [16, 16],
+		iconAnchor: [8, 8],
+	});
+	const CONFLICT_ICONS = { CRITICAL: conflictIcon('CRITICAL'), WARNING: conflictIcon('WARNING') };
+	/** An invisible anchor for the label in the middle of a pair's line. */
+	const CONFLICT_ANCHOR_ICON = L.divIcon({ className: 'conflict-anchor', html: '', iconSize: [0, 0] });
+	/** alarmId -> { line, label, dash1, dash2, mark } on conflictLayer. */
+	const conflictDrawings = new Map();
+	/** The latest /topic/conflicts list, and when it came. */
+	let conflicts = [];
+	let conflictsById = new Map();
+	let conflictsAt = 0;
+	/** Without a message this long while a pair is listed, the feed counts as lost: no seconds, no drawing. */
+	const CONFLICT_FEED_TIMEOUT_MS = 3000;
+	const CONFLICT_FETCH_LIMIT = 100;
+	let stompConnected = false;
+
 	// Panning or zooming may move an impact label under the selected drone's card, or out from under it.
 	map.on('moveend', () => drones.forEach((entry) => placeImpactLabel(entry)));
 
@@ -248,6 +278,14 @@
 	 * bring the alarm back.
 	 */
 	const clearedAlarmIds = new Set();
+	/**
+	 * Cleared collision alarms that were CRITICAL and are not acknowledged yet: they stay in the stack, faded and
+	 * marked "GEÇTİ", until the operator acknowledges them (Conflict.latchesOnClear; decision 4 of
+	 * docs/design/carpisma-uyarisi.md). Not counted as active anywhere else.
+	 */
+	const latchedAlarms = new Map();
+	/** Ids of the alarms this page has seen CRITICAL: one that fell back to WARNING before clearing still latches. */
+	const criticalSeenIds = new Set();
 
 	// --- Command state -------------------------------------------------------------
 
@@ -494,6 +532,7 @@
 						<div class="tile wide"><dt>OTOPİLOT BÖLGELERİ</dt><dd data-field="fence"></dd></div>
 					</dl>
 				</div>
+				<div class="card-conflict" hidden></div>
 				<div class="card-mission" hidden>
 					<div class="mission-line"></div>
 					<span class="meter progress-meter"><span class="meter-fill"></span></span>
@@ -544,6 +583,7 @@
 		card.missionLine = cardEl.querySelector('.mission-line');
 		card.operation = cardEl.querySelector('.card-operation');
 		card.missionMeter = cardEl.querySelector('.card-mission .meter');
+		card.conflict = cardEl.querySelector('.card-conflict');
 		cardEl.querySelector('.card-close').addEventListener('click', () => selectDrone(null));
 		setupCommandControls(cardEl);
 	}
@@ -598,6 +638,7 @@
 		setField('fence', fenceText(fence));
 		card.fields.fence.classList.toggle('crit-text', fence?.status === 'FAILED');
 
+		renderConflictLine();
 		renderReturnNeed(state.returnBattery);
 		card.batteryMeter.hidden = percent == null;
 		card.batteryMeter.className = `meter battery-meter ${batteryLevel(percent)}`;
@@ -990,6 +1031,9 @@
 		updateVector(entry);
 		updateImpact(entry);
 		updateListItem(entry);
+		if (conflictDrawings.size > 0 || conflicts.length > 0) {
+			renderConflicts();
+		}
 		updateFleetSummary();
 		missions.updateProgress();
 		if (state.droneId === selectedDroneId) {
@@ -1883,7 +1927,12 @@
 					return;
 				}
 				alarms.clear();
-				list.filter((alarm) => !clearedAlarmIds.has(alarm.id)).forEach((alarm) => alarms.set(alarm.id, alarm));
+				list.filter((alarm) => !clearedAlarmIds.has(alarm.id)).forEach((alarm) => {
+					alarms.set(alarm.id, alarm);
+					if (alarm.severity === 'CRITICAL') {
+						criticalSeenIds.add(alarm.id);
+					}
+				});
 			})
 			.catch((error) => console.error('Alarmlar alınamadı:', error))
 			.finally(() => {
@@ -1907,12 +1956,50 @@
 	}
 
 	function storeAlarm(alarm) {
+		if (alarm.severity === 'CRITICAL') {
+			criticalSeenIds.add(alarm.id);
+		}
 		if (!alarm.active) {
 			clearedAlarmIds.add(alarm.id);
 			alarms.delete(alarm.id);
+			if (Conflict.latchesOnClear(alarm, criticalSeenIds.has(alarm.id))) {
+				latchedAlarms.set(alarm.id, alarm);
+			} else {
+				latchedAlarms.delete(alarm.id);
+			}
 		} else if (!clearedAlarmIds.has(alarm.id)) {
 			alarms.set(alarm.id, alarm);
+		} else if (alarm.acknowledged) {
+			// An acknowledgement sent with the clearing, arriving after it.
+			latchedAlarms.delete(alarm.id);
 		}
+	}
+
+	/**
+	 * The cleared collision alarms to keep latched after a (re)load (Conflict.latchesOnLoad); latched ones that
+	 * were acknowledged meanwhile (another page) go.
+	 */
+	function loadLatchedAlarms() {
+		fetch(`/api/alarms?active=false&limit=${CONFLICT_FETCH_LIMIT}`)
+			.then((response) => {
+				if (!response.ok) {
+					throw new Error(`HTTP ${response.status}`);
+				}
+				return response.json();
+			})
+			.then((list) => {
+				const now = Date.now();
+				list.filter((alarm) => alarm.type === Conflict.TYPE).forEach((alarm) => {
+					clearedAlarmIds.add(alarm.id);
+					if (alarm.acknowledged) {
+						latchedAlarms.delete(alarm.id);
+					} else if (Conflict.latchesOnLoad(alarm, now) && !latchedAlarms.has(alarm.id)) {
+						latchedAlarms.set(alarm.id, alarm);
+					}
+				});
+				alarmsChanged();
+			})
+			.catch((error) => console.error('Geçmiş çarpışma alarmları alınamadı:', error));
 	}
 
 	function alarmsChanged() {
@@ -1923,13 +2010,15 @@
 			}
 			updateListItem(entry);
 		});
+		renderConflicts();
+		renderDroneCard();
 	}
 
-	/** CRITICAL, WARNING or null: the drone's highest active alarm, for its list row. */
+	/** CRITICAL, WARNING or null: the drone's highest active alarm, those about a pair it is in included. */
 	function highestAlarm(droneId) {
 		let highest = null;
 		for (const alarm of alarms.values()) {
-			if (alarm.droneId === droneId) {
+			if (Conflict.involves(alarm, droneId)) {
 				if (alarm.severity === 'CRITICAL') {
 					return 'CRITICAL';
 				}
@@ -1944,12 +2033,12 @@
 		const open = [...alarms.values()]
 			.filter((alarm) => alarm.severity === 'CRITICAL' && !alarm.acknowledged)
 			.sort(compareAlarms);
-		return open.find((alarm) => alarm.droneId === selectedDroneId) ?? open[0] ?? null;
+		return open.find((alarm) => Conflict.involves(alarm, selectedDroneId)) ?? open[0] ?? null;
 	}
 
 	function hasCriticalAlarm(droneId) {
 		for (const alarm of alarms.values()) {
-			if (alarm.droneId === droneId && alarm.severity === 'CRITICAL') {
+			if (Conflict.involves(alarm, droneId) && alarm.severity === 'CRITICAL') {
 				return true;
 			}
 		}
@@ -1964,15 +2053,18 @@
 
 	function renderAlarms() {
 		const sorted = [...alarms.values()].sort(compareAlarms);
+		// Latched (cleared, unacknowledged) collision alarms after the active ones, newest first.
+		const latched = [...latchedAlarms.values()].sort(compareAlarms);
+		const shown = [...sorted, ...latched];
 		spaceTargetId = spaceTargetAlarm()?.id ?? null;
-		if (sorted.length === 0) {
+		if (shown.length === 0) {
 			alarmListEl.innerHTML = '<li class="empty">Aktif alarm yok</li>';
 		} else {
-			alarmListEl.replaceChildren(...sorted.map((alarm) => createAlarmItem(alarm, false)));
+			alarmListEl.replaceChildren(...shown.map((alarm) => createAlarmItem(alarm, false)));
 		}
 
-		const stacked = sorted.slice(0, ALARM_STACK_SIZE).map((alarm) => createAlarmItem(alarm, true));
-		const rest = sorted.length - stacked.length;
+		const stacked = shown.slice(0, ALARM_STACK_SIZE).map((alarm) => createAlarmItem(alarm, true));
+		const rest = shown.length - stacked.length;
 		if (rest > 0) {
 			const more = document.createElement('button');
 			more.type = 'button';
@@ -1983,7 +2075,7 @@
 			stacked.push(more);
 		}
 		alarmStackEl.replaceChildren(...stacked);
-		alarmStackEl.hidden = sorted.length === 0;
+		alarmStackEl.hidden = shown.length === 0;
 
 		const hasCritical = sorted.some((alarm) => alarm.severity === 'CRITICAL');
 		[alarmBadgeEl, railAlarmBadgeEl].forEach((element) => {
@@ -1998,30 +2090,49 @@
 
 	/** One alarm of the drawer, or (compact) of the stack at the top right. */
 	function createAlarmItem(alarm, compact) {
+		const pair = Conflict.isPair(alarm);
+		// A cleared collision alarm waiting for its acknowledgement (latchedAlarms).
+		const latched = !alarms.has(alarm.id) && latchedAlarms.has(alarm.id);
 		const item = document.createElement(compact ? 'div' : 'li');
 		item.className = `alarm-item severity-${alarm.severity.toLowerCase()}${compact ? ' compact' : ''}`;
-		// Only an unacknowledged critical alarm blinks (DESIGN.md 2).
-		item.classList.toggle('blink', alarm.severity === 'CRITICAL' && !alarm.acknowledged);
+		// Only an unacknowledged critical alarm blinks (DESIGN.md 2); a latched one has passed.
+		item.classList.toggle('blink', alarm.severity === 'CRITICAL' && !alarm.acknowledged && !latched);
 		item.classList.toggle('selected-target', alarm.id === spaceTargetId);
+		item.classList.toggle('latched', latched);
 		item.dataset.raisedAt = alarm.raisedAt;
 		item.dataset.alarmId = alarm.id;
+		if (pair) {
+			item.dataset.pair = '';
+		}
 		const severityLabel = ALARM_SEVERITY_LABELS[alarm.severity] ?? alarm.severity;
-		item.innerHTML = `<span class="alarm-title" title="İHA'yı seç ve git">${
+		item.innerHTML = `<span class="alarm-title" title="${pair ? 'İki İHA\'yı kadraja al' : 'İHA\'yı seç ve git'}">${
 			Ui.statusIcon(Ui.SEVERITY_KINDS[alarm.severity], severityLabel)}<span class="alarm-title-text"></span></span>`
 			+ '<span class="alarm-severity"></span>'
 			+ '<span class="alarm-message"></span><span class="alarm-duration"></span><span class="alarm-action"></span>';
 
 		const title = item.querySelector('.alarm-title');
-		title.querySelector('.alarm-title-text').textContent =
-			`${label(alarm.droneId)} · ${ALARM_TYPE_LABELS[alarm.type] ?? alarm.type}`;
 		title.addEventListener('click', () => {
 			selectDrone(alarm.droneId);
-			focusDrone(alarm.droneId);
+			if (pair) {
+				focusPair(alarm.droneId, alarm.peerDroneId);
+			} else {
+				focusDrone(alarm.droneId);
+			}
 		});
-		item.querySelector('.alarm-severity').textContent = Ui.upper(severityLabel);
-		const message = item.querySelector('.alarm-message');
-		message.textContent = alarm.message;
-		message.title = alarm.message;
+		const severityEl = item.querySelector('.alarm-severity');
+		severityEl.textContent = latched ? 'GEÇTİ' : Ui.upper(severityLabel);
+		if (latched) {
+			severityEl.title = `${severityLabel} alarm kapandı; onaylanana kadar listede kalır`;
+		}
+		if (pair) {
+			renderPairTexts(item, alarm, latched, Date.now());
+		} else {
+			title.querySelector('.alarm-title-text').textContent =
+				`${label(alarm.droneId)} · ${ALARM_TYPE_LABELS[alarm.type] ?? alarm.type}`;
+			const message = item.querySelector('.alarm-message');
+			message.textContent = alarm.message;
+			message.title = alarm.message;
+		}
 		updateAlarmDuration(item);
 
 		const action = item.querySelector('.alarm-action');
@@ -2042,6 +2153,35 @@
 			action.append(button);
 		}
 		return item;
+	}
+
+	/**
+	 * A pair alarm's title and detail line from the live conflict (Conflict.title / detail): live seconds, or none
+	 * without a feed; the stored message when there is no live geometry. The full stored text stays in the tooltip.
+	 */
+	function renderPairTexts(item, alarm, latched, nowMs) {
+		const conflict = latched ? undefined : liveConflict(alarm.id);
+		const titleEl = item.querySelector('.alarm-title-text');
+		const titleText = Conflict.title(alarm, conflict, label, latched);
+		if (titleEl.textContent !== titleText) {
+			// "IHA-1 ↔ IHA-2 · Çarpışma riski" and the live part (" 18 sn", " · geçiyor") in mono tabular figures.
+			const base = Conflict.title(alarm, undefined, label, true);
+			const name = document.createElement('span');
+			name.className = 'alarm-title-name';
+			name.textContent = base;
+			const time = document.createElement('span');
+			time.className = 'alarm-time';
+			time.textContent = titleText.slice(base.length);
+			titleEl.replaceChildren(name, time);
+			titleEl.classList.add('has-time');
+		}
+		const message = item.querySelector('.alarm-message');
+		const text = Conflict.detail(conflict, nowMs) ?? alarm.message;
+		if (message.textContent !== text) {
+			message.textContent = text;
+		}
+		message.title = text === alarm.message ? text : `${text}\nAlarm açıldığında: ${alarm.message}`;
+		message.classList.toggle('is-stale', Boolean(conflict?.stale));
 	}
 
 	function updateAlarmDuration(item) {
@@ -2086,6 +2226,190 @@
 				});
 			})
 			.finally(() => acknowledging.delete(alarmId));
+	}
+
+	// --- Collision warnings between two drones ---------------------------------------
+	//
+	// The core sends /topic/conflicts once a second while a pair has an active COLLISION_RISK alarm, then one empty
+	// list. The alarm itself comes on /topic/alarms; this only adds its live geometry.
+
+	/** The live conflict of an alarm, or undefined while there is no feed (an old second is never shown as live). */
+	function liveConflict(alarmId) {
+		return conflictFeedLive() ? conflictsById.get(alarmId) : undefined;
+	}
+
+	/** Connected, and the list is either empty or fresh: the core sends it every second while it has entries. */
+	function conflictFeedLive() {
+		return stompConnected && (conflicts.length === 0 || Date.now() - conflictsAt < CONFLICT_FEED_TIMEOUT_MS);
+	}
+
+	function handleConflicts(list) {
+		conflicts = Array.isArray(list) ? list : [];
+		conflictsById = Conflict.byAlarm(conflicts);
+		conflictsAt = Date.now();
+		refreshConflicts();
+	}
+
+	function loadConflicts() {
+		fetch('/api/conflicts')
+			.then((response) => {
+				if (!response.ok) {
+					throw new Error(`HTTP ${response.status}`);
+				}
+				return response.json();
+			})
+			.then(handleConflicts)
+			.catch((error) => console.error('Çarpışma uyarıları alınamadı:', error));
+	}
+
+	/** Every second and on every list: the cards' live texts, the map and the selected drone's line. */
+	function refreshConflicts() {
+		const now = Date.now();
+		document.querySelectorAll('.alarm-item[data-pair]').forEach((item) => {
+			const id = Number(item.dataset.alarmId);
+			const alarm = alarms.get(id) ?? latchedAlarms.get(id);
+			if (alarm) {
+				renderPairTexts(item, alarm, !alarms.has(id), now);
+			}
+		});
+		renderConflicts();
+		renderConflictLine();
+	}
+
+	/**
+	 * The pairs with an active alarm on the map (Conflict.drawable): a 1.5 px line between the drones in the
+	 * severity's color with "790 m · Δ6 m" in its middle; before the closest approach also a dashed line from each
+	 * drone to its predicted position and a hollow diamond between them, "Tahmini yaklaşma 18 sn · 35 m / 5 m".
+	 * Faded with stale data. No blinking, no fill.
+	 */
+	function renderConflicts() {
+		const now = Date.now();
+		const shown = new Set();
+		for (const conflict of conflictFeedLive() ? Conflict.drawable(conflicts, alarms) : []) {
+			const from = positionOf(drones.get(conflict.droneId)?.state ?? {});
+			const to = positionOf(drones.get(conflict.peerDroneId)?.state ?? {});
+			if (from && to) {
+				drawConflict(conflict, from, to, now);
+				shown.add(conflict.alarmId);
+			}
+		}
+		for (const [alarmId, drawing] of conflictDrawings) {
+			if (!shown.has(alarmId)) {
+				Object.values(drawing).forEach((layer) => layer && conflictLayer.removeLayer(layer));
+				conflictDrawings.delete(alarmId);
+			}
+		}
+	}
+
+	function drawConflict(conflict, from, to, nowMs) {
+		const severity = alarms.get(conflict.alarmId)?.severity ?? conflict.severity;
+		const color = Ui.color(severity === 'CRITICAL' ? '--crit' : '--warn');
+		const fade = conflict.stale ? STALE_OPACITY : 1;
+		const common = { interactive: false, pane: 'vectors' };
+		const lineStyle = { color, weight: 1.5, opacity: 0.95 * fade };
+		const dashStyle = { color, weight: 1.5, opacity: 0.85 * fade, dashArray: '5 5' };
+		const labelClass = `conflict-label ${severity === 'CRITICAL' ? 'crit' : 'warn'}${conflict.stale ? ' is-stale' : ''}`;
+		const middle = L.latLng((from.lat + to.lat) / 2, (from.lng + to.lng) / 2);
+		let drawing = conflictDrawings.get(conflict.alarmId);
+		if (!drawing) {
+			drawing = {
+				line: L.polyline([from, to], { ...lineStyle, ...common }).addTo(conflictLayer),
+				label: L.marker(middle, { icon: CONFLICT_ANCHOR_ICON, interactive: false, keyboard: false })
+					.addTo(conflictLayer),
+				dash1: null,
+				dash2: null,
+				mark: null,
+			};
+			drawing.label.bindTooltip('', { permanent: true, direction: 'top', offset: [0, -4], className: labelClass });
+			conflictDrawings.set(conflict.alarmId, drawing);
+		} else {
+			drawing.line.setLatLngs([from, to]).setStyle(lineStyle);
+			drawing.label.setLatLng(middle);
+		}
+		setTooltip(drawing.label, Conflict.lineLabel(conflict, nowMs), labelClass);
+
+		if (!Conflict.showsApproach(conflict)) {
+			['dash1', 'dash2', 'mark'].forEach((key) => {
+				if (drawing[key]) {
+					conflictLayer.removeLayer(drawing[key]);
+					drawing[key] = null;
+				}
+			});
+			return;
+		}
+		const cpa1 = L.latLng(conflict.cpa1.lat, conflict.cpa1.lon);
+		const cpa2 = L.latLng(conflict.cpa2.lat, conflict.cpa2.lon);
+		const point = Conflict.approachPoint(conflict);
+		const at = L.latLng(point.lat, point.lon);
+		if (!drawing.mark) {
+			drawing.dash1 = L.polyline([from, cpa1], { ...dashStyle, ...common }).addTo(conflictLayer);
+			drawing.dash2 = L.polyline([to, cpa2], { ...dashStyle, ...common }).addTo(conflictLayer);
+			drawing.mark = L.marker(at, { icon: CONFLICT_ICONS[severity] ?? CONFLICT_ICONS.WARNING, interactive: false,
+				keyboard: false }).addTo(conflictLayer);
+			drawing.mark.bindTooltip('', { permanent: true, direction: 'right', offset: [10, 0], className: labelClass });
+		} else {
+			drawing.dash1.setLatLngs([from, cpa1]).setStyle(dashStyle);
+			drawing.dash2.setLatLngs([to, cpa2]).setStyle(dashStyle);
+			drawing.mark.setLatLng(at);
+			drawing.mark.setIcon(CONFLICT_ICONS[severity] ?? CONFLICT_ICONS.WARNING);
+		}
+		drawing.mark.setOpacity(fade);
+		setTooltip(drawing.mark, Conflict.approachLabel(conflict, nowMs), labelClass);
+	}
+
+	/** A permanent tooltip's text and class, changed only when they differ (no flicker). */
+	function setTooltip(marker, text, className) {
+		const tooltip = marker.getTooltip();
+		const html = Ui.escapeHtml(text);
+		if (tooltip.getContent() !== html) {
+			tooltip.setContent(html);
+		}
+		if (tooltip.options.className !== className) {
+			tooltip.options.className = className;
+			const element = tooltip.getElement();
+			if (element) {
+				element.className = `leaflet-tooltip ${className} leaflet-zoom-animated leaflet-tooltip-${tooltip.options.direction}`;
+			}
+		}
+	}
+
+	/** Both drones of a pair in view; the one alone when the other has no position. */
+	function focusPair(droneId, peerDroneId) {
+		const a = drones.get(droneId)?.marker;
+		const b = drones.get(peerDroneId)?.marker;
+		if (!a || !b) {
+			focusDrone(a ? droneId : peerDroneId);
+			return;
+		}
+		map.flyToBounds(L.latLngBounds([a.getLatLng(), b.getLatLng()]).pad(0.4), { maxZoom: 17 });
+	}
+
+	/**
+	 * The selected drone card's line under the tiles: "Çarpışma riski: IHA-2 · 18 sn" in the severity's text color,
+	 * for its most urgent pair alarm; takes no room without one.
+	 */
+	function renderConflictLine() {
+		const element = card.conflict;
+		if (!element) {
+			return;
+		}
+		const droneId = selectedDroneId;
+		const pairAlarms = droneId == null ? [] : [...alarms.values()]
+			.filter((alarm) => alarm.type === Conflict.TYPE && Conflict.isPair(alarm) && Conflict.involves(alarm, droneId))
+			.sort((a, b) => ((b.severity === 'CRITICAL') - (a.severity === 'CRITICAL'))
+				|| (liveConflict(a.id)?.tCpaS ?? Infinity) - (liveConflict(b.id)?.tCpaS ?? Infinity));
+		const alarm = pairAlarms[0];
+		element.hidden = !alarm;
+		if (!alarm) {
+			return;
+		}
+		const text = Conflict.cardLine(alarm, liveConflict(alarm.id), droneId, label)
+			+ (pairAlarms.length > 1 ? ` (+${pairAlarms.length - 1})` : '');
+		if (element.textContent !== text) {
+			element.textContent = text;
+		}
+		element.className = `card-conflict ${alarm.severity === 'CRITICAL' ? 'crit-text' : 'warn-text'}`;
+		element.title = pairAlarms.map((a) => Conflict.cardLine(a, liveConflict(a.id), droneId, label)).join('\n');
 	}
 
 	// --- Trails ------------------------------------------------------------------
@@ -2239,7 +2563,14 @@
 
 	setInterval(pruneAllTrails, TRAIL_PRUNE_INTERVAL_MS);
 	setInterval(updateAlarmDurations, ALARM_DURATION_REFRESH_MS);
+	// The live seconds, the stale age and a lost feed (CONFLICT_FEED_TIMEOUT_MS) show without a new message.
+	setInterval(() => {
+		if (conflicts.length > 0 || conflictDrawings.size > 0) {
+			refreshConflicts();
+		}
+	}, ALARM_DURATION_REFRESH_MS);
 	loadAlarms();
+	loadLatchedAlarms();
 	geofences.load();
 	missions.load();
 	operations.load();
@@ -2269,8 +2600,10 @@
 		reconnectDelay: RECONNECT_DELAY_MS,
 		onConnect: () => {
 			setConnection('connected');
+			stompConnected = true;
 			client.subscribe('/topic/drones', (message) => JSON.parse(message.body).forEach(update));
 			client.subscribe('/topic/alarms', (message) => handleAlarmEvent(JSON.parse(message.body)));
+			client.subscribe('/topic/conflicts', (message) => handleConflicts(JSON.parse(message.body)));
 			client.subscribe('/topic/commands', (message) => handleCommandEvent(JSON.parse(message.body)));
 			client.subscribe('/topic/geofences', (message) => geofences.setCollection(JSON.parse(message.body)));
 			client.subscribe('/topic/fence', (message) => handleFenceStatus(JSON.parse(message.body)));
@@ -2278,12 +2611,19 @@
 			client.subscribe('/topic/operations', (message) => operations.handleMessage(JSON.parse(message.body)));
 			// Events sent while disconnected were missed, so the lists are reloaded on every (re)connect.
 			loadAlarms();
+			loadLatchedAlarms();
+			loadConflicts();
 			geofences.load();
 			missions.load();
 			operations.load();
 			drones.forEach((entry, droneId) => loadFenceStatus(droneId));
 		},
-		onWebSocketClose: () => setConnection('disconnected'),
+		onWebSocketClose: () => {
+			setConnection('disconnected');
+			// No feed: the pair cards lose their seconds and the map its lines (Conflict.title).
+			stompConnected = false;
+			refreshConflicts();
+		},
 		onStompError: (frame) => {
 			console.error('STOMP hatası:', frame.headers.message, frame.body);
 			setConnection('disconnected');

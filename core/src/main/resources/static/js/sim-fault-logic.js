@@ -63,8 +63,8 @@
 			label: (f) => (f?.rtlAltitudeM != null && f.lowRtlAltitude
 				? `Alçak eve dönüş irtifası ${Math.round(f.rtlAltitudeM)} m` : 'Alçak eve dönüş irtifası'),
 			description: 'Eve dönüş irtifasını (ALT_HOLD_RTL) 20 m\'ye çeker ve İHA\'yı eve döndürür. Kalıcıdır; '
-				+ '"Alçak dönüşü kapat" 100 m\'ye döndürür (eve dönüş göndermez), '
-				+ `"${RESET_LABEL}" de 100 m\'ye döndürür.`,
+				+ '"Alçak dönüşü kapat" İHA\'nın kendi eve dönüş irtifasına (IHA-1 100 m, her İHA 30 m daha yüksek) döndürür (eve dönüş göndermez), '
+				+ `"${RESET_LABEL}" de aynı değere döndürür.`,
 		},
 	];
 
@@ -103,7 +103,7 @@
 			on: { type: 'FAULT_LOW_ALTITUDE' },
 			off: { type: 'FAULT_LOW_ALTITUDE_OFF' },
 			offHint: 'Eve dönüş irtifası 20 m olur (ALT_HOLD_RTL) ve İHA eve döner (RTL)',
-			onHint: 'Eve dönüş irtifası 100 m\'ye döner (ALT_HOLD_RTL); eve dönüş gönderilmez',
+			onHint: 'Eve dönüş irtifası İHA\'nın kendi değerine döner (ALT_HOLD_RTL: IHA-1 100 m, her İHA 30 m daha yüksek); eve dönüş gönderilmez',
 		},
 	];
 

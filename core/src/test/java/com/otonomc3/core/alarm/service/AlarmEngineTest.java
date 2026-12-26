@@ -3,6 +3,7 @@ package com.otonomc3.core.alarm.service;
 import static com.otonomc3.core.alarm.AlarmTestData.T0;
 import static com.otonomc3.core.alarm.AlarmTestData.drone;
 import static com.otonomc3.core.alarm.AlarmTestData.properties;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -19,6 +20,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
@@ -27,6 +29,9 @@ import com.otonomc3.core.alarm.dto.AlarmDto;
 import com.otonomc3.core.alarm.rule.AlarmCondition;
 import com.otonomc3.core.alarm.rule.AlarmSeverity;
 import com.otonomc3.core.alarm.rule.AlarmType;
+import com.otonomc3.core.alarm.rule.DronePair;
+import com.otonomc3.core.alarm.rule.FleetAlarmRule;
+import com.otonomc3.core.alarm.rule.FleetAlarmRule.PairAlarm;
 import com.otonomc3.core.alarm.rule.LinkRule;
 import com.otonomc3.core.alarm.rule.LowBatteryRule;
 import com.otonomc3.core.drone.service.DroneLiveState;
@@ -267,6 +272,123 @@ class AlarmEngineTest {
 		engine.clearLeftoverAlarms();
 
 		verify(alarmService).clearAllActive(T0);
+	}
+
+	// --- Alarms about a pair of drones (FleetAlarmRule) --------------------------------------
+
+	/** Reports the pair (1, 2) while {@link #atRisk} is set, and records what the engine tells it afterwards. */
+	private static final class PairRule implements FleetAlarmRule {
+
+		boolean atRisk;
+		AlarmSeverity severity = AlarmSeverity.WARNING;
+		boolean fail;
+		List<PairAlarm> lastActive = List.of();
+
+		@Override
+		public Map<DronePair, AlarmCondition> evaluate(List<DroneLiveState> states) {
+			if (fail) {
+				throw new IllegalStateException("broken rule");
+			}
+			return atRisk ? Map.of(DronePair.of(2, 1), new AlarmCondition(AlarmType.COLLISION_RISK, severity, "yakın"))
+					: Map.of();
+		}
+
+		@Override
+		public void afterEvaluation(List<PairAlarm> active, Instant now) {
+			lastActive = active;
+		}
+
+	}
+
+	private AlarmEngine pairEngine(PairRule pairRule) {
+		when(alarmService.raise(anyInt(), any(), any(), any())).thenAnswer(invocation -> {
+			int droneId = invocation.getArgument(0);
+			Integer peer = invocation.getArgument(1);
+			AlarmCondition condition = invocation.getArgument(2);
+			Instant at = invocation.getArgument(3);
+			return new AlarmDto(nextId.getAndIncrement(), droneId, peer, condition.type(), condition.severity(),
+					condition.message(), at, at, null, null, null, true, false);
+		});
+		return new AlarmEngine(liveStateService, geofenceChecker, List.of(new LinkRule(), new LowBatteryRule(properties())),
+				List.of(pairRule), alarmService, clock, properties());
+	}
+
+	@Test
+	void aPairIsOneAlarmWithBothDrones() {
+		PairRule pairRule = new PairRule();
+		AlarmEngine pairs = pairEngine(pairRule);
+		pairRule.atRisk = true;
+		for (int second = 0; second < 5; second++) {
+			evaluateAt(pairs, second, drone(1).build(), drone(2).build());
+		}
+
+		verify(alarmService, times(1)).raise(eq(1), eq(2), condition(AlarmType.COLLISION_RISK, AlarmSeverity.WARNING),
+				eq(T0));
+		verify(alarmService, never()).raise(anyInt(), any(), any());
+		assertThat(pairRule.lastActive).containsExactly(
+				new PairAlarm(new DronePair(1, 2), AlarmType.COLLISION_RISK, 1L, AlarmSeverity.WARNING));
+
+		pairRule.severity = AlarmSeverity.CRITICAL;
+		evaluateAt(pairs, 5, drone(1).build(), drone(2).build());
+		verify(alarmService).updateSeverity(eq(1L), condition(AlarmType.COLLISION_RISK, AlarmSeverity.CRITICAL),
+				eq(T0.plusSeconds(5)));
+
+		pairRule.atRisk = false;
+		for (int second = 6; second <= 8; second++) {
+			evaluateAt(pairs, second, drone(1).build(), drone(2).build());
+		}
+		verify(alarmService).clear(1L, T0.plusSeconds(8));
+		assertThat(pairRule.lastActive).isEmpty();
+	}
+
+	@Test
+	void aPairAlarmIsHeldWhileEitherDroneIsFrozenAndClearsAfterTheFullDelay() {
+		PairRule pairRule = new PairRule();
+		AlarmEngine pairs = pairEngine(pairRule);
+		pairRule.atRisk = true;
+		evaluateAt(pairs, 0, drone(1).build(), drone(2).build());
+
+		// Drone 2 lost for 20 s, the rule no longer reports the pair: held, not cleared.
+		pairRule.atRisk = false;
+		for (int second = 1; second <= 20; second++) {
+			evaluateAt(pairs, second, drone(1).build(), drone(2).link(LinkStatus.LOST).build());
+		}
+		verify(alarmService, never()).clear(eq(1L), any());
+
+		// The rule reports the pair while drone 1 is stale: no new alarm, no change.
+		pairRule.atRisk = true;
+		pairRule.severity = AlarmSeverity.CRITICAL;
+		evaluateAt(pairs, 21, drone(1).link(LinkStatus.STALE).build(), drone(2).build());
+		verify(alarmService, never()).updateSeverity(eq(1L), any(), any());
+
+		pairRule.atRisk = false;
+		for (int second = 22; second <= 24; second++) {
+			evaluateAt(pairs, second, drone(1).build(), drone(2).build());
+		}
+		verify(alarmService, never()).clear(eq(1L), any());
+		evaluateAt(pairs, 25, drone(1).build(), drone(2).build());
+		verify(alarmService).clear(1L, T0.plusSeconds(25));
+		verify(alarmService, times(1)).raise(anyInt(), any(), any(), any());
+	}
+
+	@Test
+	void aPairOfAFrozenDroneRaisesNothing() {
+		PairRule pairRule = new PairRule();
+		AlarmEngine pairs = pairEngine(pairRule);
+		pairRule.atRisk = true;
+		evaluateAt(pairs, 0, drone(1).build(), drone(2).link(LinkStatus.STALE).build());
+
+		verify(alarmService, never()).raise(anyInt(), any(), any(), any());
+	}
+
+	@Test
+	void aFailingFleetRuleLeavesTheOtherAlarmsAlone() {
+		PairRule pairRule = new PairRule();
+		pairRule.fail = true;
+		AlarmEngine pairs = pairEngine(pairRule);
+		evaluateAt(pairs, 0, drone(1).battery(25).build(), drone(2).build());
+
+		verify(alarmService).raise(eq(1), condition(AlarmType.LOW_BATTERY, AlarmSeverity.WARNING), eq(T0));
 	}
 
 	private void evaluateAt(int second, DroneLiveState... droneStates) {

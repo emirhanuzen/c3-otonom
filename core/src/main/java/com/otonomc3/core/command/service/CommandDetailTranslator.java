@@ -130,7 +130,10 @@ public final class CommandDetailTranslator {
 			rule("faults reset: .*", m -> "Arızalar sıfırlandı"),
 			// The single fault offs (FAULT_*_OFF).
 			rule("battery drain off: .*", m -> "Batarya boşaltma durduruldu (batarya doldurulmadı)"),
-			rule("low RTL altitude off: .*", m -> "Eve dönüş irtifası 100 m'ye döndürüldü"),
+			// The adapter puts back the drone's staggered RTL altitude (centimetres): 100 m + 30 m x (droneId - 1) by default.
+			rule("low RTL altitude off: ALT_HOLD_RTL=(\\d+)",
+					m -> "Eve dönüş irtifası " + Long.parseLong(m.group(1)) / 100 + " m'ye döndürüldü"),
+			rule("low RTL altitude off: .*", m -> "Eve dönüş irtifası normal değerine döndürüldü"),
 			rule("battery capacity unlimited: .*", m -> "Simülasyon batarya kapasitesi sınırsıza döndürüldü"),
 			rule("battery drain x(\\d+): .*",
 					m -> "Batarya tüketimi " + m.group(1) + " kat hızlandırıldı"),

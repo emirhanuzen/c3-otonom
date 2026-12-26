@@ -1,5 +1,8 @@
 package com.otonomc3.core.operation.service;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -10,6 +13,7 @@ import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.command.service.CommandCompletedEvent;
 import com.otonomc3.core.command.service.CommandIssuedEvent;
 import com.otonomc3.core.command.service.CommandService;
+import com.otonomc3.core.conflict.service.ConflictService;
 import com.otonomc3.core.operation.dto.OperationDroneDto;
 import com.otonomc3.core.operation.dto.OperationDroneResultDto;
 import com.otonomc3.core.operation.dto.OperationDroneResultDto.Outcome;
@@ -17,6 +21,7 @@ import com.otonomc3.core.operation.dto.OperationDto;
 import com.otonomc3.core.operation.persistence.OperationEntity;
 import com.otonomc3.core.operation.persistence.OperationRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.annotation.Order;
@@ -32,6 +37,8 @@ import org.springframework.transaction.event.TransactionalEventListener;
  * <li>a command's result: the operation the command was logged in, even when it has ended since;</li>
  * <li>any other command or alarm: the ACTIVE or PAUSED operation the drone is in; when there is none,
  * nothing is written.</li>
+ * <li>an alarm about a pair of drones (COLLISION_RISK): the running operation of each drone; one row when
+ * both are in the same operation. Its clearing tells the closest the pair came.</li>
  * </ul>
  *
  * <p>A command of the core's own upkeep (issuedBy {@link CommandService#SYSTEM}, the fence sync's
@@ -53,15 +60,24 @@ public class OperationEventRecorder {
 	private final OperationEventService events;
 	private final OperationBroadcaster broadcaster;
 	private final OperationRepository operations;
+	/** The closest approach of a pair's collision alarm, for its line when it clears; null in some tests. */
+	private final ConflictService conflicts;
 
 	/** The alarms whose escalation is logged already: one that goes up and down again is a single event. */
 	private final Set<Escalation> escalated = ConcurrentHashMap.newKeySet();
 
 	public OperationEventRecorder(OperationEventService events, OperationBroadcaster broadcaster,
 			OperationRepository operations) {
+		this(events, broadcaster, operations, null);
+	}
+
+	@Autowired
+	public OperationEventRecorder(OperationEventService events, OperationBroadcaster broadcaster,
+			OperationRepository operations, ConflictService conflicts) {
 		this.events = events;
 		this.broadcaster = broadcaster;
 		this.operations = operations;
+		this.conflicts = conflicts;
 	}
 
 	// --- Commands ------------------------------------------------------------------------
@@ -129,7 +145,7 @@ public class OperationEventRecorder {
 		safely(event, () -> {
 			AlarmDto alarm = event.alarm();
 			escalated.removeIf(escalation -> escalation.alarmId() == alarm.id());
-			addAlarm(alarm, OperationEventSummary.cleared(alarm));
+			addAlarm(alarm, clearedSummary(alarm));
 		});
 	}
 
@@ -182,19 +198,44 @@ public class OperationEventRecorder {
 	// --- Helpers -------------------------------------------------------------------------
 
 	private void addAlarm(AlarmDto alarm, String summary) {
-		events.runningOperationOf(alarm.droneId()).ifPresent(operation -> add(operation, OperationEventType.ALARM,
-				alarm.droneId(), alarm.id().toString(), summary));
+		operationsOf(alarm).forEach((operation, droneId) -> add(operation, OperationEventType.ALARM, droneId,
+				alarm.id().toString(), summary));
 	}
 
 	private void addEscalation(AlarmDto alarm) {
-		events.runningOperationOf(alarm.droneId()).ifPresent(operation -> {
+		operationsOf(alarm).forEach((operation, droneId) -> {
 			Escalation escalation = new Escalation(operation, alarm.id());
 			if (!escalated.contains(escalation)) {
-				add(operation, OperationEventType.ALARM, alarm.droneId(), alarm.id().toString(),
+				add(operation, OperationEventType.ALARM, droneId, alarm.id().toString(),
 						OperationEventSummary.escalated(alarm));
 				escalated.add(escalation);
 			}
 		});
+	}
+
+	/**
+	 * The running operations an alarm goes to, with the drone of its row: the drone's one; for an alarm about a
+	 * pair, each drone's, one row when both are in the same operation (the smaller id's row).
+	 */
+	private Map<Long, Integer> operationsOf(AlarmDto alarm) {
+		Map<Long, Integer> result = new LinkedHashMap<>();
+		events.runningOperationOf(alarm.droneId()).ifPresent(operation -> result.put(operation, alarm.droneId()));
+		if (alarm.peerDroneId() != null) {
+			events.runningOperationOf(alarm.peerDroneId())
+					.ifPresent(operation -> result.putIfAbsent(operation, alarm.peerDroneId()));
+		}
+		return result;
+	}
+
+	/** A pair's alarm tells how close the pair came while it was active. */
+	private String clearedSummary(AlarmDto alarm) {
+		if (alarm.peerDroneId() != null && conflicts != null) {
+			Optional<ConflictService.ClosestApproach> closest = conflicts.closestApproach(alarm.id());
+			if (closest.isPresent()) {
+				return OperationEventSummary.cleared(alarm, closest.get().horizontalM(), closest.get().verticalM());
+			}
+		}
+		return OperationEventSummary.cleared(alarm);
 	}
 
 	private void add(long operationId, OperationEventType type, Integer droneId, String refId, String summary) {

@@ -16,7 +16,7 @@ def full_telemetry():
         drone_id=3,
         position=Position(lat=38.606312345678, lon=39.291412345678,
                           alt_msl=1012.3456, alt_rel=100.2049, heading=87.56),
-        velocity=Velocity(ground_speed=22.1234, air_speed=21.8765, climb_rate=-0.3333),
+        velocity=Velocity(ground_speed=22.1234, air_speed=21.8765, climb_rate=-0.3333, vn=21.9666, ve=-2.6049, vd=0.3333),
         battery=Battery(percent=97, voltage=12.5876),
         gps=Gps(fix_type=3, satellites=10),
         status=Status(mode="AUTO", armed=True),
@@ -55,7 +55,8 @@ def test_values_are_rounded():
         "altRel": 100.2,          # 2 decimals (100.20)
         "heading": 87.6,          # 1 decimal
     }
-    assert snap["velocity"] == {"groundSpeed": 22.12, "airSpeed": 21.88, "climbRate": -0.33}
+    assert snap["velocity"] == {"groundSpeed": 22.12, "airSpeed": 21.88, "climbRate": -0.33,
+                                "vn": 21.97, "ve": -2.6, "vd": 0.33}
     assert snap["battery"] == {"percent": 97, "voltage": 12.59}
     assert snap["gps"] == {"fixType": 3, "satellites": 10}
     assert snap["status"] == {"mode": "AUTO", "armed": True, "fenceBreached": None, "fenceBreachCount": None, "missionSeq": None}
@@ -65,7 +66,8 @@ def test_unknown_values_are_null():
     snap = snapshot_of(DroneTelemetry(drone_id=7))
     assert snap["droneId"] == 7
     assert snap["position"] == {"lat": None, "lon": None, "altMsl": None, "altRel": None, "heading": None}
-    assert snap["velocity"] == {"groundSpeed": None, "airSpeed": None, "climbRate": None}
+    assert snap["velocity"] == {"groundSpeed": None, "airSpeed": None, "climbRate": None, "vn": None, "ve": None,
+                                "vd": None}
     assert snap["battery"] == {"percent": None, "voltage": None}
     assert snap["gps"] == {"fixType": None, "satellites": None}
     assert snap["status"] == {"mode": None, "armed": None, "fenceBreached": None, "fenceBreachCount": None, "missionSeq": None}

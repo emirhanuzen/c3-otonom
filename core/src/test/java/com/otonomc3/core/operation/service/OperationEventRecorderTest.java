@@ -16,12 +16,17 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.otonomc3.core.alarm.dto.AlarmDto;
+import com.otonomc3.core.alarm.rule.AlarmSeverity;
+import com.otonomc3.core.alarm.rule.AlarmType;
+import com.otonomc3.core.alarm.service.AlarmService;
 import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.command.service.CommandCompletedEvent;
 import com.otonomc3.core.command.service.CommandIssuedEvent;
 import com.otonomc3.core.command.service.CommandService;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
+import com.otonomc3.core.conflict.service.ConflictService;
 import com.otonomc3.core.operation.persistence.OperationRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -131,6 +136,51 @@ class OperationEventRecorderTest {
 		verify(events).add(OPERATION + 1, OperationEventType.COMMAND, OperationEventSeverity.INFO, DRONE,
 				rtl.id().toString(), "IHA-3: Eve dön komutu verildi (Operasyon iptal edildi: Yıldız)");
 		verify(events, never()).runningOperationOf(anyInt());
+	}
+
+	// --- Alarms about a pair of drones ---------------------------------------------------------
+
+	private static AlarmDto pairAlarm(AlarmSeverity severity, Instant updatedAt, Instant clearedAt) {
+		return new AlarmDto(41L, DRONE, DRONE + 1, AlarmType.COLLISION_RISK, severity, "18 sn içinde 35 m yatay", T0,
+				updatedAt, clearedAt, null, null, clearedAt == null, false);
+	}
+
+	@Test
+	void aPairInTwoOperationsIsWrittenInBoth() {
+		when(events.runningOperationOf(DRONE)).thenReturn(Optional.of(OPERATION));
+		when(events.runningOperationOf(DRONE + 1)).thenReturn(Optional.of(OPERATION + 1));
+
+		recorder.onAlarmRaised(new AlarmService.AlarmRaisedEvent(pairAlarm(AlarmSeverity.WARNING, T0, null)));
+
+		String summary = "IHA-3 ↔ IHA-4: Çarpışma riski oluştu: 18 sn içinde 35 m yatay";
+		verify(events).add(OPERATION, OperationEventType.ALARM, OperationEventSeverity.INFO, DRONE, "41", summary);
+		verify(events).add(OPERATION + 1, OperationEventType.ALARM, OperationEventSeverity.INFO, DRONE + 1, "41", summary);
+	}
+
+	@Test
+	void aPairInOneOperationIsOneRowAndItsEscalationIsWrittenOnce() {
+		when(events.runningOperationOf(anyInt())).thenReturn(Optional.of(OPERATION));
+
+		recorder.onAlarmRaised(new AlarmService.AlarmRaisedEvent(pairAlarm(AlarmSeverity.CRITICAL, T0.plusSeconds(1), null)));
+		recorder.onAlarmRaised(new AlarmService.AlarmRaisedEvent(pairAlarm(AlarmSeverity.CRITICAL, T0.plusSeconds(3), null)));
+
+		verify(events).add(OPERATION, OperationEventType.ALARM, OperationEventSeverity.INFO, DRONE, "41",
+				"IHA-3 ↔ IHA-4: Çarpışma riski kritik: 18 sn içinde 35 m yatay");
+		verify(events, org.mockito.Mockito.times(1)).add(anyLong(), any(), any(), any(), any(), anyString());
+	}
+
+	@Test
+	void aPairsClearingTellsTheClosestApproach() {
+		ConflictService conflicts = org.mockito.Mockito.mock(ConflictService.class);
+		OperationEventRecorder withConflicts = new OperationEventRecorder(events, broadcaster, operations, conflicts);
+		when(events.runningOperationOf(anyInt())).thenReturn(Optional.of(OPERATION));
+		when(conflicts.closestApproach(41L)).thenReturn(Optional.of(new ConflictService.ClosestApproach(41.4, 3.6)));
+
+		withConflicts.onAlarmCleared(new AlarmService.AlarmClearedEvent(
+				pairAlarm(AlarmSeverity.WARNING, T0, T0.plusSeconds(9))));
+
+		verify(events).add(OPERATION, OperationEventType.ALARM, OperationEventSeverity.INFO, DRONE, "41",
+				"IHA-3 ↔ IHA-4: Alarm kapandı (en yakın 41 m / 4 m): 18 sn içinde 35 m yatay");
 	}
 
 	private static CommandDto command(CommandType type, String issuedBy, CommandStatus status, String note) {

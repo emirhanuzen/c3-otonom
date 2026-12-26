@@ -17,7 +17,10 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 
-/** One alarm, active while clearedAt is null; the schema is in db/migration/V2__create_alarm.sql. */
+/**
+ * One alarm, active while clearedAt is null; the schema is in db/migration/V2__create_alarm.sql and
+ * V13__alarm_peer_drone.sql.
+ */
 @Entity
 @Table(name = "alarm")
 @Getter
@@ -33,6 +36,10 @@ public class AlarmEntity {
 
 	@Column(name = "drone_id", nullable = false)
 	private Integer droneId;
+
+	/** The pair's larger id for an alarm about two drones (droneId is the smaller one); null otherwise. */
+	@Column(name = "peer_drone_id")
+	private Integer peerDroneId;
 
 	@Enumerated(EnumType.STRING)
 	@Column(name = "type", nullable = false, length = 32)

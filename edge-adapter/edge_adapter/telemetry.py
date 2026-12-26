@@ -25,6 +25,11 @@ class Velocity:
     ground_speed: float | None = None  # m/s
     air_speed: float | None = None     # m/s
     climb_rate: float | None = None    # m/s, positive when going up
+    # Ground velocity in the local NED frame (GLOBAL_POSITION_INT.vx/vy/vz): the track over the ground, unlike the
+    # heading (yaw), so it holds the wind's crab angle. Used by the core's collision prediction.
+    vn: float | None = None            # m/s, positive towards north
+    ve: float | None = None            # m/s, positive towards east
+    vd: float | None = None            # m/s, positive when going DOWN
 
 
 # Terrain data of the autopilot (TERRAIN_REPORT), DroneTelemetry.terrain.status.

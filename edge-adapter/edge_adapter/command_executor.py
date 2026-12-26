@@ -159,7 +159,11 @@ MISSION_KIND_LANDING = "landing"
 MISSION_KIND_TERRAIN = "terrain"
 MISSION_CLEARED = "{kind} mission cleared"
 LOW_RTL_ALTITUDE_CM = 2000
-NORMAL_RTL_ALTITUDE_CM = 10000
+# Staggered RTL altitudes (setup_rtl_altitude, FAULT_LOW_ALTITUDE_OFF, FAULT_RESET): drone n gets
+# ALT_HOLD_RTL = base + step x (n - 1) metres, so a fleet sent home together does not circle at one altitude
+# (docs/design/carpisma-uyarisi.md, decision 2). The defaults give drone 1 the former fixed 100 m.
+RTL_ALTITUDE_BASE_M = 100
+RTL_ALTITUDE_STEP_M = 30
 # Fault state (read_sim_faults): SIM_BATT_CAP_AH, BATT_AMP_PERVLT, the GPS switch and ALT_HOLD_RTL are read when
 # an aircraft answers on a newly opened link (also after a SITL restart) and after every FAULT_* command, and
 # published as the telemetry's simFaults (sim_faults_from_params). A fault stays until FAULT_RESET.
@@ -203,7 +207,8 @@ class CommandExecutor:
                  monotonic=time.monotonic, utcnow=_utcnow, setup_terrain=False, setup_battery=False,
                  onboard_terrain=True, setup_rtl_autoland=False, setup_sim_battery_check=False,
                  battery_low_volt=BATTERY_LOW_VOLT, battery_critical_volt=BATTERY_CRITICAL_VOLT,
-                 read_sim_faults=False):
+                 read_sim_faults=False, setup_rtl_altitude=False, rtl_altitude_base_m=RTL_ALTITUDE_BASE_M,
+                 rtl_altitude_step_m=RTL_ALTITUDE_STEP_M):
         self.reader = reader
         self.reply_timeout_s = reply_timeout_s
         self.max_age = timedelta(seconds=max_age_s)
@@ -217,13 +222,17 @@ class CommandExecutor:
         self._prearm = defaultdict(lambda: deque(maxlen=PREARM_MEMORY))  # drone_id -> (monotonic, text)
         # Adapter tasks run once on every aircraft when it is first heard, in this order:
         # setup_terrain: TERRAIN_ENABLE and TERRAIN_FOLLOW (1 with onboard_terrain, else 0);
-        # setup_rtl_autoland: RTL_AUTOLAND=3; setup_battery: the battery failsafe (BATT_FS_*);
+        # setup_rtl_autoland: RTL_AUTOLAND=3; setup_rtl_altitude: the staggered ALT_HOLD_RTL (rtl_altitude_cm);
+        # setup_battery: the battery failsafe (BATT_FS_*);
         # setup_sim_battery_check: a warning when SIM_BATT_CAP_AH / BATT_AMP_PERVLT were left by a drain.
         self._onboard_terrain = onboard_terrain
         self._battery_volts = ((PARAM_BATT_LOW_VOLT, battery_low_volt), (PARAM_BATT_CRT_VOLT, battery_critical_volt))
+        self._rtl_altitude_base_m = rtl_altitude_base_m
+        self._rtl_altitude_step_m = rtl_altitude_step_m
         self._setups = [(label, steps) for enabled, label, steps in (
             (setup_terrain, "Terrain setup", self._terrain_setup),
             (setup_rtl_autoland, "RTL autoland setup", self._rtl_autoland_setup),
+            (setup_rtl_altitude, "RTL altitude setup", self._rtl_altitude_setup),
             (setup_battery, "Battery failsafe setup", self._battery_setup),
             (setup_sim_battery_check, "SITL battery check", self._sim_battery_check),
         ) if enabled]
@@ -294,6 +303,10 @@ class CommandExecutor:
     def sim_faults(self, drone_id):
         """The SimFaults last read from this aircraft, or None (not read yet, or no parameter answered)."""
         return self._sim_faults.get(drone_id)
+
+    def rtl_altitude_cm(self, drone_id):
+        """The staggered RTL altitude of this aircraft (ALT_HOLD_RTL, cm): base + step x (drone_id - 1) metres."""
+        return round((self._rtl_altitude_base_m + self._rtl_altitude_step_m * (drone_id - 1)) * 100)
 
     def is_link_dropped(self, drone_id):
         """True while a FAULT_LINK_DROP of this aircraft is in effect: its telemetry must not be published."""
@@ -384,6 +397,21 @@ class CommandExecutor:
             # A mission with a DO_LAND_START (LAND, or a ROUTE / MISSION_UPLOAD with its landing sequence)
             # would keep the aircraft from arming while RTL_AUTOLAND is 0.
             raise _Outcome(CommandStatus.FAILED, f"{detail}; a TAKEOFF may be refused")
+        return detail
+
+    def _rtl_altitude_setup(self, drone_id):
+        """The staggered ALT_HOLD_RTL (rtl_altitude_cm), checked with its PARAM_VALUE. A FAULT_LOW_ALTITUDE kept in
+        the EEPROM (0..LOW_RTL_ALTITUDE_CM) is left alone: a fault stays until it is turned off. Read the fault state
+        again afterwards, so the telemetry's simFaults.rtlAltitudeM shows the new value."""
+        if self._read_sim_faults:
+            self._fault_reads.add(drone_id)
+        current = yield from self._try_read_param(drone_id, PARAM_RTL_ALTITUDE)
+        if current is not None and 0 <= current <= LOW_RTL_ALTITUDE_CM:
+            return f"{PARAM_RTL_ALTITUDE}={current:g} kept (low RTL altitude fault on)"
+        detail = yield from self._try_set_param(drone_id, PARAM_RTL_ALTITUDE, self.rtl_altitude_cm(drone_id))
+        if "skipped" in detail:
+            # Logged as a warning: aircraft sent home together may circle at one altitude.
+            raise _Outcome(CommandStatus.FAILED, f"{detail}; the RTL altitude is not staggered")
         return detail
 
     def _battery_setup(self, drone_id):
@@ -517,8 +545,8 @@ class CommandExecutor:
             detail = yield from self._set_param(drone_id, PARAM_BATT_AMP_PERVLT, SITL_AMP_PER_VOLT)
             return f"battery drain off: {detail}"
         if kind is CommandType.FAULT_LOW_ALTITUDE_OFF:
-            # No RTL: the aircraft keeps doing what it does; only its next RTL climbs to the normal altitude.
-            detail = yield from self._set_param(drone_id, PARAM_RTL_ALTITUDE, NORMAL_RTL_ALTITUDE_CM)
+            # No RTL: the aircraft keeps doing what it does; only its next RTL climbs to its staggered altitude.
+            detail = yield from self._set_param(drone_id, PARAM_RTL_ALTITUDE, self.rtl_altitude_cm(drone_id))
             return f"low RTL altitude off: {detail}"
         if kind is CommandType.FAULT_LINK_DROP_OFF:
             # Nothing is sent to the aircraft; the adapter publishes it again (also when no drop was on).
@@ -533,7 +561,7 @@ class CommandExecutor:
             # Not fatal: a firmware without an analog current sensor has no BATT_AMP_PERVLT to put back.
             current = yield from self._try_set_param(drone_id, PARAM_BATT_AMP_PERVLT, SITL_AMP_PER_VOLT)
             gps = yield from self._set_gps(drone_id, gps_on=True)
-            altitude = yield from self._set_param(drone_id, PARAM_RTL_ALTITUDE, NORMAL_RTL_ALTITUDE_CM)
+            altitude = yield from self._set_param(drone_id, PARAM_RTL_ALTITUDE, self.rtl_altitude_cm(drone_id))
             charge = yield from self._reset_battery(drone_id)
             return f"faults reset: {battery}, {current}, {gps}, {altitude}, {charge}, link drop cancelled"
         raise _Outcome(CommandStatus.REJECTED, f"unsupported command type {kind.value}")

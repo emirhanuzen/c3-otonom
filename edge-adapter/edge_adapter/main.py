@@ -14,7 +14,8 @@ What it does, in a single loop (no threads):
      (docs/contracts/command-v1.md). An aircraft under FAULT_LINK_DROP gets
      no snapshots for the requested time.
   7. Once per aircraft: sets TERRAIN_ENABLE / TERRAIN_FOLLOW (1, or 0 with
-     ADAPTER_ONBOARD_TERRAIN=false), RTL_AUTOLAND=3 (go-around only) and the battery failsafe, and logs
+     ADAPTER_ONBOARD_TERRAIN=false), RTL_AUTOLAND=3 (go-around only), the staggered RTL altitude
+     (ALT_HOLD_RTL = ADAPTER_RTL_ALT_BASE_M + ADAPTER_RTL_ALT_STEP_M x (droneId - 1)) and the battery failsafe, and logs
      when its terrain data is missing or still loading (terrain_watch.py).
   8. On every (re)connect of an aircraft and after every FAULT_* command: reads the SITL
      fault parameters and publishes them as the snapshot's simFaults.
@@ -85,16 +86,21 @@ def run():
     # When an aircraft is first heard: setup_terrain sets TERRAIN_ENABLE / TERRAIN_FOLLOW (1 with
     # onboard terrain, else 0); setup_rtl_autoland sets RTL_AUTOLAND=3 (go-around only: passes the
     # DO_LAND_START arming check without changing RTL) so the landing mission LAND
-    # leaves behind does not block the next arming; setup_battery makes its battery failsafe
+    # leaves behind does not block the next arming; setup_rtl_altitude staggers ALT_HOLD_RTL by drone id, so
+    # a fleet sent home together does not circle at one altitude; setup_battery makes its battery failsafe
     # return home (BATT_FS_*_ACT, BATT_*_VOLT, BATT_*_MAH); setup_sim_battery_check warns when SIM_BATT_CAP_AH or
     # BATT_AMP_PERVLT were left off by a FAULT_BATTERY_DRAIN (kept in the EEPROM across SITL restarts).
     log.info("Onboard terrain %s (ADAPTER_ONBOARD_TERRAIN)", "on" if config.onboard_terrain else "off")
     executor = CommandExecutor(reader, setup_terrain=True, setup_battery=True, setup_rtl_autoland=True,
                                setup_sim_battery_check=True, onboard_terrain=config.onboard_terrain,
                                battery_low_volt=config.battery_low_volt,
-                               battery_critical_volt=config.battery_critical_volt, read_sim_faults=True)
+                               battery_critical_volt=config.battery_critical_volt, read_sim_faults=True,
+                               setup_rtl_altitude=True, rtl_altitude_base_m=config.rtl_altitude_base_m,
+                               rtl_altitude_step_m=config.rtl_altitude_step_m)
     log.info("Battery failsafe voltages %g V / %g V (ADAPTER_BATT_LOW_VOLT / ADAPTER_BATT_CRT_VOLT)",
              config.battery_low_volt, config.battery_critical_volt)
+    log.info("RTL altitude %g m + %g m x (droneId - 1) (ADAPTER_RTL_ALT_BASE_M / ADAPTER_RTL_ALT_STEP_M)",
+             config.rtl_altitude_base_m, config.rtl_altitude_step_m)
     terrain = TerrainWatch(onboard_terrain=config.onboard_terrain)
     # COMMAND_ACK / PARAM_VALUE read by reader.poll() go straight to the waiting commands.
     reader.add_listener(executor.on_mavlink)

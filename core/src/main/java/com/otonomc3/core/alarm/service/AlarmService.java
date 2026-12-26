@@ -57,7 +57,15 @@ public class AlarmService {
 	}
 
 	public AlarmDto raise(int droneId, AlarmCondition condition, Instant now) {
-		AlarmEntity entity = mapper.toNewEntity(droneId, condition, now);
+		return raise(droneId, null, condition, now);
+	}
+
+	/**
+	 * Raises an alarm; peerDroneId is the second drone of an alarm about a pair (droneId the smaller id), null
+	 * for an alarm about one drone.
+	 */
+	public AlarmDto raise(int droneId, Integer peerDroneId, AlarmCondition condition, Instant now) {
+		AlarmEntity entity = mapper.toNewEntity(droneId, peerDroneId, condition, now);
 		AlarmDto alarm = publish(AlarmEventType.RAISED, mapper.toDto(repository.save(entity)));
 		eventPublisher.publishEvent(new AlarmRaisedEvent(alarm));
 		return alarm;
@@ -120,9 +128,10 @@ public class AlarmService {
 					? repository.findByClearedAtIsNullOrderByRaisedAtDescIdDesc(limit)
 					: repository.findByClearedAtIsNotNullOrderByRaisedAtDescIdDesc(limit);
 		} else {
+			// An alarm about a pair of drones is one of both drones' (drone_id or peer_drone_id).
 			entities = query.active()
-					? repository.findByDroneIdAndClearedAtIsNullOrderByRaisedAtDescIdDesc(query.droneId(), limit)
-					: repository.findByDroneIdAndClearedAtIsNotNullOrderByRaisedAtDescIdDesc(query.droneId(), limit);
+					? repository.findActiveOfDrone(query.droneId(), limit)
+					: repository.findClearedOfDrone(query.droneId(), limit);
 		}
 		return entities.stream().map(mapper::toDto).toList();
 	}

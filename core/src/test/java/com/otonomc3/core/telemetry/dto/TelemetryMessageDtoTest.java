@@ -41,6 +41,25 @@ class TelemetryMessageDtoTest {
 	}
 
 	@Test
+	void readsTheNedGroundVelocityAndTakesItAsUnknownFromAnOlderAdapter() {
+		String json = """
+				{"schemaVersion":2,"droneId":1,"seq":0,
+				 "velocity":{"groundSpeed":22.0,"airSpeed":21.5,"climbRate":3.1,"vn":19.5,"ve":-10.25,"vd":-3.1}}
+				""";
+
+		TelemetryMessageDto.Velocity velocity = jsonMapper.readValue(json, TelemetryMessageDto.class).velocity();
+
+		assertThat(velocity).isEqualTo(new TelemetryMessageDto.Velocity(22.0, 21.5, 3.1, 19.5, -10.25, -3.1));
+		// An older adapter sends the three VFR_HUD speeds only: the NED part is unknown, nothing else changes.
+		TelemetryMessageDto.Velocity older = jsonMapper.readValue("""
+				{"schemaVersion":2,"droneId":1,"seq":0,"velocity":{"groundSpeed":22.0,"airSpeed":21.5,"climbRate":3.1}}
+				""", TelemetryMessageDto.class).velocity();
+		assertThat(older).isEqualTo(new TelemetryMessageDto.Velocity(22.0, 21.5, 3.1));
+		assertThat(older.vn()).isNull();
+		assertThat(older.vd()).isNull();
+	}
+
+	@Test
 	void readsTheSimulatorFaultsAndTakesThemAsUnknownWhenMissing() {
 		String json = """
 				{"schemaVersion":2,"droneId":1,"sessionId":"6f1c2a4e-9b1d-4c3e-8a7f-2d5e6b7c8d9e","seq":0,

@@ -4,6 +4,7 @@ import java.util.Map;
 
 import com.otonomc3.core.alarm.dto.AlarmDto;
 import com.otonomc3.core.alarm.rule.AlarmSeverity;
+import com.otonomc3.core.alarm.rule.AlarmType;
 import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.command.service.CommandDetailTranslator;
 import com.otonomc3.core.command.service.CommandStatus;
@@ -81,11 +82,14 @@ final class OperationEventSummary {
 	}
 
 	static String raised(AlarmDto alarm) {
+		if (alarm.peerDroneId() != null) {
+			return alarm(alarm, pairLabel(alarm) + " oluştu");
+		}
 		return alarm(alarm, alarm.severity() == AlarmSeverity.CRITICAL ? "Kritik alarm" : "Uyarı");
 	}
 
 	static String escalated(AlarmDto alarm) {
-		return alarm(alarm, "Alarm kritik seviyeye yükseldi");
+		return alarm(alarm, alarm.peerDroneId() != null ? pairLabel(alarm) + " kritik" : "Alarm kritik seviyeye yükseldi");
 	}
 
 	static String acknowledged(AlarmDto alarm) {
@@ -96,8 +100,25 @@ final class OperationEventSummary {
 		return alarm(alarm, "Alarm kapandı");
 	}
 
+	/**
+	 * A pair's alarm that cleared, with the closest the pair came while it was active:
+	 * "IHA-1 ↔ IHA-2: Alarm kapandı (en yakın 41 m / 4 m): …".
+	 */
+	static String cleared(AlarmDto alarm, double closestHorizontalM, double closestVerticalM) {
+		return alarm(alarm, "Alarm kapandı (en yakın " + Math.round(closestHorizontalM) + " m / "
+				+ Math.round(closestVerticalM) + " m)");
+	}
+
+	/** "IHA-2: …", or "IHA-1 ↔ IHA-2: …" for an alarm about a pair of drones. */
 	private static String alarm(AlarmDto alarm, String what) {
-		return oneLine(drone(alarm.droneId()) + ": " + what + ": " + alarm.message());
+		String drones = alarm.peerDroneId() == null ? drone(alarm.droneId())
+				: drone(alarm.droneId()) + " ↔ " + drone(alarm.peerDroneId());
+		return oneLine(drones + ": " + what + ": " + alarm.message());
+	}
+
+	/** The UI's name of a pair alarm's type (static/js/map.js). */
+	private static String pairLabel(AlarmDto alarm) {
+		return alarm.type() == AlarmType.COLLISION_RISK ? "Çarpışma riski" : "Alarm";
 	}
 
 	private static String drone(int droneId) {

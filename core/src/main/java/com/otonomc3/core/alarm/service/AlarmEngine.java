@@ -3,6 +3,7 @@ package com.otonomc3.core.alarm.service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -16,6 +17,9 @@ import com.otonomc3.core.alarm.rule.AlarmCondition;
 import com.otonomc3.core.alarm.rule.AlarmRule;
 import com.otonomc3.core.alarm.rule.AlarmSeverity;
 import com.otonomc3.core.alarm.rule.AlarmType;
+import com.otonomc3.core.alarm.rule.DronePair;
+import com.otonomc3.core.alarm.rule.FleetAlarmRule;
+import com.otonomc3.core.alarm.rule.FleetAlarmRule.PairAlarm;
 import com.otonomc3.core.config.AlarmProperties;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
@@ -23,6 +27,7 @@ import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.geofence.service.GeofenceChecker;
 import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -47,6 +52,12 @@ import org.springframework.stereotype.Component;
  * no-fly zones in one query; the geofence rules read its result. When that query
  * fails, the geofence alarms are held the same way for that evaluation, while the
  * other rules run as usual.
+ *
+ * <p>After the rules of one drone, the {@link FleetAlarmRule}s look at the whole fleet and report pairs of
+ * drones (COLLISION_RISK). A pair has at most one active alarm per type, keyed (smaller id, larger id, type),
+ * stored with the larger id as peerDroneId. The freeze applies to a pair as soon as either drone is frozen:
+ * its alarm is not raised, updated or cleared. At the end of each evaluation the fleet rules are told which
+ * pair alarms are active ({@link FleetAlarmRule#afterEvaluation}).
  */
 @Slf4j
 @Component
@@ -59,6 +70,7 @@ public class AlarmEngine {
 	private final DroneLiveStateService liveStateService;
 	private final GeofenceChecker geofenceChecker;
 	private final List<AlarmRule> rules;
+	private final List<FleetAlarmRule> fleetRules;
 	private final AlarmService alarmService;
 	private final Clock clock;
 	private final Duration clearAfter;
@@ -68,11 +80,19 @@ public class AlarmEngine {
 	/** Drones whose link was not ONLINE in the previous evaluation. */
 	private Set<Integer> previouslyFrozen = Set.of();
 
+	/** Without fleet rules (tests of the rules of one drone). */
 	public AlarmEngine(DroneLiveStateService liveStateService, GeofenceChecker geofenceChecker, List<AlarmRule> rules,
 			AlarmService alarmService, Clock clock, AlarmProperties properties) {
+		this(liveStateService, geofenceChecker, rules, List.of(), alarmService, clock, properties);
+	}
+
+	@Autowired
+	public AlarmEngine(DroneLiveStateService liveStateService, GeofenceChecker geofenceChecker, List<AlarmRule> rules,
+			List<FleetAlarmRule> fleetRules, AlarmService alarmService, Clock clock, AlarmProperties properties) {
 		this.liveStateService = liveStateService;
 		this.geofenceChecker = geofenceChecker;
 		this.rules = List.copyOf(rules);
+		this.fleetRules = List.copyOf(fleetRules);
 		this.alarmService = alarmService;
 		this.clock = clock;
 		this.clearAfter = properties.clearAfter();
@@ -107,8 +127,16 @@ public class AlarmEngine {
 				evaluate(rule, state)
 						// The rules already skip old data; this keeps the freeze even if one does not.
 						.filter(condition -> !frozen || condition.type() == AlarmType.LINK)
-						.ifPresent(condition -> seen.put(new AlarmKey(state.droneId(), condition.type()), condition));
+						.ifPresent(condition -> seen.put(AlarmKey.of(state.droneId(), condition.type()), condition));
 			}
+		}
+		for (FleetAlarmRule rule : fleetRules) {
+			evaluate(rule, states).forEach((pair, condition) -> {
+				// A pair with a frozen drone is frozen, whatever the rule says.
+				if (!frozenDrones.contains(pair.low()) && !frozenDrones.contains(pair.high())) {
+					seen.put(AlarmKey.of(pair, condition.type()), condition);
+				}
+			});
 		}
 		seen.forEach((key, condition) -> apply(key, condition, now));
 		// Drones thawing in this evaluation are still treated as frozen once.
@@ -116,6 +144,39 @@ public class AlarmEngine {
 		holdDrones.addAll(previouslyFrozen);
 		clearUnseen(seen.keySet(), holdDrones, heldTypes, now);
 		previouslyFrozen = frozenDrones;
+		notifyFleetRules(now);
+	}
+
+	private Map<DronePair, AlarmCondition> evaluate(FleetAlarmRule rule, List<DroneLiveState> states) {
+		try {
+			Map<DronePair, AlarmCondition> conditions = rule.evaluate(states);
+			return conditions == null ? Map.of() : conditions;
+		} catch (RuntimeException e) {
+			log.error("Fleet alarm rule {} failed", rule.getClass().getSimpleName(), e);
+			return Map.of();
+		}
+	}
+
+	/** Tells the fleet rules which pair alarms are active after this evaluation. */
+	private void notifyFleetRules(Instant now) {
+		if (fleetRules.isEmpty()) {
+			return;
+		}
+		List<PairAlarm> pairAlarms = new ArrayList<>();
+		active.forEach((key, alarm) -> {
+			if (key.peerDroneId() != null) {
+				pairAlarms.add(new PairAlarm(new DronePair(key.droneId(), key.peerDroneId()), key.type(),
+						alarm.alarmId(), alarm.severity()));
+			}
+		});
+		List<PairAlarm> view = List.copyOf(pairAlarms);
+		for (FleetAlarmRule rule : fleetRules) {
+			try {
+				rule.afterEvaluation(view, now);
+			} catch (RuntimeException e) {
+				log.error("Fleet alarm rule {} failed after the evaluation", rule.getClass().getSimpleName(), e);
+			}
+		}
 	}
 
 	/** @return false when the check failed; the checker logs that itself */
@@ -128,8 +189,11 @@ public class AlarmEngine {
 		}
 	}
 
+	/** A pair's alarm is held while either of its drones is. */
 	private static boolean isHeld(AlarmKey key, Set<Integer> holdDrones, Set<AlarmType> heldTypes) {
-		return (key.type() != AlarmType.LINK && holdDrones.contains(key.droneId())) || heldTypes.contains(key.type());
+		boolean droneHeld = holdDrones.contains(key.droneId())
+				|| (key.peerDroneId() != null && holdDrones.contains(key.peerDroneId()));
+		return (key.type() != AlarmType.LINK && droneHeld) || heldTypes.contains(key.type());
 	}
 
 	private Optional<AlarmCondition> evaluate(AlarmRule rule, DroneLiveState state) {
@@ -145,7 +209,8 @@ public class AlarmEngine {
 		ActiveAlarm current = active.get(key);
 		try {
 			if (current == null) {
-				AlarmDto raised = alarmService.raise(key.droneId(), condition, now);
+				AlarmDto raised = key.peerDroneId() == null ? alarmService.raise(key.droneId(), condition, now)
+						: alarmService.raise(key.droneId(), key.peerDroneId(), condition, now);
 				active.put(key, new ActiveAlarm(raised.id(), condition.severity(), now));
 				return;
 			}
@@ -157,7 +222,8 @@ public class AlarmEngine {
 			}
 		} catch (RuntimeException e) {
 			// Retried on the next evaluation.
-			log.error("Could not store {} alarm of drone {}", key.type(), key.droneId(), e);
+			log.error("Could not store {} alarm of drone {}{}", key.type(), key.droneId(),
+					key.peerDroneId() == null ? "" : " and " + key.peerDroneId(), e);
 		}
 	}
 
@@ -187,7 +253,17 @@ public class AlarmEngine {
 		}
 	}
 
-	private record AlarmKey(int droneId, AlarmType type) {
+	/** peerDroneId: null for an alarm about one drone; for a pair the larger id (droneId being the smaller). */
+	private record AlarmKey(int droneId, Integer peerDroneId, AlarmType type) {
+
+		static AlarmKey of(int droneId, AlarmType type) {
+			return new AlarmKey(droneId, null, type);
+		}
+
+		static AlarmKey of(DronePair pair, AlarmType type) {
+			return new AlarmKey(pair.low(), pair.high(), type);
+		}
+
 	}
 
 	/** lastSeenAt is the last evaluation in which the alarm's condition was present. */

@@ -100,6 +100,8 @@ Kanal geçmişi tekrarlamaz: bağlanan (ya da yeniden bağlanan) istemci önce a
 
 **Sistemin bakım komutları.** Core'un kendiliğinden ve tekrar tekrar gönderdiği komutlar (şimdilik otopilot bölgelerini güncel tutan `FENCE_UPLOAD`; REST/WebSocket kaydında `issuedBy` = `"SYSTEM"`) günlüğe yazılmaz: ne `COMMAND` ne de kabul edilen sonucu. Yalnızca başarısız olurlarsa (reddedildi, başarısız, süresi doldu, zaman aşımı) İHA'nın süren operasyonuna `ERROR` önem derecesiyle `COMMAND_RESULT` yazılır. Operatörün ve operasyonun verdiği komutlar (operatörün REST'le gönderdiği `FENCE_UPLOAD` dahil, `issuedBy` `null`) eskisi gibi yazılır. Bu kural mesaj biçimini değiştirmez; yalnızca daha az olay yazılır.
 
+**İki İHA'lık alarmlar (`COLLISION_RISK`, çarpışma riski).** Bu alarm bir İHA çiftine aittir (alarmda `droneId` küçük kimlik, `peerDroneId` büyük kimlik; bkz. `docs/design/carpisma-uyarisi.md`). Olay her iki İHA'nın süren operasyonuna yazılır; iki İHA aynı operasyondaysa tek satır yazılır (`droneId` küçük kimliktir), farklı operasyonlardaysa her operasyona o operasyondaki İHA'nın kimliğiyle birer satır. `summary` iki İHA'yı birlikte anar: "IHA-1 ↔ IHA-2: Çarpışma riski oluştu: …", "IHA-1 ↔ IHA-2: Çarpışma riski kritik: …" (kritik seviyeye çıkış alarm başına bir kez), "IHA-1 ↔ IHA-2: Alarm onaylandı: …", "IHA-1 ↔ IHA-2: Alarm kapandı (en yakın 41 m / 4 m): …" (alarm boyunca ulaşılan en küçük yatay mesafe ve o anki dikey mesafe; bilinmiyorsa parantez yazılmaz). Mesaj biçimi değişmez; yalnızca yeni `summary` metinleri eklenir.
+
 Hangi olayın hangi operasyona yazıldığı `docs/design/operasyon-katmani.md` bölüm 3'tedir. Günlük en iyi çaba ile tutulur: yazılamayan olay loglanır ve kaybolur, komut ve alarm akışı bundan etkilenmez.
 
 ## Günlüğü okuma

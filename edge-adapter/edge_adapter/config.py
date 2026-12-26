@@ -54,6 +54,12 @@ class Config:
     battery_low_volt: float = 10.5
     battery_critical_volt: float = 10.0
 
+    # Staggered RTL altitudes (metres above home): every aircraft gets ALT_HOLD_RTL = base + step x (droneId - 1),
+    # so a fleet sent home together (an operation aborted or completed) does not circle its homes, 30 m apart in
+    # SITL, at one altitude. The base must stay above the low RTL altitude of FAULT_LOW_ALTITUDE (20 m).
+    rtl_altitude_base_m: float = 100.0
+    rtl_altitude_step_m: float = 30.0
+
     @property
     def connection_strings(self):
         """One MAVLink connection string per aircraft of the fleet."""
@@ -89,10 +95,27 @@ def _battery_voltages(low, critical):
     return low, critical
 
 
+# FAULT_LOW_ALTITUDE's RTL altitude (command_executor.LOW_RTL_ALTITUDE_CM, metres): a staggered base at or below
+# it would read as that fault (simFaults.lowRtlAltitude).
+LOW_RTL_ALTITUDE_M = 20
+
+
+def _rtl_altitudes(base, step):
+    """The staggered RTL altitude's base and step, checked: the base above the low RTL altitude, the step not negative."""
+    if not base > LOW_RTL_ALTITUDE_M:
+        raise RuntimeError(f"ADAPTER_RTL_ALT_BASE_M ({base:g}) must be greater than {LOW_RTL_ALTITUDE_M} "
+                           "(the low RTL altitude of FAULT_LOW_ALTITUDE)")
+    if not step >= 0:
+        raise RuntimeError(f"ADAPTER_RTL_ALT_STEP_M ({step:g}) must not be negative")
+    return base, step
+
+
 def load_config():
     load_dotenv(ENV_FILE)
     low_volt, critical_volt = _battery_voltages(float(_get("ADAPTER_BATT_LOW_VOLT", "10.5")),
                                                 float(_get("ADAPTER_BATT_CRT_VOLT", "10.0")))
+    rtl_base, rtl_step = _rtl_altitudes(float(_get("ADAPTER_RTL_ALT_BASE_M", "100")),
+                                        float(_get("ADAPTER_RTL_ALT_STEP_M", "30")))
     config = Config(
         rabbitmq_host=_get("RABBITMQ_HOST", "localhost"),
         rabbitmq_port=int(_get("RABBITMQ_PORT", "5672")),
@@ -109,6 +132,8 @@ def load_config():
         onboard_terrain=_get_bool("ADAPTER_ONBOARD_TERRAIN", "true"),
         battery_low_volt=low_volt,
         battery_critical_volt=critical_volt,
+        rtl_altitude_base_m=rtl_base,
+        rtl_altitude_step_m=rtl_step,
     )
     if config.fleet_size < 1:
         raise RuntimeError("FLEET_SIZE must be at least 1")

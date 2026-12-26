@@ -27,6 +27,7 @@ import com.otonomc3.core.alarm.dto.AlarmDto;
 import com.otonomc3.core.alarm.rule.AlarmCondition;
 import com.otonomc3.core.alarm.rule.AlarmSeverity;
 import com.otonomc3.core.alarm.rule.AlarmType;
+import com.otonomc3.core.alarm.service.AlarmQuery;
 import com.otonomc3.core.alarm.service.AlarmService;
 import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.command.dto.CommandMessageDto;
@@ -323,6 +324,43 @@ class OperationEventLogTest {
 	}
 
 	@Test
+	void aPairInOneOperationIsOneRowForEachThingThatHappens() {
+		long id = running(MEMBER);
+		operations.addDrone(id, new OperationDroneRequestDto(OUTSIDER, null));
+		int before = log(id).size();
+		Instant now = Instant.now();
+		AlarmDto alarm = alarms.raise(MEMBER, OUTSIDER, collision(AlarmSeverity.WARNING), now);
+		alarms.updateSeverity(alarm.id(), collision(AlarmSeverity.CRITICAL), now.plusSeconds(1));
+		alarms.updateSeverity(alarm.id(), collision(AlarmSeverity.WARNING), now.plusSeconds(2));
+		alarms.updateSeverity(alarm.id(), collision(AlarmSeverity.CRITICAL), now.plusSeconds(3));
+		alarms.acknowledge(alarm.id());
+		alarms.clear(alarm.id(), now.plusSeconds(4));
+
+		assertThat(log(id).stream().skip(before)).extracting(OperationEventDto::droneId, OperationEventDto::summary)
+				.containsExactly(
+						tuple(MEMBER, "IHA-9201 ↔ IHA-9202: Çarpışma riski oluştu: Yakın WARNING"),
+						tuple(MEMBER, "IHA-9201 ↔ IHA-9202: Çarpışma riski kritik: Yakın CRITICAL"),
+						tuple(MEMBER, "IHA-9201 ↔ IHA-9202: Alarm onaylandı: Yakın CRITICAL"),
+						tuple(MEMBER, "IHA-9201 ↔ IHA-9202: Alarm kapandı: Yakın CRITICAL"));
+	}
+
+	@Test
+	void aPairInTwoOperationsIsLoggedInBoth() {
+		long first = running(MEMBER);
+		long second = running(OUTSIDER);
+
+		AlarmDto alarm = alarms.raise(MEMBER, OUTSIDER, collision(AlarmSeverity.CRITICAL), Instant.now());
+
+		assertThat(since(first)).extracting(OperationEventDto::droneId, OperationEventDto::summary)
+				.containsExactly(tuple(MEMBER, "IHA-9201 ↔ IHA-9202: Çarpışma riski oluştu: Yakın CRITICAL"));
+		assertThat(since(second)).extracting(OperationEventDto::droneId, OperationEventDto::refId)
+				.containsExactly(tuple(OUTSIDER, alarm.id().toString()));
+		// The pair's alarm is one of both drones (peer_drone_id), also in the alarm list.
+		assertThat(alarms.find(new AlarmQuery(true, OUTSIDER, 10))).extracting(AlarmDto::id, AlarmDto::peerDroneId)
+				.containsExactly(tuple(alarm.id(), OUTSIDER));
+	}
+
+	@Test
 	void theAlarmComesBeforeTheLandItCauses() {
 		long id = running(MEMBER);
 		// Over its home, far from any zone: the critical battery lands it at once (CriticalBatteryLanding).
@@ -448,6 +486,10 @@ class OperationEventLogTest {
 
 	private static AlarmCondition battery(AlarmSeverity severity) {
 		return new AlarmCondition(AlarmType.LOW_BATTERY, severity, "Batarya " + severity);
+	}
+
+	private static AlarmCondition collision(AlarmSeverity severity) {
+		return new AlarmCondition(AlarmType.COLLISION_RISK, severity, "Yakın " + severity);
 	}
 
 }

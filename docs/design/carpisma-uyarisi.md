@@ -1,6 +1,6 @@
 # İHA'lar Arası Çarpışma Uyarısı — Tasarım Belgesi
 
-Durum: Taslak, karar bekliyor (bkz. bölüm 10)
+Durum: Kararlar verildi (bölüm 10), aşama 1–4 uygulandı; aşama 5 (SITL scripti) sırada
 Dal: `feat/carpisma-uyarisi`
 
 ## 1. Amaç
@@ -101,7 +101,7 @@ Bu hesap iki eşik çifti için ayrı ayrı yapılır (3.4). Alarm mesajında ve
 
 | Seviye | Yatay | Dikey | Zaman | Anlamı |
 |---|---|---|---|---|
-| UYARI | 150 m | 30 m | `t_los` ≤ 30 sn | Önümüzdeki 30 sn'de koruma silindirine girecekler |
+| UYARI | 150 m | 20 m (karar 3; taslakta 30 m) | `t_los` ≤ 30 sn | Önümüzdeki 30 sn'de koruma silindirine girecekler |
 | KRİTİK | 50 m | 15 m | `t_los` ≤ 15 sn | 15 sn içinde çarpışma mesafesine girecekler |
 
 Ayrıca anlık mesafe KRİTİK silindirin içindeyse, tahminden bağımsız olarak KRİTİK verilir. UYARI silindirinin içindeyse en az UYARI verilir.
@@ -111,7 +111,7 @@ Gerekçe:
 - 45° yatışla dönüş yarıçapı v²/(g·tan45°) ≈ 49 m. 90° dönüş yaklaşık 3,5 sn, 15 m irtifa değişikliği 3–5 m/s tırmanma hızıyla 3–5 sn sürer. 15 sn, operatörün durumu görmesi, karar vermesi, komutun gitmesi (10 sn ömür, 1 sn gecikme) ve manevranın etkisini göstermesi için yeterli bir pay bırakır. Daha azı bırakmaz.
 - Yatay 50 m'lik kritik eşikte GPS hatası (yaklaşık ±3 m) ve yaş düzeltmesindeki hata (1 sn'lik veri, ±yaklaşık 10 m) pay olarak hesaba katıldı. Dikey 15 m'lik eşik de baro ve GPS irtifa hatası ile uçağın irtifa tutma salınımını (yaklaşık ±5 m) kapsıyor.
 
-Not: Görev planlamada İHA'lar arasında 20 m irtifa farkı bırakılıyor (`arti_ciz.py`'de `ALT_STEP = 20`). Bu fark, rotaları kesişen iki İHA için **UYARI** üretir, KRİTİK üretmez. Bu bilerek seçildi: 20 m fark, sabit kanatlı için rahat bir ayrım değil. İstenmiyorsa dikey UYARI eşiği 20 m'ye indirilebilir (10, soru 3).
+Not: Görev planlamada İHA'lar arasında 20 m irtifa farkı bırakılıyor (`arti_ciz.py`'de `ALT_STEP = 20`). Taslaktaki 30 m'lik dikey eşikle bu fark UYARI üretiyordu. Karar 3 ile dikey UYARI eşiği 20 m oldu: planlı 20 m ayrım silindirin sınırındadır (`|Δz| < V` sağlanmaz) ve alarm üretmez. Ayrım 20 m'nin altına inerse UYARI gelir.
 
 ### 3.5 Ayarlar
 
@@ -122,7 +122,7 @@ Yeni `@ConfigurationProperties("otonom.conflict")` record'u `ConflictProperties`
 otonom.conflict.enabled=true
 otonom.conflict.lookahead=30s
 otonom.conflict.warn-horizontal-m=150
-otonom.conflict.warn-vertical-m=30
+otonom.conflict.warn-vertical-m=20
 otonom.conflict.critical-horizontal-m=50
 otonom.conflict.critical-vertical-m=15
 otonom.conflict.critical-time=15s
@@ -166,7 +166,7 @@ Saniye sayacı her saniye değişir. Bu yüzden kayıtlı mesajda tutulmaz, canl
 | Yok → UYARI | UYARI koşulu `raise-confirmations` (2) değerlendirme üst üste görüldü. Tek bir gürültülü örnek alarm açmaz. 44 m/s kapanmada bunun bedeli 1 sn, yani 44 m |
 | Yok/UYARI → KRİTİK | KRİTİK koşulu **tek değerlendirmede** yeter. Kritikte gecikme kabul edilmez |
 | KRİTİK → UYARI | KRİTİK koşulu, `release-factor` ile genişletilmiş eşiklerle (62,5 m / 18,75 m / 18,75 sn) `clear-after` (5 sn) boyunca görülmedi |
-| UYARI → kapanma | UYARI koşulu, genişletilmiş eşiklerle (187,5 m / 37,5 m) `clear-after` boyunca görülmedi |
+| UYARI → kapanma | UYARI koşulu, genişletilmiş eşiklerle (187,5 m / 25 m) `clear-after` boyunca görülmedi |
 
 Çıkış eşiklerinin girişten geniş olması, sınırda uçan bir çiftin (ör. 148–152 m arası salınan) alarmının kapanıp yeniden açılmasını önler. CPA geçildikten sonra `t_cpa = 0` olur ve İHA'lar uzaklaşmaya başlar. Mesafe 187,5 m'yi aşınca 5 sn sayılır, ardından alarm kapanır.
 
@@ -268,7 +268,7 @@ DESIGN.md bölüm 6'ya "Tahmini düşme noktası" maddesinin benzeri olarak bir 
 
 `ConflictGeometryTest`, saf hesap:
 - Kafa kafaya, aynı irtifa, 1320 m ara, 22 + 22 m/s: `t_cpa = 30 sn`, `d_h ≈ 0`, KRİTİK `t_los` doğru.
-- Aynı hat, 40 m irtifa farkı: risk yok. 25 m farkı: yalnız UYARI.
+- Aynı hat, 25 m irtifa farkı: risk yok (karar 3, dikey UYARI 20 m). 18 m farkı: yalnız UYARI.
 - 90° kesişme, 100 m kaçırma mesafesi: UYARI var, KRİTİK yok.
 - Uzaklaşan çift: `t_cpa = 0`, anlık mesafe büyükse risk yok.
 - Paralel, aynı hız (`|v| ≈ 0`): yalnız anlık mesafe.
@@ -311,12 +311,12 @@ Yeni script `sim/missions/carpisma_demo.py`. `arti_ciz.py` gibi pymavlink'le SER
    - SITL'de çarpışma fiziği yoktur, İHA'lar birbirinin içinden geçer. Geçişte `· geçiyor` yazar, mesafe 187,5 m'yi aşınca 5 sn sonra alarm kapanır.
    - Olay günlüğünde oluşma, kritik ve kapanma satırları görünür, kapanma satırında en küçük mesafe yazar.
 3. **Değişkenler:**
-   - 25 m irtifa farkı: yalnız UYARI.
-   - 50 m fark: alarm yok.
+   - 18 m irtifa farkı: yalnız UYARI.
+   - 25 m fark: alarm yok (karar 3).
    - 90° kesişme.
    - 200 m arayla paralel uçuş: alarm yok.
    - Yaklaşma sırasında `FAULT_LINK_DROP`: alarm tutulur, yeni alarm açılmaz, bağlantı dönünce taze veriyle devam eder.
-4. **Toplu RTL:** İki İHA'ya aynı anda Eve dön verilir. Evler 30 m aralıklı, irtifa aynı. Beklenen: KRİTİK. Bu gerçek bir bulgudur (10, soru 2).
+4. **Toplu RTL:** İki İHA'ya aynı anda Eve dön verilir. Evler 30 m aralıklı. Karar 2'den önce irtifalar aynıydı ve beklenen KRİTİK'ti. Kademeli RTL irtifasıyla (100 m / 130 m) dikey ayrım 30 m olduğundan alarm beklenmez; bu, kararın SITL'deki doğrulamasıdır.
 5. **Kabul ölçütü:** Script, telemetri tablosundan iki İHA'nın gerçek en küçük yatay ve dikey mesafesini ve zamanını hesaplar, ilk UYARI ve KRİTİK alarmların açıldığı anlarla karşılaştırır. İlk UYARI gerçek CPA'dan en az 25 sn, ilk KRİTİK en az 12 sn önce açılmalı. Tahmin edilen ile gerçekleşen CPA mesafesi arasındaki fark raporlanır. Rüzgârsız SITL'de bu fark 10 m altında olmalı. `SIM_WIND_SPD=10` ile bir tur daha koşulur ve `vn/ve` kullanımıyla `heading` geri dönüşü karşılaştırılır.
 
 ## 9. Uygulama aşamaları
@@ -333,6 +333,21 @@ Yeni script `sim/missions/carpisma_demo.py`. `arti_ciz.py` gibi pymavlink'le SER
 Her aşama tek başına çalışır durumda kalır. 1 ve 2 kullanıcıya bir şey göstermez ama hiçbir şeyi de bozmaz.
 
 ## 10. Açık sorular (senin kararın)
+
+### Kararlar (2026-12-26)
+
+| Soru | Karar | Uygulamadaki karşılığı |
+|---|---|---|
+| 1. Kaçınma | **A, yalnız uyarı.** B (operatör onaylı önerilen manevra) sonraki aşama | Core hiçbir komut göndermez (4.7). Aşama 6 ayrı tasarım eki olarak kalır |
+| 2. Toplu RTL | **Evet, RTL irtifaları kademeli** | Adaptör kurulumda her İHA'ya `ALT_HOLD_RTL = taban + adım × (droneId − 1)` yazar (taban 100 m, adım 30 m; `ADAPTER_RTL_ALT_BASE_M`, `ADAPTER_RTL_ALT_STEP_M`) ve `PARAM_VALUE` ile doğrular. `FAULT_LOW_ALTITUDE_OFF` ve `FAULT_RESET` bu kademeli değere döndürür. Ayrıntı: `docs/contracts/command-v1.md`, "Kademeli eve dönüş irtifası" |
+| 3. Dikey UYARI eşiği | **20 m** | `otonom.conflict.warn-vertical-m=20`. Planlı 20 m ayrım (`ALT_STEP = 20`) UYARI üretmez; tam sınırdaki salınım histerezisle (25 m çıkış) tek alarmda kalır |
+| 4. Kapanmış ama onaylanmamış KRİTİK | **Evet, yalnız çarpışma alarmında** | Alarm boyunca bir kez KRİTİK olmuş, onaylanmadan kapanmış `COLLISION_RISK` alarmı yığında soluk ve `GEÇTİ` etiketiyle onaylanana kadar kalır (mandallı gösterim). Diğer türler değişmez. Sayfa yeniden yüklenince sunucudan son 1 saatte kapanmış ve son seviyesi KRİTİK olanlar geri alınır (KRİTİK→UYARI→kapandı zinciri yeniden yüklemede bilinemez) |
+| 5. Başlıktaki saniye | **`t_cpa`** | Kart başlığı ve haritadaki ◇ aynı saniyeyi gösterir |
+| 6. Dönüşteki İHA'lar | **İlk sürümde doğrusal tahmin** | Eğri yörünge, aşama 5'teki SITL ölçümünden sonra yeniden değerlendirilir |
+| 7. Kapsam dışı kalanlar | **Kapsam dışı** | Havadaki–yerdeki İHA ve insanlı trafik (ADS-B) yok |
+| 8. Bayat veriyle tahmin | **Hayır** | Bayat veriyle yeni alarm açılmaz; etkin alarm motorun dondurma kuralıyla tutulur (4.6) |
+
+Bölüm 3.4 ve 3.5'teki dikey UYARI eşiği bu karar gereği 30 m değil 20 m'dir (çıkış eşiği 25 m).
 
 **1. Yalnız uyarı mı, otomatik kaçınma da mı?**
 

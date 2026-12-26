@@ -27,7 +27,7 @@ def to_telemetry(drone_id, state, sim_faults=None):
         sim_faults=sim_faults,
         drone_id=drone_id,
         position=_position(state.messages.get("GLOBAL_POSITION_INT")),
-        velocity=_velocity(state.messages.get("VFR_HUD")),
+        velocity=_velocity(state.messages.get("VFR_HUD"), state.messages.get("GLOBAL_POSITION_INT")),
         battery=_battery(state.messages.get("SYS_STATUS")),
         gps=_gps(state.messages.get("GPS_RAW_INT")),
         status=_status(state.messages.get("HEARTBEAT"), state.messages.get("FENCE_STATUS"),
@@ -95,14 +95,22 @@ def _position(msg):
     )
 
 
-def _velocity(msg):
+def _velocity(msg, position=None):
+    """VFR_HUD's speeds, and the NED ground velocity of GLOBAL_POSITION_INT; each part None without its message."""
+    # GLOBAL_POSITION_INT.vx/vy/vz are cm/s, north / east / down (vz positive when descending).
+    vn = position.vx / 100 if position is not None else None
+    ve = position.vy / 100 if position is not None else None
+    vd = position.vz / 100 if position is not None else None
     if msg is None:
-        return Velocity()
+        return Velocity(vn=vn, ve=ve, vd=vd)
     # VFR_HUD already uses m/s for all three. climb is positive when going up.
     return Velocity(
         ground_speed=msg.groundspeed,
         air_speed=msg.airspeed,
         climb_rate=msg.climb,
+        vn=vn,
+        ve=ve,
+        vd=vd,
     )
 
 

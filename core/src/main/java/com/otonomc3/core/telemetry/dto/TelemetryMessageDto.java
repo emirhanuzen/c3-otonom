@@ -130,8 +130,22 @@ public record TelemetryMessageDto(
 	public record Position(Double lat, Double lon, Double altMsl, Double altRel, Double heading) {
 	}
 
+	/**
+	 * @param climbRate m/s, positive when climbing (VFR_HUD)
+	 * @param vn        ground velocity towards north, m/s (GLOBAL_POSITION_INT.vx); added without a schema version
+	 *                  change, null from older adapters. Unlike the heading (yaw) it is the track over the ground,
+	 *                  the wind's crab angle included
+	 * @param ve        ground velocity towards east, m/s (GLOBAL_POSITION_INT.vy)
+	 * @param vd        vertical velocity, m/s, positive when DESCENDING (GLOBAL_POSITION_INT.vz, NED)
+	 */
 	@JsonIgnoreProperties(ignoreUnknown = true)
-	public record Velocity(Double groundSpeed, Double airSpeed, Double climbRate) {
+	public record Velocity(Double groundSpeed, Double airSpeed, Double climbRate, Double vn, Double ve, Double vd) {
+
+		/** Without the NED ground velocity (unknown; publishers before it was added). */
+		public Velocity(Double groundSpeed, Double airSpeed, Double climbRate) {
+			this(groundSpeed, airSpeed, climbRate, null, null, null);
+		}
+
 	}
 
 	@JsonIgnoreProperties(ignoreUnknown = true)

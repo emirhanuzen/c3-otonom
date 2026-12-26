@@ -1044,6 +1044,55 @@ body.drawer-open .leaflet-top.leaflet-left {
 	display: none;
 }
 
+/* --- Collision warning between two drones (map.js renderConflicts), only while the pair has an active alarm --- */
+
+.conflict-mark,
+.conflict-anchor {
+	background: none;
+	border: none;
+}
+
+.conflict-mark svg {
+	display: block;
+}
+
+/* A hollow diamond, unlike the impact point's X. */
+.conflict-mark path {
+	fill: none;
+	stroke-width: 2;
+	stroke-linejoin: round;
+}
+
+.conflict-mark.warn path { stroke: var(--warn); }
+.conflict-mark.crit path { stroke: var(--crit); }
+
+.leaflet-tooltip.conflict-label {
+	padding: 1px 5px;
+	border: 1px solid var(--warn);
+	border-radius: var(--radius-badge);
+	background: var(--label-bg);
+	box-shadow: none;
+	color: var(--warn-text);
+	font-family: var(--mono);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	line-height: 16px;
+	white-space: nowrap;
+}
+
+.leaflet-tooltip.conflict-label.crit {
+	border-color: var(--crit);
+	color: var(--crit-text);
+}
+
+.leaflet-tooltip.conflict-label.is-stale {
+	opacity: var(--stale-opacity) !important;
+}
+
+.leaflet-tooltip.conflict-label::before {
+	display: none;
+}
+
 /* --- Drone markers ------------------------------------------------------------------------------- */
 
 /* Replaces Leaflet's default white box around divIcons; the icon has no size, its content is placed around the point. */
@@ -1560,6 +1609,18 @@ body.drawer-open .leaflet-top.leaflet-left {
 	font-size: 12px;
 }
 
+/* "Çarpışma riski: IHA-2 · 18 sn" under the tiles, only while the drone has a collision alarm (hidden: no room). */
+.card-conflict {
+	margin-top: 6px;
+	font-size: 12px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+
+.card-conflict[hidden] {
+	display: none;
+}
+
 /* The drone's running operation, in the card's top row. */
 .card-operation {
 	flex: 0 1 auto;
@@ -1795,6 +1856,40 @@ body.alarms-open .alarm-stack {
 
 .alarm-title:hover .alarm-title-text {
 	color: var(--accent);
+}
+
+/* A pair alarm's title: the names give way first, the live seconds always stay in view. */
+.alarm-title-text.has-time {
+	display: flex;
+	min-width: 0;
+}
+
+.alarm-title-name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+/* The live seconds of a pair alarm's title ("IHA-1 ↔ IHA-2 · Çarpışma riski 18 sn"). */
+.alarm-time {
+	flex: none;
+	white-space: pre;
+	font-family: var(--mono);
+	font-variant-numeric: tabular-nums;
+}
+
+/* A pair alarm's detail line from stale data ("son veri: 6 sn önce"). */
+.alarm-message.is-stale {
+	opacity: var(--stale-opacity);
+}
+
+/* A cleared collision alarm that was critical, kept faded with "GEÇTİ" until acknowledged (no stripe color change, no blink). */
+.alarm-item.latched > :not(.alarm-action) {
+	opacity: var(--stale-opacity);
+}
+
+.alarm-item.latched .alarm-severity {
+	color: var(--text-2);
 }
 
 .alarm-severity {

@@ -98,6 +98,21 @@ class AlarmControllerTest {
 		verifyNoInteractions(service);
 	}
 
+	@Test
+	void anAlarmAboutAPairShowsItsPeerAndOneAboutADroneANullPeer() throws Exception {
+		AlarmDto pair = new AlarmDto(8L, 1, 2, AlarmType.COLLISION_RISK, AlarmSeverity.WARNING,
+				"18 sn içinde 35 m yatay, 5 m dikey yaklaşacak (şu an 790 m / 6 m)", RAISED, RAISED, null, null, null,
+				true, false);
+		when(service.find(new AlarmQuery(true, 2, AlarmQuery.DEFAULT_LIMIT))).thenReturn(List.of(pair, alarm(7L, null)));
+
+		mvc.perform(get("/api/alarms").param("droneId", "2"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].droneId").value(1))
+				.andExpect(jsonPath("$[0].peerDroneId").value(2))
+				.andExpect(jsonPath("$[0].type").value("COLLISION_RISK"))
+				.andExpect(jsonPath("$[1].peerDroneId").doesNotExist());
+	}
+
 	private static AlarmDto alarm(long id, Instant acknowledgedAt) {
 		return new AlarmDto(id, 1, AlarmType.LOW_BATTERY, AlarmSeverity.CRITICAL, "Batarya kritik: %10 (eşik %15)",
 				RAISED, RAISED, null, acknowledgedAt, null, true, acknowledgedAt != null);

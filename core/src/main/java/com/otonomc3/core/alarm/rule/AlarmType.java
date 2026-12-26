@@ -41,6 +41,13 @@ public enum AlarmType {
 	 * otonom.bingo.unreachable-margin-percent); always CRITICAL. Nothing is sent: choosing where to put it down
 	 * is the operator's call (alternate landing sites are not there yet).
 	 */
-	HOME_UNREACHABLE
+	HOME_UNREACHABLE,
+
+	/**
+	 * Two airborne drones are predicted to come within each other's protection cylinder within the lookahead
+	 * (CollisionRiskRule, otonom.conflict.*); WARNING or CRITICAL. One alarm per pair: droneId is the smaller id,
+	 * peerDroneId the larger. Only a warning: nothing is sent (docs/design/carpisma-uyarisi.md, decision 1).
+	 */
+	COLLISION_RISK
 
 }

@@ -27,7 +27,12 @@ public interface AlarmMapper {
 	@Mapping(target = "clearedAt", ignore = true)
 	@Mapping(target = "acknowledgedAt", ignore = true)
 	@Mapping(target = "acknowledgedBy", ignore = true)
-	AlarmEntity toNewEntity(int droneId, AlarmCondition condition, Instant now);
+	AlarmEntity toNewEntity(int droneId, Integer peerDroneId, AlarmCondition condition, Instant now);
+
+	/** A new alarm about one drone (no peer). */
+	default AlarmEntity toNewEntity(int droneId, AlarmCondition condition, Instant now) {
+		return toNewEntity(droneId, null, condition, now);
+	}
 
 	/** active: the alarm is not cleared yet. */
 	@Named("isNull")

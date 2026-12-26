@@ -44,6 +44,9 @@ class CommandDetailTranslatorTest {
 				.isEqualTo("Batarya boşaltma durduruldu (batarya doldurulmadı) (battery drain off: BATT_AMP_PERVLT=17)");
 		assertThat(CommandDetailTranslator.translate("low RTL altitude off: ALT_HOLD_RTL=10000"))
 				.startsWith("Eve dönüş irtifası 100 m'ye döndürüldü (");
+		// Staggered RTL altitudes: drone 3 goes back to 160 m.
+		assertThat(CommandDetailTranslator.translate("low RTL altitude off: ALT_HOLD_RTL=16000"))
+				.startsWith("Eve dönüş irtifası 160 m'ye döndürüldü (");
 		assertThat(CommandDetailTranslator.translate("battery capacity unlimited: SIM_BATT_CAP_AH=0"))
 				.startsWith("Simülasyon batarya kapasitesi sınırsıza döndürüldü (");
 		assertThat(CommandDetailTranslator.translate("telemetry of drone 2 is published again"))

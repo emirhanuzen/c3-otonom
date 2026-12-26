@@ -23,9 +23,21 @@ public interface AlarmRepository extends JpaRepository<AlarmEntity, Long> {
 
 	List<AlarmEntity> findByClearedAtIsNotNullOrderByRaisedAtDescIdDesc(Limit limit);
 
-	List<AlarmEntity> findByDroneIdAndClearedAtIsNullOrderByRaisedAtDescIdDesc(Integer droneId, Limit limit);
+	/** A drone's active alarms, those about a pair it is the second drone of included (peer_drone_id). */
+	@Query("""
+			SELECT a FROM AlarmEntity a
+			WHERE (a.droneId = :droneId OR a.peerDroneId = :droneId) AND a.clearedAt IS NULL
+			ORDER BY a.raisedAt DESC, a.id DESC
+			""")
+	List<AlarmEntity> findActiveOfDrone(@Param("droneId") Integer droneId, Limit limit);
 
-	List<AlarmEntity> findByDroneIdAndClearedAtIsNotNullOrderByRaisedAtDescIdDesc(Integer droneId, Limit limit);
+	/** A drone's cleared alarms, those about a pair it is the second drone of included (peer_drone_id). */
+	@Query("""
+			SELECT a FROM AlarmEntity a
+			WHERE (a.droneId = :droneId OR a.peerDroneId = :droneId) AND a.clearedAt IS NOT NULL
+			ORDER BY a.raisedAt DESC, a.id DESC
+			""")
+	List<AlarmEntity> findClearedOfDrone(@Param("droneId") Integer droneId, Limit limit);
 
 	@Transactional
 	@Modifying

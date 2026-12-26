@@ -49,7 +49,7 @@ public class AlarmController {
 	public List<AlarmDto> find(
 			@Parameter(description = "true: aktif alarmlar, false: kapanmış alarmlar. Verilmezse true.")
 			@RequestParam(defaultValue = "true") boolean active,
-			@Parameter(description = "Yalnızca bu İHA'nın alarmları. Verilmezse bütün İHA'lar.", example = "1")
+			@Parameter(description = "Yalnızca bu İHA'nın alarmları; iki İHA'lık alarmlarda (COLLISION_RISK) peerDroneId de eşleşir. Verilmezse bütün İHA'lar.", example = "1")
 			@RequestParam(required = false) Integer droneId,
 			@Parameter(description = "En fazla kaç alarm döneceği, 1 ile 500 arası. Verilmezse 100.",
 					schema = @Schema(type = "integer", format = "int32", defaultValue = "100",

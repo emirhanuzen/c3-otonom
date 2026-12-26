@@ -57,6 +57,10 @@ def build_snapshot(telemetry, session_id, seq, timestamp):
             "groundSpeed": _round(velocity.ground_speed, SPEED_DIGITS),
             "airSpeed": _round(velocity.air_speed, SPEED_DIGITS),
             "climbRate": _round(velocity.climb_rate, SPEED_DIGITS),
+            # Added without a schema version change: NED ground velocity (vd positive down), null when unknown.
+            "vn": _round(velocity.vn, SPEED_DIGITS),
+            "ve": _round(velocity.ve, SPEED_DIGITS),
+            "vd": _round(velocity.vd, SPEED_DIGITS),
         },
         "battery": {
             "percent": telemetry.battery.percent,
