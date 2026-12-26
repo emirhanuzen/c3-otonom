@@ -40,6 +40,15 @@ class ReturnBatteryEstimatorTest {
 	}
 
 	@Test
+	void unreachableIsMoreThanTheRemainingPlusTheMargin() {
+		// Required 40 with the 10-point margin: unreachable with 29 % or less; 30 % is CRITICAL but not unreachable.
+		assertThat(estimator.unreachable(29, 40)).isTrue();
+		assertThat(estimator.unreachable(30, 40)).isFalse();
+		assertThat(estimator.level(30, 40)).isEqualTo(ReturnEstimate.Level.CRITICAL);
+		assertThat(estimator.unreachable(null, 40)).isFalse();
+	}
+
+	@Test
 	void theReturnSpeedIsTheGroundSpeedUpToTheCruiseSpeed() {
 		assertThat(estimator.returnSpeed(15.0)).isEqualTo(15.0);
 		assertThat(estimator.returnSpeed(30.0)).isEqualTo(22.0);   // a tail wind now may be a head wind home
@@ -70,6 +79,7 @@ class ReturnBatteryEstimatorTest {
 		assertThat(estimate.requiredPercent()).isEqualTo(61);
 		assertThat(estimate.remainingPercent()).isEqualTo(75);
 		assertThat(estimate.level()).isEqualTo(ReturnEstimate.Level.WARNING);
+		assertThat(estimate.unreachable()).isFalse();
 	}
 
 	@Test
@@ -84,6 +94,7 @@ class ReturnBatteryEstimatorTest {
 		// 8.42 min x 12 = 101.1 + 10 -> 112: CRITICAL.
 		assertThat(estimate.requiredPercent()).isEqualTo(112);
 		assertThat(estimate.level()).isEqualTo(ReturnEstimate.Level.CRITICAL);
+		assertThat(estimate.unreachable()).isTrue();                // 112 > 74 + 10
 
 		tracker.forget(1);
 		tracker.record(1, Telemetry.T0, 74);

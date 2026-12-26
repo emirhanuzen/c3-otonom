@@ -47,6 +47,13 @@ class Config:
     # MAVProxy): TERRAIN_ENABLE=0 / TERRAIN_FOLLOW=0; the core then flies altitudes above home.
     onboard_terrain: bool = True
 
+    # Voltage thresholds of the battery failsafe (BATT_LOW_VOLT / BATT_CRT_VOLT), in volts. They back up the
+    # remaining-capacity ones (BATT_LOW_MAH / BATT_CRT_MAH): a pack whose percentage is wrong (wrong
+    # BATT_CAPACITY, a current sensor off scale, a pack not charged) still triggers the failsafe when its
+    # voltage collapses. The defaults suit a 3S LiPo (3.5 V and 3.33 V per cell, under load).
+    battery_low_volt: float = 10.5
+    battery_critical_volt: float = 10.0
+
     @property
     def connection_strings(self):
         """One MAVLink connection string per aircraft of the fleet."""
@@ -72,8 +79,20 @@ def _get_bool(name, default):
     raise RuntimeError(f"Environment variable {name} must be true or false, not {value!r}")
 
 
+def _battery_voltages(low, critical):
+    """The failsafe voltages, checked: both above 0 and the critical one below the low one."""
+    if low <= 0 or critical <= 0:
+        raise RuntimeError("ADAPTER_BATT_LOW_VOLT and ADAPTER_BATT_CRT_VOLT must be greater than 0")
+    if critical >= low:
+        raise RuntimeError(f"ADAPTER_BATT_CRT_VOLT ({critical:g}) must be lower than "
+                           f"ADAPTER_BATT_LOW_VOLT ({low:g})")
+    return low, critical
+
+
 def load_config():
     load_dotenv(ENV_FILE)
+    low_volt, critical_volt = _battery_voltages(float(_get("ADAPTER_BATT_LOW_VOLT", "10.5")),
+                                                float(_get("ADAPTER_BATT_CRT_VOLT", "10.0")))
     config = Config(
         rabbitmq_host=_get("RABBITMQ_HOST", "localhost"),
         rabbitmq_port=int(_get("RABBITMQ_PORT", "5672")),
@@ -88,6 +107,8 @@ def load_config():
         outbox_flush_batch=int(_get("OUTBOX_FLUSH_BATCH", "200")),
         rabbitmq_max_backoff_s=float(_get("RABBITMQ_MAX_BACKOFF_S", "5")),
         onboard_terrain=_get_bool("ADAPTER_ONBOARD_TERRAIN", "true"),
+        battery_low_volt=low_volt,
+        battery_critical_volt=critical_volt,
     )
     if config.fleet_size < 1:
         raise RuntimeError("FLEET_SIZE must be at least 1")

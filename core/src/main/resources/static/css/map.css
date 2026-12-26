@@ -1473,6 +1473,12 @@ body.drawer-open .leaflet-top.leaflet-left {
 	color: var(--crit-text);
 }
 
+/* "EVE ULAŞAMAZ": a status label in place of the number, so in label weight. */
+.return-need.unreachable {
+	font-weight: 600;
+	letter-spacing: 0.02em;
+}
+
 .meter {
 	display: block;
 	height: 4px;

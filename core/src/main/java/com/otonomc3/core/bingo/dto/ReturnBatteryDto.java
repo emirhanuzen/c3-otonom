@@ -14,12 +14,15 @@ public record ReturnBatteryDto(
 		@Schema(description = "Eve düz çizgi uzaklığı (m)", example = "4200") double distanceM,
 		@Schema(description = "Kullanılan tüketim (%/dk)", example = "6.0") double consumptionPerMin,
 		@Schema(description = "true: tüketim bu uçuşta ölçüldü; false: ayardaki varsayılan kullanıldı")
-		boolean consumptionMeasured) {
+		boolean consumptionMeasured,
+		@Schema(description = "true: gereken batarya, kalanı otonom.bingo.unreachable-margin-percent puandan fazla "
+				+ "aşıyor; İHA eve ulaşamaz (level de CRITICAL'dir). Kalan bilinmiyorsa false")
+		boolean unreachable) {
 
 	public static ReturnBatteryDto of(ReturnEstimate estimate) {
 		return new ReturnBatteryDto(estimate.requiredPercent(), estimate.level(),
 				Math.round(estimate.distanceM()), Math.round(estimate.consumptionPerMin() * 10) / 10.0,
-				estimate.consumptionMeasured());
+				estimate.consumptionMeasured(), estimate.unreachable());
 	}
 
 }

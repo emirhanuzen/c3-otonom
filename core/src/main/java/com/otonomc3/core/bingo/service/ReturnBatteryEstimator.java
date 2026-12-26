@@ -59,7 +59,7 @@ public class ReturnBatteryEstimator {
 		int required = requiredPercent(distance, speed, consumption);
 		Integer remaining = message.battery() == null ? null : message.battery().percent();
 		return Optional.of(new ReturnEstimate(distance, speed, consumption, measured.isPresent(), required, remaining,
-				level(remaining, required)));
+				level(remaining, required), unreachable(remaining, required)));
 	}
 
 	/** The drone's home [lat, lon] (LandingService#home); empty when unknown. */
@@ -102,6 +102,14 @@ public class ReturnBatteryEstimator {
 		}
 		return remainingPercent < requiredPercent * properties.warnFactor() ? ReturnEstimate.Level.WARNING
 				: ReturnEstimate.Level.NORMAL;
+	}
+
+	/**
+	 * The drone cannot make it home: the required is more than the remaining plus unreachable-margin-percent
+	 * (the margin keeps an estimate a little too high from calling it). False when the remaining is unknown.
+	 */
+	public boolean unreachable(Integer remainingPercent, int requiredPercent) {
+		return remainingPercent != null && requiredPercent > remainingPercent + properties.unreachableMarginPercent();
 	}
 
 	/** The measured ground speed up to the cruise speed; the cruise speed when it is unknown or too low. */

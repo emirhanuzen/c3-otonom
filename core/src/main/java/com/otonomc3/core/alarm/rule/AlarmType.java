@@ -34,6 +34,13 @@ public enum AlarmType {
 	 * An airborne drone's battery is near (WARNING) or at (CRITICAL) what it needs to fly home and land
 	 * (BingoRule); a CRITICAL one gets RTL once (BingoReturn).
 	 */
-	BINGO
+	BINGO,
+
+	/**
+	 * An airborne drone needs clearly more battery to fly home and land than it has (HomeUnreachableRule,
+	 * otonom.bingo.unreachable-margin-percent); always CRITICAL. Nothing is sent: choosing where to put it down
+	 * is the operator's call (alternate landing sites are not there yet).
+	 */
+	HOME_UNREACHABLE
 
 }

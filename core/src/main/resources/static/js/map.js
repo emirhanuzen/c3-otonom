@@ -132,6 +132,7 @@
 		TERRAIN_CLEARANCE: 'Araziye yakın',
 		ROUTE_DEVIATION: 'Rotadan sapma',
 		BINGO: 'Dönüş enerjisi (bingo)',
+		HOME_UNREACHABLE: 'Eve ulaşamaz',
 	};
 	const ALARM_SEVERITY_LABELS = {
 		CRITICAL: 'Kritik',
@@ -665,7 +666,8 @@
 
 	/**
 	 * "Dönüş: %18", the battery needed to fly home and land (core: returnBattery, only in the air): neutral,
-	 * --warn while bingo approaches (WARNING), --crit at bingo (CRITICAL). Hidden when the core sends none.
+	 * --warn while bingo approaches (WARNING), --crit at bingo (CRITICAL). "EVE ULAŞAMAZ" (--crit) instead when
+	 * the need is clearly above the remaining battery (unreachable). Hidden when the core sends none.
 	 */
 	function renderReturnNeed(need) {
 		const element = card.returnNeed;
@@ -673,18 +675,22 @@
 		if (need == null) {
 			return;
 		}
-		const html = `Dönüş: <span class="num">%${need.requiredPercent}</span>`;
+		const html = need.unreachable ? 'EVE ULAŞAMAZ'
+			: `Dönüş: <span class="num">%${need.requiredPercent}</span>`;
 		if (element.innerHTML !== html) {
 			element.innerHTML = html;
 		}
-		element.className = `return-need${need.level === 'CRITICAL' ? ' crit-text'
-			: (need.level === 'WARNING' ? ' warn-text' : '')}`;
+		element.className = `return-need${need.unreachable ? ' crit-text unreachable'
+			: (need.level === 'CRITICAL' ? ' crit-text' : (need.level === 'WARNING' ? ' warn-text' : ''))}`;
 		const km = Ui.formatNumber(need.distanceM / 1000, 1);
 		const consumption = Ui.formatNumber(need.consumptionPerMin, 1);
-		element.title = `Eve dönüp inmek için gereken batarya: ${km} km düz çizgi, tüketim %${consumption}/dk `
-			+ `(${need.consumptionMeasured ? 'bu uçuşta ölçülen' : 'varsayılan'}), iniş ve güvenlik payı dahil`
-			+ (need.level === 'WARNING' ? ' · Bingo yaklaşıyor' : '')
-			+ (need.level === 'CRITICAL' ? ' · Bingo: eve dönülmeli' : '');
+		element.title = `Eve dönüp inmek için gereken batarya: %${need.requiredPercent} (${km} km düz çizgi, `
+			+ `tüketim %${consumption}/dk, ${need.consumptionMeasured ? 'bu uçuşta ölçülen' : 'varsayılan'}; `
+			+ 'iniş ve güvenlik payı dahil)'
+			+ (need.unreachable ? ' · Kalan batarya yetmiyor, İHA eve ulaşamaz; nereye ineceğine operatör karar '
+				+ 'vermeli (otomatik eylem yok)' : '')
+			+ (!need.unreachable && need.level === 'WARNING' ? ' · Bingo yaklaşıyor' : '')
+			+ (!need.unreachable && need.level === 'CRITICAL' ? ' · Bingo: eve dönülmeli' : '');
 	}
 
 	/** The alarm engine's thresholds (otonom.alarm.battery-*-percent), for the color of the battery bar. */

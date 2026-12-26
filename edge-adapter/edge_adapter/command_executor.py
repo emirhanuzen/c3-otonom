@@ -89,6 +89,13 @@ BATT_FS_ACTION_RTL = 1
 BATT_FS_ACTION_LAND = 2
 BATTERY_LOW_PERCENT = 30
 BATTERY_CRITICAL_PERCENT = 15
+# Voltage thresholds as well (volts, from Config.battery_low_volt / battery_critical_volt): the battery
+# monitor triggers the same failsafe when either the remaining mAh or the voltage (held below the threshold
+# for BATT_LOW_TIMER seconds) is crossed, so a wrong percentage does not keep the failsafe off.
+PARAM_BATT_LOW_VOLT = "BATT_LOW_VOLT"
+PARAM_BATT_CRT_VOLT = "BATT_CRT_VOLT"
+BATTERY_LOW_VOLT = 10.5        # 3S LiPo
+BATTERY_CRITICAL_VOLT = 10.0
 # A parameter the firmware may not have: without a PARAM_VALUE within this it is skipped.
 OPTIONAL_PARAM_TIMEOUT_S = 2
 # altFrame of GOTO / ROUTE / MISSION_UPLOAD / LAND -> MAVLink frame of the waypoint items.
@@ -188,7 +195,8 @@ def _utcnow():
 class CommandExecutor:
     def __init__(self, reader, reply_timeout_s=REPLY_TIMEOUT_S, max_age_s=MAX_COMMAND_AGE_S,
                  monotonic=time.monotonic, utcnow=_utcnow, setup_terrain=False, setup_battery=False,
-                 onboard_terrain=True, setup_rtl_autoland=False, setup_sim_battery_check=False):
+                 onboard_terrain=True, setup_rtl_autoland=False, setup_sim_battery_check=False,
+                 battery_low_volt=BATTERY_LOW_VOLT, battery_critical_volt=BATTERY_CRITICAL_VOLT):
         self.reader = reader
         self.reply_timeout_s = reply_timeout_s
         self.max_age = timedelta(seconds=max_age_s)
@@ -205,6 +213,7 @@ class CommandExecutor:
         # setup_rtl_autoland: RTL_AUTOLAND=3; setup_battery: the battery failsafe (BATT_FS_*);
         # setup_sim_battery_check: a warning when SIM_BATT_CAP_AH / BATT_AMP_PERVLT were left by a drain.
         self._onboard_terrain = onboard_terrain
+        self._battery_volts = ((PARAM_BATT_LOW_VOLT, battery_low_volt), (PARAM_BATT_CRT_VOLT, battery_critical_volt))
         self._setups = [(label, steps) for enabled, label, steps in (
             (setup_terrain, "Terrain setup", self._terrain_setup),
             (setup_rtl_autoland, "RTL autoland setup", self._rtl_autoland_setup),
@@ -356,11 +365,15 @@ class CommandExecutor:
         return detail
 
     def _battery_setup(self, drone_id):
-        """BATT_FS_LOW_ACT to RTL and BATT_FS_CRT_ACT to Land, then BATT_LOW_MAH / BATT_CRT_MAH to the alarm
-        percentages of BATT_CAPACITY; each checked with its PARAM_VALUE, a missing one logged and skipped."""
+        """BATT_FS_LOW_ACT to RTL and BATT_FS_CRT_ACT to Land, BATT_LOW_VOLT / BATT_CRT_VOLT to the configured
+        voltages, then BATT_LOW_MAH / BATT_CRT_MAH to the alarm percentages of BATT_CAPACITY; each checked with
+        its PARAM_VALUE, a missing one logged and skipped. The voltages do not depend on BATT_CAPACITY, so
+        they are set even when it cannot be read."""
         parts = []
         for name, action in ((PARAM_BATT_FS_LOW_ACT, BATT_FS_ACTION_RTL), (PARAM_BATT_FS_CRT_ACT, BATT_FS_ACTION_LAND)):
             parts.append((yield from self._try_set_param(drone_id, name, action)))
+        for name, volts in self._battery_volts:
+            parts.append((yield from self._try_set_param(drone_id, name, volts)))
         capacity = yield from self._try_read_param(drone_id, PARAM_BATT_CAPACITY)
         if capacity is None or capacity <= 0:
             parts.append(f"{PARAM_BATT_CAPACITY} unknown, thresholds skipped")

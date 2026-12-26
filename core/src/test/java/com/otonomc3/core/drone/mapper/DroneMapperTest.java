@@ -35,7 +35,7 @@ class DroneMapperTest {
 				LinkStatus.ONLINE, state.message(), false);
 		DroneStateResponseDto.View view = new DroneStateResponseDto.View(FlightPhase.AIRBORNE, available,
 				"Görevde · Şafak Operasyonu", CommandType.LOITER, "Şafak Operasyonu", true,
-				new ReturnBatteryDto(18, ReturnEstimate.Level.WARNING, 4200, 6.5, true));
+				new ReturnBatteryDto(18, ReturnEstimate.Level.WARNING, 4200, 6.5, true, false));
 
 		DroneStateResponseDto dto = mapper.toDto(state, progress, view);
 

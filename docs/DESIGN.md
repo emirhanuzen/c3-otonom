@@ -137,7 +137,7 @@ Sol: ürün adı (büyük harf, 13 px / 700, geniş harf aralığı). Orta: sür
 ### Seçili İHA kartı
 - Genişlik en fazla 720 px; dar ekranda haritanın serbest kısmına sığacak kadar daralır.
 - Üst satır: İHA rengi şeridi, ad, mod rozeti, arm durumu (`ARMED` kritik rozet / `SAFE` nötr rozet), varsa operasyon adı (nötr metin).
-- Telemetri kutucukları (mono): İRTİFA, HIZ, YÖN, BATARYA (çubuk; %30 altı `--warn`, %15 altı `--crit`; havadayken aynı satırın sağında küçük `Dönüş: %18`, eve dönüp inmek için gereken batarya: normalde `--text-2`, bingo yaklaşınca `--warn-text`, bingoda `--crit-text`; ayrıntı tooltip'te), GPS (fix + uydu), BAĞLANTI (yaş). Kutucuk `--bg-2` zemin, 8 px köşe. Değer bayatsa kutucuk soluklaşır.
+- Telemetri kutucukları (mono): İRTİFA, HIZ, YÖN, BATARYA (çubuk; %30 altı `--warn`, %15 altı `--crit`; havadayken aynı satırın sağında küçük `Dönüş: %18`, eve dönüp inmek için gereken batarya: normalde `--text-2`, bingo yaklaşınca `--warn-text`, bingoda `--crit-text`; gereken kalanı açıkça aşınca yüzde yerine `EVE ULAŞAMAZ` (`--crit-text`, 600); ayrıntı tooltip'te), GPS (fix + uydu), BAĞLANTI (yaş). Kutucuk `--bg-2` zemin, 8 px köşe. Değer bayatsa kutucuk soluklaşır.
 - **Mini uçuş göstergeleri**: yön şeridi (pusula bandı) ve irtifa/hız sayısal kutuları. Yapay ufuk sade, iki tonlu (gök/yer mor-gri tonları), dekorsuz.
 - Görev ilerleme: `Şafak Operasyonu · 4/12` + 2 px ince çubuk (`--accent`).
 - Komut sırası: birincil eylem (bağlama göre HAVALAN ya da GÖREV) birincil buton; diğerleri hayalet buton.

@@ -83,11 +83,15 @@ def run():
     # When an aircraft is first heard: setup_terrain sets TERRAIN_ENABLE / TERRAIN_FOLLOW (1 with
     # onboard terrain, else 0); setup_rtl_autoland sets RTL_AUTOLAND=1 so the landing mission LAND
     # leaves behind does not block the next arming; setup_battery makes its battery failsafe
-    # return home (BATT_FS_*_ACT, BATT_*_MAH); setup_sim_battery_check warns when SIM_BATT_CAP_AH or
+    # return home (BATT_FS_*_ACT, BATT_*_VOLT, BATT_*_MAH); setup_sim_battery_check warns when SIM_BATT_CAP_AH or
     # BATT_AMP_PERVLT were left off by a FAULT_BATTERY_DRAIN (kept in the EEPROM across SITL restarts).
     log.info("Onboard terrain %s (ADAPTER_ONBOARD_TERRAIN)", "on" if config.onboard_terrain else "off")
     executor = CommandExecutor(reader, setup_terrain=True, setup_battery=True, setup_rtl_autoland=True,
-                               setup_sim_battery_check=True, onboard_terrain=config.onboard_terrain)
+                               setup_sim_battery_check=True, onboard_terrain=config.onboard_terrain,
+                               battery_low_volt=config.battery_low_volt,
+                               battery_critical_volt=config.battery_critical_volt)
+    log.info("Battery failsafe voltages %g V / %g V (ADAPTER_BATT_LOW_VOLT / ADAPTER_BATT_CRT_VOLT)",
+             config.battery_low_volt, config.battery_critical_volt)
     terrain = TerrainWatch(onboard_terrain=config.onboard_terrain)
     # COMMAND_ACK / PARAM_VALUE read by reader.poll() go straight to the waiting commands.
     reader.add_listener(executor.on_mavlink)

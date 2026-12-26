@@ -120,7 +120,7 @@ class BingoRuleTest {
 		BingoRule disabled = rule(new BingoProperties(false, true, defaults.defaultConsumptionPercentPerMin(),
 				defaults.minConsumptionPercentPerMin(), defaults.consumptionWindow(), defaults.minMeasurement(),
 				defaults.cruiseSpeedMs(), defaults.minGroundSpeedMs(), defaults.landingReservePercent(),
-				defaults.safetyMarginPercent(), defaults.warnFactor()));
+				defaults.safetyMarginPercent(), defaults.warnFactor(), defaults.unreachableMarginPercent()));
 
 		assertThat(disabled.evaluate(far(20).at(Telemetry.T0))).isEmpty();
 		assertThat(disabled.evaluate(far(18).at(Telemetry.T0.plusSeconds(20)))).isEmpty();

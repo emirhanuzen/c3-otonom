@@ -1653,28 +1653,68 @@ def test_battery_setup_sets_rtl_and_land_failsafes_and_thresholds_from_the_capac
     battery_executor.tick()
     battery_executor.on_mavlink(DRONE, param_value("BATT_FS_LOW_ACT", 1))
     battery_executor.on_mavlink(DRONE, param_value("BATT_FS_CRT_ACT", 2))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_LOW_VOLT", 10.5))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_CRT_VOLT", 10.0))
     assert sent_param_reads(reader) == ["BATT_CAPACITY"]
     battery_executor.on_mavlink(DRONE, param_value("BATT_CAPACITY", 3300))
     battery_executor.on_mavlink(DRONE, param_value("BATT_LOW_MAH", 990))
     battery_executor.on_mavlink(DRONE, param_value("BATT_CRT_MAH", 495))
 
     assert sent_param_sets(reader) == [("BATT_FS_LOW_ACT", 1.0), ("BATT_FS_CRT_ACT", 2.0),
+                                       ("BATT_LOW_VOLT", 10.5), ("BATT_CRT_VOLT", 10.0),
                                        ("BATT_LOW_MAH", 990.0), ("BATT_CRT_MAH", 495.0)]
     assert battery_executor.take_results() == []
-    assert ("Battery failsafe setup of drone 3: BATT_FS_LOW_ACT=1, BATT_FS_CRT_ACT=2, BATT_LOW_MAH=990, "
-            "BATT_CRT_MAH=495 (ACCEPTED)") in caplog.text
+    assert ("Battery failsafe setup of drone 3: BATT_FS_LOW_ACT=1, BATT_FS_CRT_ACT=2, BATT_LOW_VOLT=10.5, "
+            "BATT_CRT_VOLT=10, BATT_LOW_MAH=990, BATT_CRT_MAH=495 (ACCEPTED)") in caplog.text
     battery_executor.tick()
-    assert len(sent_param_sets(reader)) == 4                  # only once per aircraft
+    assert len(sent_param_sets(reader)) == 6                  # only once per aircraft
 
 
 def test_battery_setup_without_capacity_skips_the_thresholds_and_warns(battery_executor, reader, clock, caplog):
     battery_executor.tick()
     battery_executor.on_mavlink(DRONE, param_value("BATT_FS_LOW_ACT", 1))
     battery_executor.on_mavlink(DRONE, param_value("BATT_FS_CRT_ACT", 2))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_LOW_VOLT", 10.5))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_CRT_VOLT", 10.0))
     clock.advance(2)
     battery_executor.tick()                                   # BATT_CAPACITY never answered
-    assert sent_param_sets(reader) == [("BATT_FS_LOW_ACT", 1.0), ("BATT_FS_CRT_ACT", 2.0)]
+    # The voltage thresholds do not need the capacity: they are on even without the mAh ones.
+    assert sent_param_sets(reader) == [("BATT_FS_LOW_ACT", 1.0), ("BATT_FS_CRT_ACT", 2.0),
+                                       ("BATT_LOW_VOLT", 10.5), ("BATT_CRT_VOLT", 10.0)]
     assert "BATT_CAPACITY unknown, thresholds skipped (FAILED)" in caplog.text
+
+
+def test_battery_setup_uses_the_configured_voltages(reader, clock, caplog):
+    # A 4S pack: 14.0 V / 13.2 V. 13.2 comes back as the float32 13.199999809, which still counts as set.
+    caplog.set_level("INFO")
+    reader.fleet = {DRONE: object()}
+    four_cell = CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc,
+                                setup_battery=True, battery_low_volt=14.0, battery_critical_volt=13.2)
+    four_cell.tick()
+    four_cell.on_mavlink(DRONE, param_value("BATT_FS_LOW_ACT", 1))
+    four_cell.on_mavlink(DRONE, param_value("BATT_FS_CRT_ACT", 2))
+    four_cell.on_mavlink(DRONE, param_value("BATT_LOW_VOLT", 14.0))
+    four_cell.on_mavlink(DRONE, param_value("BATT_CRT_VOLT", 13.199999809265137))
+
+    assert sent_param_sets(reader)[2:] == [("BATT_LOW_VOLT", 14.0), ("BATT_CRT_VOLT", 13.2)]
+    assert sent_param_reads(reader) == ["BATT_CAPACITY"]     # the voltages were accepted, the setup goes on
+    four_cell.on_mavlink(DRONE, param_value("BATT_CAPACITY", 5000))
+    four_cell.on_mavlink(DRONE, param_value("BATT_LOW_MAH", 1500))
+    four_cell.on_mavlink(DRONE, param_value("BATT_CRT_MAH", 750))
+    assert "BATT_LOW_VOLT=14, BATT_CRT_VOLT=13.2, BATT_LOW_MAH=1500, BATT_CRT_MAH=750 (ACCEPTED)" in caplog.text
+
+
+def test_battery_setup_warns_about_a_voltage_that_does_not_take(battery_executor, reader, caplog):
+    battery_executor.tick()
+    battery_executor.on_mavlink(DRONE, param_value("BATT_FS_LOW_ACT", 1))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_FS_CRT_ACT", 2))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_LOW_VOLT", 0))
+    assert "parameter BATT_LOW_VOLT is 0, expected 10.5; skipped" in caplog.text
+    battery_executor.on_mavlink(DRONE, param_value("BATT_CRT_VOLT", 10.0))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_CAPACITY", 3300))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_LOW_MAH", 990))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_CRT_MAH", 495))
+    assert "BATT_LOW_VOLT skipped (is 0)" in caplog.text and "(FAILED)" in caplog.text
 
 
 def test_battery_setup_logs_a_parameter_that_does_not_take_the_value(battery_executor, reader, caplog):

@@ -30,6 +30,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param safetyMarginPercent             on top of everything, for wind and the estimate's error
  * @param warnFactor                      WARNING ("bingo yaklaşıyor") while the remaining battery is below the
  *                                        required times this; CRITICAL at or below the required
+ * @param unreachableMarginPercent        HOME_UNREACHABLE (HomeUnreachableRule) while the required battery is more
+ *                                        than the remaining plus this many percentage points: the drone cannot
+ *                                        make it home even with the estimate's error; no automatic action
  */
 @ConfigurationProperties("otonom.bingo")
 public record BingoProperties(
@@ -43,7 +46,8 @@ public record BingoProperties(
 		@DefaultValue("5") double minGroundSpeedMs,
 		@DefaultValue("5") double landingReservePercent,
 		@DefaultValue("5") double safetyMarginPercent,
-		@DefaultValue("1.3") double warnFactor) {
+		@DefaultValue("1.3") double warnFactor,
+		@DefaultValue("10") double unreachableMarginPercent) {
 
 	public BingoProperties {
 		if (!(defaultConsumptionPercentPerMin > 0) || !(minConsumptionPercentPerMin > 0)
@@ -54,6 +58,10 @@ public record BingoProperties(
 		if (landingReservePercent < 0 || safetyMarginPercent < 0) {
 			throw new IllegalArgumentException(
 					"otonom.bingo.landing-reserve-percent and safety-margin-percent must not be negative");
+		}
+		if (!(unreachableMarginPercent >= 0)) {
+			throw new IllegalArgumentException(
+					"otonom.bingo.unreachable-margin-percent must not be negative, was " + unreachableMarginPercent);
 		}
 		if (!(warnFactor >= 1)) {
 			throw new IllegalArgumentException("otonom.bingo.warn-factor must be at least 1, was " + warnFactor);
@@ -67,7 +75,8 @@ public record BingoProperties(
 
 	/** The defaults of application.properties, for tests. */
 	public static BingoProperties defaults() {
-		return new BingoProperties(true, true, 6, 1, Duration.ofSeconds(60), Duration.ofSeconds(20), 22, 5, 5, 5, 1.3);
+		return new BingoProperties(true, true, 6, 1, Duration.ofSeconds(60), Duration.ofSeconds(20), 22, 5, 5, 5, 1.3,
+				10);
 	}
 
 	/** The part of the required battery that does not depend on the distance. */
