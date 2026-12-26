@@ -107,6 +107,14 @@ def test_mission_upload_params_are_normalized():
                               "loop": True, "startSeq": 2}
 
 
+def test_landing_of_route_and_mission_upload_is_normalized():
+    landing = {"approach": [38.6017, 39.285, 60], "land": [38.6125, 39.285]}
+    for command_type in ("ROUTE", "MISSION_UPLOAD"):
+        command = parse_command(body(type=command_type, params={"waypoints": [[38.61, 39.28, 120]],
+                                                                "landing": landing}))
+        assert command.params["landing"] == {"approach": (38.6017, 39.285, 60.0), "land": (38.6125, 39.285)}
+
+
 def test_mission_upload_defaults_to_no_loop_from_item_1():
     command = parse_command(body(type="MISSION_UPLOAD", params={"waypoints": [[38.61, 39.28, 120]]}))
     assert command.params["loop"] is False

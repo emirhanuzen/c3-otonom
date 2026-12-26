@@ -123,6 +123,43 @@ class MissionProgressServiceTest {
 	}
 
 	@Test
+	void theLandingSequenceAfterTheLoopStopsTheProgressWhereTheDroneLeftIt() {
+		// 4 waypoints, looped: DO_JUMP at 5, the landing sequence 6..9 (the battery failsafe jumped there).
+		service.progress(message(DRONE, 3, 38.61, 39.2864));
+		MissionProgress landing = service.progress(message(DRONE, 6, 38.605, 39.30)).orElseThrow();
+		MissionProgress touchdown = service.progress(message(DRONE, 9, 38.60, 39.28)).orElseThrow();
+
+		assertThat(landing.phase()).isEqualTo(MissionProgress.Phase.STOPPED);
+		assertThat(landing.fraction()).isCloseTo(0.25, within(0.005));      // item 3 reached, no part of a leg
+		assertThat(landing.lap()).isEqualTo(1);
+		assertThat(landing.deviationM()).isNull();
+		assertThat(touchdown.fraction()).isEqualTo(landing.fraction());
+		// The landing's items are no laps: back on the mission, it is still lap 1.
+		assertThat(service.progress(message(DRONE, 4, 38.61, 39.2928)).orElseThrow().lap()).isEqualTo(1);
+	}
+
+	@Test
+	void theLandingSequenceAfterACompletedOpenMissionKeepsItCompleted() {
+		mission.setLoop(false);
+		service.progress(message(DRONE, 4, 38.60, 39.2928));                 // at the last waypoint
+
+		MissionProgress landing = service.progress(message(DRONE, 5, 38.60, 39.29)).orElseThrow();
+
+		assertThat(landing.phase()).isEqualTo(MissionProgress.Phase.COMPLETED);
+		assertThat(landing.fraction()).isEqualTo(1);
+	}
+
+	@Test
+	void theLandingSequenceRightAfterARestartUsesTheStoredItem() {
+		assignment.setLastSeq(3);
+
+		MissionProgress landing = service.progress(message(DRONE, 7, 38.605, 39.30)).orElseThrow();
+
+		assertThat(landing.phase()).isEqualTo(MissionProgress.Phase.STOPPED);
+		assertThat(landing.fraction()).isCloseTo(0.25, within(0.005));
+	}
+
+	@Test
 	void notOnBoardUsesTheLastReportedItemWithoutThePosition() {
 		when(droneMissions.isAssignedMissionOnBoard(DRONE)).thenReturn(false);
 		assignment.setLastSeq(3);

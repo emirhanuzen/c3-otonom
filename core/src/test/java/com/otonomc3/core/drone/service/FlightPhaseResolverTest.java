@@ -2,17 +2,31 @@ package com.otonomc3.core.drone.service;
 
 import static com.otonomc3.core.drone.service.Telemetry.drone;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import java.time.Instant;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import com.otonomc3.core.command.dto.CommandDto;
+import com.otonomc3.core.command.mapper.CommandParamsCodec;
+import com.otonomc3.core.command.persistence.CommandEntity;
+import com.otonomc3.core.command.persistence.CommandRepository;
 import com.otonomc3.core.command.service.CommandCompletedEvent;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
 class FlightPhaseResolverTest {
 
@@ -113,6 +127,94 @@ class FlightPhaseResolverTest {
 		assertThat(phase(drone().mode("AUTO").armed(true).altRel(50.0))).isEqualTo(FlightPhase.AIRBORNE);
 	}
 
+	// --- the landing sequence of ROUTE / MISSION_UPLOAD -------------------------------------
+
+	@Test
+	void theLandingSequenceOfAnOpenMissionIsLandingInAuto() {
+		// 3 waypoints, open: items 1..3, the landing sequence 4..7.
+		resolver.onCommandCompleted(event(CommandType.MISSION_UPLOAD, CommandStatus.ACCEPTED, upload(3, false, true)));
+
+		assertThat(phase(flying("AUTO", 3))).isEqualTo(FlightPhase.AIRBORNE);    // still on the mission
+		assertThat(phase(flying("AUTO", 4))).isEqualTo(FlightPhase.LANDING);     // DO_LAND_START
+		assertThat(phase(flying("AUTO", 7))).isEqualTo(FlightPhase.LANDING);     // NAV_LAND
+		// RTL (the low-battery failsafe, or the operator's go-around) is not a landing; RTL stays allowed.
+		assertThat(phase(flying("RTL", 5))).isEqualTo(FlightPhase.AIRBORNE);
+	}
+
+	@Test
+	void aLoopsDoJumpIsNotTheLandingSequence() {
+		// 3 waypoints, looped: DO_JUMP at 4, the landing sequence 5..8.
+		resolver.onCommandCompleted(event(CommandType.MISSION_UPLOAD, CommandStatus.ACCEPTED, upload(3, true, true)));
+
+		assertThat(phase(flying("AUTO", 4))).isEqualTo(FlightPhase.AIRBORNE);
+		assertThat(phase(flying("AUTO", 5))).isEqualTo(FlightPhase.LANDING);
+	}
+
+	@Test
+	void aRouteHasItsLandingSequenceAfterItsTarget() {
+		resolver.onCommandCompleted(event(CommandType.ROUTE, CommandStatus.ACCEPTED, upload(2, false, true)));
+
+		assertThat(phase(flying("AUTO", 2))).isEqualTo(FlightPhase.AIRBORNE);
+		assertThat(phase(flying("AUTO", 3))).isEqualTo(FlightPhase.LANDING);
+	}
+
+	@Test
+	void anUploadWithoutLandingSequenceOrATakeoffForgetsIt() {
+		resolver.onCommandCompleted(event(CommandType.MISSION_UPLOAD, CommandStatus.ACCEPTED, upload(3, false, true)));
+		resolver.onCommandCompleted(event(CommandType.MISSION_UPLOAD, CommandStatus.ACCEPTED, upload(3, false, false)));
+		assertThat(phase(flying("AUTO", 4))).isEqualTo(FlightPhase.AIRBORNE);
+
+		resolver.onCommandCompleted(event(CommandType.MISSION_UPLOAD, CommandStatus.ACCEPTED, upload(3, false, true)));
+		resolver.onCommandCompleted(event(CommandType.TAKEOFF, CommandStatus.ACCEPTED));    // clears the mission
+		assertThat(phase(flying("AUTO", 4))).isEqualTo(FlightPhase.AIRBORNE);
+	}
+
+	@Test
+	void gotoRtlAndLoiterKeepTheMissionOnBoard() {
+		resolver.onCommandCompleted(event(CommandType.MISSION_UPLOAD, CommandStatus.ACCEPTED, upload(3, false, true)));
+		resolver.onCommandCompleted(event(CommandType.GOTO, CommandStatus.ACCEPTED));
+		resolver.onCommandCompleted(event(CommandType.RTL, CommandStatus.ACCEPTED));
+		resolver.onCommandCompleted(event(CommandType.LOITER, CommandStatus.ACCEPTED));
+
+		// The battery failsafe jumps to the landing sequence from there.
+		assertThat(phase(flying("AUTO", 5))).isEqualTo(FlightPhase.LANDING);
+	}
+
+	@Test
+	void afterARestartTheMissionOnBoardIsReadBackOnce() {
+		CommandRepository commands = mock(CommandRepository.class);
+		CommandEntity route = new CommandEntity();
+		route.setType(CommandType.ROUTE);
+		route.setStatus(CommandStatus.ACCEPTED);
+		route.setParams("{\"waypoints\": [[38.61, 39.28, 120], [38.62, 39.29, 120]], "
+				+ "\"landing\": {\"approach\": [38.59, 39.3, 60], \"land\": [38.6, 39.3]}}");
+		when(commands.findFirstByDroneIdAndTypeInOrderByIssuedAtDescIdDesc(eq(1), any()))
+				.thenReturn(Optional.of(route));
+		FlightPhaseResolver restarted = new FlightPhaseResolver(commands,
+				new CommandParamsCodec(JsonMapper.builder().build()));
+
+		assertThat(restarted.resolve(flying("AUTO", 3).state())).isEqualTo(FlightPhase.LANDING);
+		assertThat(restarted.resolve(flying("AUTO", 2).state())).isEqualTo(FlightPhase.AIRBORNE);
+		verify(commands, times(1)).findFirstByDroneIdAndTypeInOrderByIssuedAtDescIdDesc(eq(1), any());
+	}
+
+	@Test
+	void afterARestartAnAcceptedLandIsLandingAgainButARejectedUploadIsNothing() {
+		CommandRepository commands = mock(CommandRepository.class);
+		CommandEntity land = new CommandEntity();
+		land.setType(CommandType.LAND);
+		land.setStatus(CommandStatus.ACCEPTED);
+		land.setParams("{}");
+		when(commands.findFirstByDroneIdAndTypeInOrderByIssuedAtDescIdDesc(eq(1), any())).thenReturn(Optional.of(land));
+		FlightPhaseResolver restarted = new FlightPhaseResolver(commands,
+				new CommandParamsCodec(JsonMapper.builder().build()));
+		assertThat(restarted.resolve(flying("AUTO", 2).state())).isEqualTo(FlightPhase.LANDING);
+
+		land.setStatus(CommandStatus.REJECTED);
+		FlightPhaseResolver another = new FlightPhaseResolver(commands, new CommandParamsCodec(JsonMapper.builder().build()));
+		assertThat(another.resolve(flying("AUTO", 2).state())).isEqualTo(FlightPhase.AIRBORNE);
+	}
+
 	@Test
 	void unknownArmedStateOrNoHeightAndSpeedIsUnknown() {
 		assertThat(phase(drone().mode(null).altRel(100.0))).isEqualTo(FlightPhase.UNKNOWN);
@@ -125,8 +227,27 @@ class FlightPhaseResolverTest {
 	}
 
 	private static CommandCompletedEvent event(CommandType type, CommandStatus status) {
-		return new CommandCompletedEvent(new CommandDto(UUID.randomUUID(), 1, type, Map.of(), status, null,
+		return event(type, status, Map.of());
+	}
+
+	private static CommandCompletedEvent event(CommandType type, CommandStatus status, Map<String, Object> params) {
+		return new CommandCompletedEvent(new CommandDto(UUID.randomUUID(), 1, type, params, status, null,
 				Telemetry.T0, Instant.EPOCH, null, null));
+	}
+
+	private static Telemetry flying(String mode, int missionSeq) {
+		return drone().mode(mode).armed(true).altRel(80.0).groundSpeed(20.0).missionSeq(missionSeq);
+	}
+
+	/** The params of a ROUTE / MISSION_UPLOAD of n waypoints, with or without the core's landing sequence. */
+	private static Map<String, Object> upload(int n, boolean loop, boolean landing) {
+		Map<String, Object> params = new HashMap<>();
+		params.put("waypoints", Collections.nCopies(n, List.of(38.61, 39.28, 120.0)));
+		params.put("loop", loop);
+		if (landing) {
+			params.put("landing", Map.of("approach", List.of(38.59, 39.3, 60.0), "land", List.of(38.6, 39.3)));
+		}
+		return params;
 	}
 
 }

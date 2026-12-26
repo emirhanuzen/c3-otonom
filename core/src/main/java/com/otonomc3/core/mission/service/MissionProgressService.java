@@ -38,7 +38,8 @@ import org.springframework.stereotype.Service;
  * <p>The phase ({@link MissionProgress.Phase}): APPROACH while the drone flies to the first waypoint,
  * ACTIVE on the legs, COMPLETED once an open mission's last waypoint is reached (remembered in memory for
  * the assignment, like the laps, so a later RTL or landing does not undo it), STOPPED when the mission is
- * not flown before it was completed: it is not on board any more, or the drone's known mode is not AUTO.
+ * not flown before it was completed: it is not on board any more, the drone's known mode is not AUTO, or it
+ * flies the landing sequence after the mission (LandingQueue; its items never count as progress).
  */
 @Slf4j
 @Service
@@ -98,6 +99,9 @@ public class MissionProgressService {
 			return Optional.of(last.withPhase(belongs && known.completed() ? Phase.COMPLETED : Phase.STOPPED));
 		}
 		Integer seq = message.status() == null ? null : message.status().missionSeq();
+		if (seq != null && seq > MissionProgress.lastItem(plan.waypoints().size(), plan.loop())) {
+			return landingSequence(message.droneId(), plan);
+		}
 		Laps known = countLaps(message.droneId(), plan, seq);
 		TelemetryMessageDto.Position position = message.position();
 		MissionProgress progress = MissionProgress.of(plan.waypoints(), plan.loop(), seq,
@@ -119,6 +123,23 @@ public class MissionProgressService {
 			return Optional.of(progress.withPhase(Phase.STOPPED));
 		}
 		return Optional.of(progress);
+	}
+
+	/**
+	 * The drone flies an item after the mission: the landing sequence the battery failsafe jumped to. The mission
+	 * is not flown any more; its progress stays where the drone left it (the last mission item seen in this run,
+	 * else last_seq), without the part of a leg, and its laps are not counted on.
+	 */
+	private Optional<MissionProgress> landingSequence(int droneId, Plan plan) {
+		Laps known = laps.get(droneId);
+		boolean belongs = known != null && known.belongsTo(plan);
+		Integer lastSeq = belongs && known.lastSeq() != null ? known.lastSeq() : plan.lastSeq();
+		MissionProgress last = MissionProgress.of(plan.waypoints(), plan.loop(), lastSeq, null, null,
+				belongs ? known.wraps() : 0);
+		if (last == null) {
+			return Optional.empty();
+		}
+		return Optional.of(last.withPhase(belongs && known.completed() ? Phase.COMPLETED : Phase.STOPPED));
 	}
 
 	/** Adds a lap when the item goes from the last waypoint (or beyond) back to the first. */

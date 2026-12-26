@@ -61,8 +61,30 @@ public class LandingService {
 		return plan;
 	}
 
-	/** The landing at the autopilot's home, or at the first position on the ground. */
-	private Optional<LandingPlan> home(DroneLiveState state) {
+	/**
+	 * The landing sequence appended to a ROUTE or MISSION_UPLOAD ({@link LandingQueue}): a landing at the home
+	 * like {@link #plan}, but flown from above the home, wherever the battery failsafe starts it. So only the
+	 * leg between the home and the approach point is checked against the zones (it is flown both ways); the
+	 * way home from the drone is the same as an RTL's and cannot be known in advance.
+	 *
+	 * @return empty when the home is unknown
+	 * @throws LandingBlockedException (LANDING_BLOCKED) when that leg crosses a zone
+	 */
+	public Optional<LandingPlan> planQueue(DroneLiveState state) {
+		Optional<LandingPlan> plan = home(state);
+		if (plan.isEmpty()) {
+			return plan;
+		}
+		LegCheck landing = check(plan.get().approachLat(), plan.get().approachLon(), plan.get().homeLat(),
+				plan.get().homeLon());
+		if (landing.blocked()) {
+			throw new LandingBlockedException(LandingBlockedException.Reason.LANDING_BLOCKED, landing.crossedZones());
+		}
+		return plan;
+	}
+
+	/** The landing at the autopilot's home, or at the first position on the ground; empty when neither is known. */
+	public Optional<LandingPlan> home(DroneLiveState state) {
 		TelemetryMessageDto.Home home = state.message().home();
 		// ArduPilot reports 0, 0 before it has a home.
 		if (home != null && isLatLon(home.lat(), home.lon()) && !(home.lat() == 0 && home.lon() == 0)) {

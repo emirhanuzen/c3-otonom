@@ -1,18 +1,24 @@
 package com.otonomc3.core.config;
 
-import java.time.Duration;
-
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 /**
  * Safety actions the core takes by itself, under {@code otonom.safety.*}.
  *
- * @param autoRtlOnCriticalBattery send RTL when a drone in the air gets a CRITICAL low-battery alarm
- * @param autoRtlCooldown          no automatic RTL when an RTL or LAND went to the drone within this time
+ * @param autoLandOnCriticalBattery send LAND once when a drone in the air with a CRITICAL low-battery alarm is
+ *                                  (or comes) within autoLandRadiusM of its home (CriticalBatteryLanding)
+ * @param autoLandRadiusM           how near the home (m) the automatic LAND is sent
  */
 @ConfigurationProperties("otonom.safety")
 public record SafetyProperties(
-		@DefaultValue("true") boolean autoRtlOnCriticalBattery,
-		@DefaultValue("30s") Duration autoRtlCooldown) {
+		@DefaultValue("true") boolean autoLandOnCriticalBattery,
+		@DefaultValue("300") double autoLandRadiusM) {
+
+	public SafetyProperties {
+		if (!(autoLandRadiusM > 0)) {
+			throw new IllegalArgumentException("otonom.safety.auto-land-radius-m must be positive");
+		}
+	}
+
 }

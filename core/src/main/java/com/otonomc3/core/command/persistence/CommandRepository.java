@@ -33,6 +33,10 @@ public interface CommandRepository extends JpaRepository<CommandEntity, UUID> {
 	boolean existsByDroneIdAndTypeInAndIssuedAtGreaterThanEqual(Integer droneId, Collection<CommandType> types,
 			Instant since);
 
+	/** Whether the drone was sent this type with a note starting with notePrefix at or after the given time. */
+	boolean existsByDroneIdAndTypeAndNoteStartingWithAndIssuedAtGreaterThanEqual(Integer droneId, CommandType type,
+			String notePrefix, Instant since);
+
 	@Query("SELECT c.id FROM CommandEntity c WHERE c.status = :status AND c.issuedAt < :issuedBefore")
 	List<UUID> findIdsByStatusIssuedBefore(@Param("status") CommandStatus status,
 			@Param("issuedBefore") Instant issuedBefore);

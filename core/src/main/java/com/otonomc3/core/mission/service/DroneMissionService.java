@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
@@ -20,6 +21,7 @@ import com.otonomc3.core.command.persistence.CommandEntity;
 import com.otonomc3.core.command.persistence.CommandRepository;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
+import com.otonomc3.core.landing.service.LandingQueue;
 import com.otonomc3.core.mission.dto.MissionValidationDto;
 import com.otonomc3.core.mission.dto.MissionWaypointDto;
 import com.otonomc3.core.mission.persistence.DroneMissionEntity;
@@ -34,13 +36,16 @@ import org.springframework.stereotype.Service;
  * Follows the mission assigned to each drone (table drone_mission).
  *
  * <p>The assigned mission counts as the one on board while the drone's newest mission-changing
- * command (MISSION_UPLOAD, ROUTE or GOTO) is a MISSION_UPLOAD that is PENDING or ACCEPTED: a ROUTE
- * replaces the mission on the aircraft, a GOTO leaves it for a detour (which the core may send
- * as a ROUTE), and a MISSION_UPLOAD that did not succeed may have left anything on board.
+ * command (MISSION_UPLOAD, ROUTE, GOTO or TAKEOFF) is a MISSION_UPLOAD that is PENDING or ACCEPTED: a
+ * ROUTE replaces the mission on the aircraft, a GOTO leaves it for a detour (which the core may send
+ * as a ROUTE), a TAKEOFF clears a mission with a landing sequence (every MISSION_UPLOAD of the core has
+ * one, LandingQueue; the edge adapter clears it before the take-off), and a MISSION_UPLOAD that did not
+ * succeed may have left anything on board.
  *
  * <p>While it is on board and the drone flies in AUTO, the MISSION_CURRENT.seq of its telemetry
- * (status.missionSeq) is stored as last_seq, written only when it changed. RESUME_MISSION uses it
- * to upload the assigned mission again from there when it is not on board.
+ * (status.missionSeq) is stored as last_seq, written only when it changed; an item of the landing
+ * sequence after the mission is not stored. RESUME_MISSION uses it to upload the assigned mission
+ * again from there when it is not on board.
  */
 @Slf4j
 @Service
@@ -48,7 +53,7 @@ public class DroneMissionService {
 
 	/** The commands that change what the drone flies in AUTO. */
 	static final Set<CommandType> MISSION_COMMANDS = EnumSet.of(CommandType.MISSION_UPLOAD, CommandType.ROUTE,
-			CommandType.GOTO);
+			CommandType.GOTO, CommandType.TAKEOFF);
 	/** A MISSION_UPLOAD in one of these states may have put the mission on board. */
 	static final Set<CommandStatus> UPLOAD_ON_BOARD = EnumSet.of(CommandStatus.PENDING, CommandStatus.ACCEPTED);
 	static final String AUTO_MODE = "AUTO";
@@ -156,10 +161,14 @@ public class DroneMissionService {
 
 	/** True when the drone's newest mission-changing command is a MISSION_UPLOAD that is PENDING or ACCEPTED. */
 	boolean isAssignedMissionOnBoard(int droneId) {
-		Optional<CommandEntity> latest = commandRepository.findFirstByDroneIdAndTypeInOrderByIssuedAtDescIdDesc(droneId,
-				MISSION_COMMANDS);
-		return latest.isPresent() && latest.get().getType() == CommandType.MISSION_UPLOAD
-				&& UPLOAD_ON_BOARD.contains(latest.get().getStatus());
+		return onBoardUpload(droneId).isPresent();
+	}
+
+	/** The drone's newest mission-changing command when it is a MISSION_UPLOAD that is PENDING or ACCEPTED. */
+	private Optional<CommandEntity> onBoardUpload(int droneId) {
+		return commandRepository.findFirstByDroneIdAndTypeInOrderByIssuedAtDescIdDesc(droneId, MISSION_COMMANDS)
+				.filter(latest -> latest.getType() == CommandType.MISSION_UPLOAD
+						&& UPLOAD_ON_BOARD.contains(latest.getStatus()));
 	}
 
 	/**
@@ -192,7 +201,17 @@ public class DroneMissionService {
 			return;
 		}
 		seenSeq.put(droneId, seq);
-		if (isAssignedMissionOnBoard(droneId) && repository.updateLastSeq(droneId, seq) > 0) {
+		Optional<CommandEntity> upload = onBoardUpload(droneId);
+		if (upload.isEmpty()) {
+			return;
+		}
+		OptionalInt landing = LandingQueue.startSeq(CommandType.MISSION_UPLOAD, codec.readParams(upload.get().getParams()));
+		if (landing.isPresent() && seq >= landing.getAsInt()) {
+			// The landing sequence (the battery failsafe's): not an item to resume the mission from.
+			log.info("Drone {} flies the landing sequence of its assigned mission (item {})", droneId, seq);
+			return;
+		}
+		if (repository.updateLastSeq(droneId, seq) > 0) {
 			log.debug("Drone {} is at item {} of its assigned mission", droneId, seq);
 		}
 	}

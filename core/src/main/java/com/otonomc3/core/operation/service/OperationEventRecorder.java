@@ -47,7 +47,7 @@ import org.springframework.transaction.event.TransactionalEventListener;
 @Component
 public class OperationEventRecorder {
 
-	/** Before the listeners that react to an event (CriticalBatteryRtl), so the cause is logged first. */
+	/** Before the listeners that react to an event (CriticalBatteryLanding), so the cause is logged first. */
 	private static final int FIRST = 0;
 
 	private final OperationEventService events;

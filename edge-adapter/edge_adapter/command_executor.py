@@ -66,23 +66,27 @@ PARAM_L1_PERIOD = "NAVL1_PERIOD"             # seconds: L1 controller period, sm
 # both 1 with onboard_terrain, both 0 without (see Config.onboard_terrain).
 PARAM_TERRAIN_ENABLE = "TERRAIN_ENABLE"
 PARAM_TERRAIN_FOLLOW = "TERRAIN_FOLLOW"
-# RTL with a landing sequence, set once per aircraft (setup_rtl_autoland). LAND leaves a mission with
-# a DO_LAND_START on the aircraft, and ArduPlane refuses to arm with one while RTL_AUTOLAND is 0
-# ("PreArm: DO_LAND_START set and RTL_AUTOLAND disabled"), so the next TAKEOFF would fail.
-# 1 = fly home first, then the landing sequence of the mission's DO_LAND_START; a mission without
-# a DO_LAND_START (ROUTE, MISSION_UPLOAD) keeps the plain RTL: circle above home.
+# RTL_AUTOLAND, set once per aircraft (setup_rtl_autoland). LAND, ROUTE and MISSION_UPLOAD (with the
+# core's landing param) leave a mission with a DO_LAND_START on the aircraft, and ArduPlane refuses to
+# arm with one while RTL_AUTOLAND is 0 ("PreArm: DO_LAND_START set and RTL_AUTOLAND disabled",
+# AP_Arming_Plane::mission_checks). 3 (OnlyForGoAround) passes that check without changing RTL: an
+# RTL circles above home and never flies the landing sequence by itself (mode_rtl.cpp only looks at
+# 1, 2 and 4). The landing sequence is reached by the battery failsafe instead (BATT_FS_CRT_ACT=2).
 PARAM_RTL_AUTOLAND = "RTL_AUTOLAND"
-RTL_AUTOLAND_HOME_THEN_LAND = 1
-# Battery failsafe, set once per aircraft when the adapter first hears it (setup_battery):
-# both the low and the critical failsafe return home (ArduPlane BATT_FS_*_ACT 1 = RTL). ArduPilot
-# has no percentage thresholds, so the remaining-capacity ones (mAh) are set from BATT_CAPACITY to
-# the core's alarm levels (otonom.alarm.battery-warning-percent / -critical-percent).
+RTL_AUTOLAND_GO_AROUND_ONLY = 3
+# Battery failsafe, set once per aircraft when the adapter first hears it (setup_battery): the low one
+# returns home (BATT_FS_LOW_ACT 1 = RTL), the critical one lands (BATT_FS_CRT_ACT 2 = Land: ArduPlane's
+# handle_battery_failsafe jumps to the nearest DO_LAND_START, i.e. the landing sequence appended to every
+# ROUTE / MISSION_UPLOAD, which flies home first; without one it falls back to RTL). ArduPilot has no
+# percentage thresholds, so the remaining-capacity ones (mAh) are set from BATT_CAPACITY to the core's
+# alarm levels (otonom.alarm.battery-warning-percent / -critical-percent).
 PARAM_BATT_FS_LOW_ACT = "BATT_FS_LOW_ACT"
 PARAM_BATT_FS_CRT_ACT = "BATT_FS_CRT_ACT"
 PARAM_BATT_CAPACITY = "BATT_CAPACITY"          # mAh
 PARAM_BATT_LOW_MAH = "BATT_LOW_MAH"
 PARAM_BATT_CRT_MAH = "BATT_CRT_MAH"
 BATT_FS_ACTION_RTL = 1
+BATT_FS_ACTION_LAND = 2
 BATTERY_LOW_PERCENT = 30
 BATTERY_CRITICAL_PERCENT = 15
 # A parameter the firmware may not have: without a PARAM_VALUE within this it is skipped.
@@ -109,6 +113,10 @@ PARAM_RTL_ALTITUDE = "ALT_HOLD_RTL"          # centimetres
 # a firmware has one or the other, so the adapter asks which one exists.
 PARAM_GPS_ENABLE = "SIM_GPS1_ENABLE"
 PARAM_GPS_DISABLE = "SIM_GPS_DISABLE"
+
+# The landing sequence of ROUTE / MISSION_UPLOAD flies over home at the RTL altitude (ALT_HOLD_RTL,
+# read before each such upload); this when it cannot be read or is negative (-1 = keep the altitude).
+DEFAULT_LANDING_HOME_ALT_M = 100
 
 BATTERY_DRAIN_CAPACITY_AH = 0.3
 BATTERY_NORMAL_CAPACITY_AH = 10
@@ -179,7 +187,7 @@ class CommandExecutor:
         self._prearm = defaultdict(lambda: deque(maxlen=PREARM_MEMORY))  # drone_id -> (monotonic, text)
         # Adapter tasks run once on every aircraft when it is first heard, in this order:
         # setup_terrain: TERRAIN_ENABLE and TERRAIN_FOLLOW (1 with onboard_terrain, else 0);
-        # setup_rtl_autoland: RTL_AUTOLAND=1; setup_battery: the battery failsafe (BATT_FS_*).
+        # setup_rtl_autoland: RTL_AUTOLAND=3; setup_battery: the battery failsafe (BATT_FS_*).
         self._onboard_terrain = onboard_terrain
         self._setups = [(label, steps) for enabled, label, steps in (
             (setup_terrain, "Terrain setup", self._terrain_setup),
@@ -322,19 +330,20 @@ class CommandExecutor:
         return detail
 
     def _rtl_autoland_setup(self, drone_id):
-        """RTL_AUTOLAND=1 checked with its PARAM_VALUE; a missing or refused one is logged as a warning."""
-        detail = yield from self._try_set_param(drone_id, PARAM_RTL_AUTOLAND, RTL_AUTOLAND_HOME_THEN_LAND)
+        """RTL_AUTOLAND=3 checked with its PARAM_VALUE; a missing or refused one is logged as a warning."""
+        detail = yield from self._try_set_param(drone_id, PARAM_RTL_AUTOLAND, RTL_AUTOLAND_GO_AROUND_ONLY)
         if "skipped" in detail:
-            # The landing mission LAND leaves behind would keep the aircraft from arming.
-            raise _Outcome(CommandStatus.FAILED, f"{detail}; a TAKEOFF after a LAND may be refused")
+            # A mission with a DO_LAND_START (LAND, or a ROUTE / MISSION_UPLOAD with its landing sequence)
+            # would keep the aircraft from arming while RTL_AUTOLAND is 0.
+            raise _Outcome(CommandStatus.FAILED, f"{detail}; a TAKEOFF may be refused")
         return detail
 
     def _battery_setup(self, drone_id):
-        """BATT_FS_LOW_ACT and BATT_FS_CRT_ACT to RTL, then BATT_LOW_MAH / BATT_CRT_MAH to the alarm
+        """BATT_FS_LOW_ACT to RTL and BATT_FS_CRT_ACT to Land, then BATT_LOW_MAH / BATT_CRT_MAH to the alarm
         percentages of BATT_CAPACITY; each checked with its PARAM_VALUE, a missing one logged and skipped."""
         parts = []
-        for name in (PARAM_BATT_FS_LOW_ACT, PARAM_BATT_FS_CRT_ACT):
-            parts.append((yield from self._try_set_param(drone_id, name, BATT_FS_ACTION_RTL)))
+        for name, action in ((PARAM_BATT_FS_LOW_ACT, BATT_FS_ACTION_RTL), (PARAM_BATT_FS_CRT_ACT, BATT_FS_ACTION_LAND)):
+            parts.append((yield from self._try_set_param(drone_id, name, action)))
         capacity = yield from self._try_read_param(drone_id, PARAM_BATT_CAPACITY)
         if capacity is None or capacity <= 0:
             parts.append(f"{PARAM_BATT_CAPACITY} unknown, thresholds skipped")
@@ -374,7 +383,8 @@ class CommandExecutor:
                                                 params.get("altFrame", "RELATIVE")))
         if kind is CommandType.ROUTE:
             navigation = yield from self._navigation_params(drone_id, params)
-            route = yield from self._route(drone_id, params["waypoints"], params.get("altFrame", "RELATIVE"))
+            route = yield from self._route(drone_id, params["waypoints"], params.get("altFrame", "RELATIVE"),
+                                           params.get("landing"))
             return f"{navigation}{route}"
         if kind is CommandType.LAND:
             return (yield from self._land(drone_id, params["approach"], params["land"],
@@ -382,7 +392,8 @@ class CommandExecutor:
         if kind is CommandType.MISSION_UPLOAD:
             navigation = yield from self._navigation_params(drone_id, params)
             mission = yield from self._mission_upload(drone_id, params["waypoints"], params["loop"],
-                                                      params["startSeq"], params.get("altFrame", "RELATIVE"))
+                                                      params["startSeq"], params.get("altFrame", "RELATIVE"),
+                                                      params.get("landing"))
             return f"{navigation}{mission}"
         if kind is CommandType.TAKEOFF:
             return (yield from self._takeoff(drone_id, params["alt"]))
@@ -457,8 +468,10 @@ class CommandExecutor:
         """Clear the mission on board when it would get in the way; the kind cleared, or None.
 
         - landing: it contains a DO_LAND_START. A LAND leaves [home, DO_LAND_START, approach, NAV_LAND]
-          on the aircraft. Kept after the next take-off, an RTL would land at home (RTL_AUTOLAND=1)
-          and a RESUME_MISSION would fly that landing again.
+          on the aircraft, and so does every ROUTE / MISSION_UPLOAD with the core's landing sequence.
+          Kept after the next take-off, a RESUME_MISSION would fly that landing (or that old mission)
+          again, and the battery failsafe would land with an approach planned for the earlier flight.
+          The core counts every TAKEOFF as taking the mission off board (DroneMissionService).
         - terrain (only without onboard terrain): an item is in a terrain frame, e.g. a mission of an
           earlier run with onboard terrain. ArduPlane needs the terrain database for it, and with
           TERRAIN_ENABLE=0 it refuses to arm ("PreArm: terrain disabled"). With onboard terrain such a
@@ -617,28 +630,31 @@ class CommandExecutor:
             return None
         return reply.param_value
 
-    def _route(self, drone_id, waypoints, alt_frame="RELATIVE"):
+    def _route(self, drone_id, waypoints, alt_frame="RELATIVE", landing=None):
         """Upload the route as the mission, make item 1 current, then switch to AUTO.
 
         Item 0 is ArduPilot's home slot; it gets the aircraft's current position as a
         placeholder (the autopilot keeps its own home). Items 1..n-1 are NAV_WAYPOINTs and the
         target is a NAV_LOITER_UNLIM, so the plane circles there instead of ending the mission.
+        With landing, the landing sequence follows from item n+1 (_landing_sequence).
         The upload replaces the mission that was on the aircraft.
         """
         frame = ALT_FRAMES[alt_frame]
         items = [self._home_placeholder(drone_id, waypoints[0])]
         items += [_nav_item(mavlink.MAV_CMD_NAV_WAYPOINT, point, frame) for point in waypoints[:-1]]
         items.append(_nav_item(mavlink.MAV_CMD_NAV_LOITER_UNLIM, waypoints[-1], frame))
+        queue = yield from self._landing_sequence(drone_id, items, landing, frame)
         mode = yield from self._fly_mission(drone_id, items, 1)
-        return (f"route of {len(waypoints)} waypoint(s) uploaded as the mission{_frame_text(alt_frame)}, "
+        return (f"route of {len(waypoints)} waypoint(s) uploaded as the mission{_frame_text(alt_frame)}{queue}, "
                 f"item 1 current, {mode}")
 
-    def _mission_upload(self, drone_id, waypoints, loop, start_seq, alt_frame="RELATIVE"):
+    def _mission_upload(self, drone_id, waypoints, loop, start_seq, alt_frame="RELATIVE", landing=None):
         """Upload a planned mission, make item start_seq current, then switch to AUTO.
 
         Items: 0 the home placeholder (as for ROUTE), 1..n the waypoints. A loop's waypoints are
         all NAV_WAYPOINTs followed by DO_JUMP(1, -1), which sends the plane back to item 1 for ever;
-        otherwise the last waypoint is a NAV_LOITER_UNLIM, so the plane circles there.
+        otherwise the last waypoint is a NAV_LOITER_UNLIM, so the plane circles there. With landing,
+        the landing sequence follows (from item n+1, or n+2 after a loop's DO_JUMP).
         """
         frame = ALT_FRAMES[alt_frame]
         items = [self._home_placeholder(drone_id, waypoints[0])]
@@ -649,10 +665,41 @@ class CommandExecutor:
         else:
             items += [_nav_item(mavlink.MAV_CMD_NAV_WAYPOINT, point, frame) for point in waypoints[:-1]]
             items.append(_nav_item(mavlink.MAV_CMD_NAV_LOITER_UNLIM, waypoints[-1], frame))
+        queue = yield from self._landing_sequence(drone_id, items, landing, frame)
         mode = yield from self._fly_mission(drone_id, items, start_seq)
         kind = "looped mission" if loop else "mission"
-        return (f"{kind} of {len(waypoints)} waypoint(s) uploaded{_frame_text(alt_frame)}, item {start_seq} current, "
-                f"{mode}")
+        return (f"{kind} of {len(waypoints)} waypoint(s) uploaded{_frame_text(alt_frame)}{queue}, "
+                f"item {start_seq} current, {mode}")
+
+    def _landing_sequence(self, drone_id, items, landing, frame):
+        """Append the landing sequence to items (in place); the detail's note on it, "" without landing.
+
+        [DO_LAND_START, NAV_WAYPOINT above home at the RTL altitude, NAV_WAYPOINT approach, NAV_LAND at home].
+        It comes after the NAV_LOITER_UNLIM or the endless DO_JUMP, so the mission never flies into it.
+        The battery failsafe with action Land (BATT_FS_CRT_ACT=2) jumps to the DO_LAND_START
+        (AP_Mission::jump_to_landing_sequence) and AUTO goes on with the next item: home first, wherever
+        the plane was, then the approach and the landing; this works without the core and without a link.
+        The home waypoint is relative to home; the approach takes the command's altFrame, like LAND.
+        """
+        if landing is None:
+            return ""
+        land_lat, land_lon = landing["land"]
+        home_alt = yield from self._landing_home_alt(drone_id)
+        start = len(items)
+        items += [
+            (mavlink.MAV_CMD_DO_LAND_START, mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT, 0, 0, land_lat, land_lon, 0),
+            _nav_item(mavlink.MAV_CMD_NAV_WAYPOINT, (land_lat, land_lon, home_alt)),
+            _nav_item(mavlink.MAV_CMD_NAV_WAYPOINT, landing["approach"], frame),
+            (mavlink.MAV_CMD_NAV_LAND, mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT, 0, 0, land_lat, land_lon, 0),
+        ]
+        return f", landing sequence at items {start}-{len(items) - 1} (home at {home_alt:g} m)"
+
+    def _landing_home_alt(self, drone_id):
+        """The RTL altitude in metres: ALT_HOLD_RTL (cm), or DEFAULT_LANDING_HOME_ALT_M when unknown or negative."""
+        centimetres = yield from self._try_read_param(drone_id, PARAM_RTL_ALTITUDE)
+        if centimetres is None or centimetres < 0:
+            return DEFAULT_LANDING_HOME_ALT_M
+        return round(centimetres / 100, 1)
 
     def _land(self, drone_id, approach, land, alt_frame="RELATIVE"):
         """Upload a landing: [home, DO_LAND_START, approach waypoint, NAV_LAND], start at DO_LAND_START, AUTO.

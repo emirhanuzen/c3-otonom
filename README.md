@@ -59,7 +59,7 @@ Mimari kararlar `docs/adr/`, mesaj sözleşmeleri `docs/contracts/`, arayüz tas
 ### Kural motoru ve alarmlar
 - Bağlantı kaybı, düşük batarya, GPS bozulması, alçak irtifa, araziye yakınlık, yasak bölge ihlali ve yaklaşma (30 sn tahmin), otopilot bölge koruması, rotadan sapma.
 - ISA-18.2'ye uygun alarm yönetimi: onay ile kapanma ayrı; bağlantı yokken alarmlar dondurulur.
-- Kritik bataryada havadaki İHA otomatik olarak eve döndürülür.
+- Kritik bataryada havadaki İHA evde iner: her rota ve görevin sonunda bir iniş dizisi vardır ve otopilotun batarya koruması oraya atlar (bağlantı kopsa da çalışır). Core yedek olarak, ev yakınındaki ve henüz inmeyen İHA'ya bir kez iniş komutu gönderir.
 
 ### Komuta ve kontrol
 - Web arayüzünden havalan, bekle, noktaya git, göreve devam, eve dön, iniş, motoru kapat.

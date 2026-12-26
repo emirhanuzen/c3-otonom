@@ -76,7 +76,7 @@ PLANNED ──start──▶ ACTIVE ──pause──▶ PAUSED
 | complete | Varsayılan: hiçbir şey (bkz. karar 2) | `{"returnHome": true}` ile süren başlatma iptal edilir ve havadaki her İHA'ya RTL gider. |
 | abort | Önce süren görev başlatması iptal edilir, sonra havadaki her İHA'ya RTL | Başlatmanın sebebi "Operasyon iptal edildi". |
 
-**Atlanan İHA'lar.** pause, resume, complete ve abort; yerdeki, iniş yapan ve eve dönen İHA'ya komut göndermez. Eve dönen İHA'ya LOITER ya da RESUME_MISSION, kritik bataryada core'un gönderdiği RTL'yi bozardı; o RTL yeniden gönderilmez.
+**Atlanan İHA'lar.** pause, resume, complete ve abort; yerdeki, iniş yapan ve eve dönen İHA'ya komut göndermez. Eve dönen İHA'ya LOITER ya da RESUME_MISSION, kritik bataryada otopilotun batarya korumasının başlattığı dönüşü ya da iniş dizisini bozardı; bunlar yeniden başlatılmaz. Batarya korumasının atladığı iniş dizisini uçan İHA `LANDING` sayılır, duraklat/devam ona da komut göndermez.
 
 **Geri alınamayan komutlar.** Başlatma iptal edildiğinde son komutu İHA'ya gitmiş olabilir. `OperationFollowUpService` bu durumda operasyonun komutunu sonra gönderir:
 - `MISSION_UPLOAD` yoldaysa: yükleme bitince LOITER (pause) ya da RTL (abort, complete). RTL ayrıca hemen de gönderilir.

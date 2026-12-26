@@ -33,6 +33,9 @@ import com.otonomc3.core.drone.service.FlightPhaseResolver;
 import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.geofence.service.GeofenceChecker;
 import com.otonomc3.core.geofence.service.GeofenceStatus;
+import com.otonomc3.core.landing.service.LandingBlockedException;
+import com.otonomc3.core.landing.service.LandingPlan;
+import com.otonomc3.core.landing.service.LandingQueue;
 import com.otonomc3.core.landing.service.LandingService;
 import com.otonomc3.core.mission.service.DroneMissionService;
 import com.otonomc3.core.route.service.RouteBlockedException;
@@ -69,6 +72,9 @@ public class CommandService {
 	public static final int MAX_LIMIT = 500;
 	/** The note of a command whose altitudes fell back from TERRAIN to RELATIVE (see altitudeFrame). */
 	public static final String TERRAIN_FALLBACK_NOTE = "Arazi verisi yok, kalkışa göre irtifa kullanıldı";
+	/** The start of the note of a ROUTE or MISSION_UPLOAD that goes without its landing sequence; the reason follows. */
+	public static final String LANDING_QUEUE_MISSING_NOTE =
+			"İniş dizisi eklenemedi, batarya bitince İHA evin üstünde tur atabilir: ";
 	/**
 	 * issuedBy of a command the core sends by itself, over and over, as part of its upkeep (the fence
 	 * sync's FENCE_UPLOAD); null for any other command. An operation's log leaves such a command out
@@ -148,6 +154,9 @@ public class CommandService {
 	 *
 	 * <p>GOTO, ROUTE, MISSION_UPLOAD and LAND carry altFrame: otonom.mission.altitude-frame, but RELATIVE
 	 * for a drone without terrain data; such a command gets {@link #TERRAIN_FALLBACK_NOTE} as its note.
+	 *
+	 * <p>ROUTE and MISSION_UPLOAD (also one sent for a GOTO or a RESUME_MISSION) carry the landing sequence
+	 * at the home ({@link LandingQueue}), or go without it with {@link #LANDING_QUEUE_MISSING_NOTE} as note.
 	 */
 	public CommandDto issue(int droneId, CommandType requestedType, Map<String, Object> rawParams) {
 		return issue(droneId, requestedType, rawParams, null);
@@ -220,6 +229,10 @@ public class CommandService {
 			params.put("altFrame", frame.name());
 			if (type == CommandType.ROUTE || type == CommandType.MISSION_UPLOAD) {
 				params = withNavigation(params);
+				String missing = addLandingQueue(droneId, type, state, params);
+				if (missing != null) {
+					note = note == null ? missing : note + ". " + missing;
+				}
 			}
 		}
 
@@ -276,6 +289,30 @@ public class CommandService {
 		result.put("wpRadius", missionProperties.wpRadiusM());
 		result.put("l1Period", missionProperties.l1Period());
 		return result;
+	}
+
+	/**
+	 * Puts the landing sequence of a ROUTE or MISSION_UPLOAD into its params ({@link LandingQueue#PARAM}: the
+	 * LAND params at the drone's home, LandingService#planQueue), which the battery failsafe flies when the
+	 * battery runs out. Without a home, or when the landing leg crosses a zone, the command goes without it
+	 * (the failsafe then falls back to RTL and circles above home); the reason is returned for its note.
+	 *
+	 * @return null when the landing sequence was added
+	 */
+	private String addLandingQueue(int droneId, CommandType type, DroneLiveState state, Map<String, Object> params) {
+		String reason;
+		try {
+			Optional<LandingPlan> plan = landingService.planQueue(state);
+			if (plan.isPresent()) {
+				params.put(LandingQueue.PARAM, plan.get().params());
+				return null;
+			}
+			reason = LandingBlockedException.Reason.NO_HOME.message();
+		} catch (LandingBlockedException e) {
+			reason = e.getMessage();
+		}
+		log.warn("{} of drone {} goes without a landing sequence: {}", type, droneId, reason);
+		return LANDING_QUEUE_MISSING_NOTE + reason;
 	}
 
 	private static List<List<Double>> withAltitude(RoutePlan route, double alt) {

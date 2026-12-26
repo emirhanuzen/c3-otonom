@@ -155,6 +155,38 @@ class LandingServiceTest {
 		assertThat(service(0).plan(drone(local(2000, -1000), home())).homeLat()).isEqualTo(HOME_LAT);
 	}
 
+	// --- the landing sequence of ROUTE / MISSION_UPLOAD ------------------------------------
+
+	@Test
+	void landingSequenceIsTheLandingAtTheHome() {
+		LandingPlan queue = service(0).planQueue(drone(local(2000, -1000), home())).orElseThrow();
+
+		assertThat(queue).isEqualTo(service(0).plan(drone(local(2000, -1000), home())));
+	}
+
+	@Test
+	void landingSequenceIgnoresTheWayFromTheDroneToTheApproach() {
+		// The battery failsafe flies it from above the home, not from where the drone is now.
+		zones.add(zone("Şehit Astsubay Kışlası", 800, -1300, 1200, -900));
+
+		assertThat(service(0).planQueue(drone(local(2000, -1000), home()))).isPresent();
+	}
+
+	@Test
+	void landingSequenceThroughAZoneIsRefused() {
+		zones.add(zone("Orduevi", -200, -700, 200, -500));
+
+		assertThatThrownBy(() -> service(0).planQueue(drone(local(2000, -1000), home())))
+				.isInstanceOf(LandingBlockedException.class)
+				.hasMessage("İniş bacağı yasak bölgeden geçiyor: Orduevi");
+	}
+
+	@Test
+	void landingSequenceWithoutAHomeIsEmptyAndNeedsNoPosition() {
+		assertThat(service(0).planQueue(drone(null, null))).isEmpty();
+		assertThat(service(0).planQueue(drone(null, home()))).isPresent();
+	}
+
 	// --- helpers -------------------------------------------------------------------------
 
 	private static TelemetryMessageDto.Home home() {

@@ -229,6 +229,34 @@ class DroneMissionServiceTest {
 	}
 
 	@Test
+	void theLandingSequenceAfterTheMissionIsNotStoredAsItsItem() {
+		// 4 waypoints, looped: DO_JUMP at 5, the landing sequence (the battery failsafe's) 6..9.
+		CommandEntity upload = latestMissionCommand(CommandType.MISSION_UPLOAD, CommandStatus.ACCEPTED);
+		upload.setParams("{\"waypoints\": [[38.61, 39.28, 100], [38.62, 39.29, 100], [38.63, 39.30, 120], "
+				+ "[38.64, 39.31, 120]], \"loop\": true, \"startSeq\": 1, "
+				+ "\"landing\": {\"approach\": [38.59, 39.3, 60], \"land\": [38.6, 39.3]}}");
+		when(repository.updateLastSeq(eq(DRONE), anyInt())).thenReturn(1);
+
+		service.onTelemetry(List.of(telemetry("AUTO", 5, 0)));
+		service.onTelemetry(List.of(telemetry("AUTO", 6, 1)));
+		service.onTelemetry(List.of(telemetry("AUTO", 8, 2)));
+
+		verify(repository).updateLastSeq(DRONE, 5);
+		verify(repository, never()).updateLastSeq(DRONE, 6);
+		verify(repository, never()).updateLastSeq(DRONE, 8);
+	}
+
+	@Test
+	void aTakeoffTakesTheMissionOffBoardSoResumeUploadsItAgain() {
+		// The edge adapter clears a mission with a DO_LAND_START before the take-off.
+		assigned(3);
+		latestMissionCommand(CommandType.TAKEOFF, CommandStatus.ACCEPTED);
+
+		assertThat(service.resumeUpload(DRONE)).get().extracting(params -> params.get("startSeq")).isEqualTo(3);
+		assertThat(DroneMissionService.MISSION_COMMANDS).contains(CommandType.TAKEOFF);
+	}
+
+	@Test
 	void aFailingDatabaseDoesNotStopTheTelemetry() {
 		latestMissionCommand(CommandType.MISSION_UPLOAD, CommandStatus.ACCEPTED);
 		when(repository.updateLastSeq(DRONE, 2)).thenThrow(new DataAccessResourceFailureException("down"));
@@ -248,7 +276,7 @@ class DroneMissionServiceTest {
 		return entity;
 	}
 
-	private void latestMissionCommand(CommandType type, CommandStatus status) {
+	private CommandEntity latestMissionCommand(CommandType type, CommandStatus status) {
 		CommandEntity command = new CommandEntity();
 		command.setId(UUID.randomUUID());
 		command.setDroneId(DRONE);
@@ -257,6 +285,7 @@ class DroneMissionServiceTest {
 		command.setIssuedAt(T0.minusSeconds(60));
 		lenient().when(commandRepository.findFirstByDroneIdAndTypeInOrderByIssuedAtDescIdDesc(DRONE,
 				DroneMissionService.MISSION_COMMANDS)).thenReturn(Optional.of(command));
+		return command;
 	}
 
 	private static TelemetryMessageDto telemetry(String mode, Integer missionSeq, long seq) {

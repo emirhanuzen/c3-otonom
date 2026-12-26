@@ -19,6 +19,10 @@ public final class Telemetry {
 	private Double groundSpeed;
 	private Double airSpeed;
 	private Integer battery;
+	private double lat = 38.6;
+	private double lon = 39.3;
+	private TelemetryMessageDto.Home home;
+	private Integer missionSeq;
 
 	public static Telemetry drone() {
 		return new Telemetry();
@@ -66,19 +70,37 @@ public final class Telemetry {
 		return this;
 	}
 
+	/** Where the drone is (default 38.6, 39.3); only sent with an altRel. */
+	public Telemetry at(double latitude, double longitude) {
+		lat = latitude;
+		lon = longitude;
+		return this;
+	}
+
+	/** The autopilot's home (unknown by default). */
+	public Telemetry home(double latitude, double longitude) {
+		home = new TelemetryMessageDto.Home(latitude, longitude, 1000.0);
+		return this;
+	}
+
+	public Telemetry missionSeq(Integer value) {
+		missionSeq = value;
+		return this;
+	}
+
 	public TelemetryMessageDto message() {
 		TelemetryMessageDto.Position position = altRel == null ? null
-				: new TelemetryMessageDto.Position(38.6, 39.3, 1000.0 + altRel, altRel, 90.0);
+				: new TelemetryMessageDto.Position(lat, lon, 1000.0 + altRel, altRel, 90.0);
 		TelemetryMessageDto.Velocity velocity = groundSpeed == null && airSpeed == null ? null
 				: new TelemetryMessageDto.Velocity(groundSpeed, airSpeed, 0.0);
 		TelemetryMessageDto.Terrain terrain = terrainStatus == null ? null
 				: new TelemetryMessageDto.Terrain(agl == null ? null : 900.0, agl, terrainStatus);
 		TelemetryMessageDto.Status status = armed == null && mode == null ? null
-				: new TelemetryMessageDto.Status(mode, armed);
+				: new TelemetryMessageDto.Status(mode, armed, null, null, missionSeq);
 		TelemetryMessageDto.Battery batteryValue = battery == null ? null
 				: new TelemetryMessageDto.Battery(battery, 11.1);
 		return new TelemetryMessageDto(2, UUID.nameUUIDFromBytes(new byte[] { 1 }), 1, 1L, T0, position, velocity,
-				batteryValue, null, status, null, null, terrain, null);
+				batteryValue, null, status, home, null, terrain, null);
 	}
 
 	public DroneLiveState state() {

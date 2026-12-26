@@ -22,11 +22,14 @@ class CommandType(enum.Enum):
     # target); uploaded as the mission (replacing the one on the aircraft) and flown in AUTO.
     # Optional (ROUTE and MISSION_UPLOAD): altFrame ("RELATIVE", the default: alt above home;
     # "TERRAIN": alt above the ground, MAV_FRAME_GLOBAL_TERRAIN_ALT_INT), wpRadius (m, WP_RADIUS)
-    # and l1Period (s, NAVL1_PERIOD), set before the upload when given.
+    # and l1Period (s, NAVL1_PERIOD), set before the upload when given; landing ({"approach":
+    # [lat, lon, alt], "land": [lat, lon]}, like the LAND params): a landing sequence appended after
+    # the route, [DO_LAND_START, home at the RTL altitude, approach, NAV_LAND], which the flight never
+    # reaches by itself but the battery failsafe (BATT_FS_CRT_ACT=2, Land) jumps to.
     ROUTE = "ROUTE"
     # params: waypoints (as for ROUTE), loop (true: DO_JUMP back to the first waypoint, default false),
     # startSeq (the mission item flown first, 1..len(waypoints), default 1); uploaded as the mission
-    # (replacing the one on the aircraft) and flown in AUTO from startSeq.
+    # (replacing the one on the aircraft) and flown in AUTO from startSeq. Optional landing as for ROUTE.
     MISSION_UPLOAD = "MISSION_UPLOAD"
     # params: approach ([lat, lon, alt], alt in metres above home), land ([lat, lon]); uploaded as the
     # mission [home, DO_LAND_START, approach waypoint, NAV_LAND] and flown in AUTO from DO_LAND_START.
@@ -194,7 +197,31 @@ def _route(params):
         if alt < 0:
             raise InvalidParams(f"waypoints[{i}] alt must not be negative, was {alt}")
         result.append((lat, lon, alt))
-    return {"waypoints": result, **_navigation(params)}
+    return {"waypoints": result, **_navigation(params), **_landing_queue(params)}
+
+
+def _landing_queue(params):
+    """The optional landing of ROUTE and MISSION_UPLOAD as {"landing": {approach, land}}; {} without one."""
+    landing = params.get("landing")
+    if landing is None:
+        return {}
+    if not isinstance(landing, dict):
+        raise InvalidParams("landing must be an object with approach and land")
+    return {"landing": {"approach": _approach(landing.get("approach"), "landing.approach"),
+                        "land": _vertex(landing.get("land"), "landing.land")}}
+
+
+def _approach(value, name):
+    """An approach point [lat, lon, alt] (alt in metres, not negative) as a tuple."""
+    if (not isinstance(value, list) or len(value) != 3
+            or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in value)):
+        raise InvalidParams(f"{name} must be [lat, lon, alt]")
+    lat, lon, alt = (float(v) for v in value)
+    if not -90 <= lat <= 90 or not -180 <= lon <= 180:
+        raise InvalidParams(f"{name} is out of range: [{lat}, {lon}]")
+    if alt < 0:
+        raise InvalidParams(f"{name} alt must not be negative, was {alt}")
+    return (lat, lon, alt)
 
 
 def _navigation(params):
@@ -228,20 +255,12 @@ def _mission_upload(params):
 
 
 def _land(params):
-    approach = params.get("approach")
-    if (not isinstance(approach, list) or len(approach) != 3
-            or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) for v in approach)):
-        raise InvalidParams("approach must be [lat, lon, alt]")
-    lat, lon, alt = (float(v) for v in approach)
-    if not -90 <= lat <= 90 or not -180 <= lon <= 180:
-        raise InvalidParams(f"approach is out of range: [{lat}, {lon}]")
-    if alt < 0:
-        raise InvalidParams(f"approach alt must not be negative, was {alt}")
+    approach = _approach(params.get("approach"), "approach")
     land = _vertex(params.get("land"), "land")
     alt_frame = params.get("altFrame", "RELATIVE")
     if alt_frame not in ALT_FRAMES:
         raise InvalidParams(f"altFrame must be one of {', '.join(ALT_FRAMES)}, was {alt_frame!r}")
-    return {"approach": (lat, lon, alt), "land": land, "altFrame": alt_frame}
+    return {"approach": approach, "land": land, "altFrame": alt_frame}
 
 
 def _vertex(value, name):

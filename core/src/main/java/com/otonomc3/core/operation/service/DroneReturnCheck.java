@@ -13,7 +13,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Whether a drone is on its way home. An operation leaves such a drone alone: a LOITER or a
- * RESUME_MISSION would undo e.g. the automatic RTL of a critical battery, which is not sent again.
+ * RESUME_MISSION would undo e.g. the RTL of the autopilot's battery failsafe.
  */
 @Component
 class DroneReturnCheck {

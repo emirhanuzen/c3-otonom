@@ -71,6 +71,10 @@ import tools.jackson.databind.json.JsonMapper;
 class CommandServiceTest {
 
 	private static final Instant T0 = Instant.parse("2026-11-05T12:00:00Z");
+	private static final LandingPlan QUEUE = new LandingPlan(38.6125, 39.285, LandingPlan.HomeSource.AUTOPILOT,
+			38.6017, 39.285, 60, 0);
+	private static final Map<String, Object> QUEUE_PARAMS = Map.of("approach", List.of(38.6017, 39.285, 60.0),
+			"land", List.of(38.6125, 39.285));
 
 	@Mock
 	private CommandRepository repository;
@@ -131,6 +135,8 @@ class CommandServiceTest {
 				.map(CommandEntity::getId)
 				.toList());
 		lenient().when(liveStateService.find(1)).thenReturn(Optional.of(state(1, LinkStatus.ONLINE)));
+		// The landing sequence of ROUTE / MISSION_UPLOAD: a known home unless a test says otherwise.
+		lenient().when(landingService.planQueue(any())).thenReturn(Optional.of(QUEUE));
 		// A clear straight line unless a test says otherwise.
 		lenient().when(routeService.plan(any(), anyDouble(), anyDouble())).thenAnswer(invocation -> new RoutePlan(true,
 				List.of(List.of(invocation.<Double>getArgument(1), invocation.<Double>getArgument(2))), 1000, List.of()));
@@ -215,10 +221,11 @@ class CommandServiceTest {
 		CommandDto command = service(false).issue(1, CommandType.GOTO, Map.of("lat", 38.61, "lon", 39.29, "alt", 120));
 
 		assertThat(command.type()).isEqualTo(CommandType.ROUTE);
-		// With how the adapter flies it (otonom.mission.*): above the terrain, WP_RADIUS 40, NAVL1_PERIOD 15.
+		// With how the adapter flies it (otonom.mission.*): above the terrain, WP_RADIUS 40, NAVL1_PERIOD 15;
+		// and the landing sequence at the home.
 		assertThat(command.params()).isEqualTo(Map.of("waypoints",
 				List.of(List.of(38.605, 39.30, 120.0), List.of(38.61, 39.29, 120.0)),
-				"altFrame", "TERRAIN", "wpRadius", 40.0, "l1Period", 15.0));
+				"altFrame", "TERRAIN", "wpRadius", 40.0, "l1Period", 15.0, "landing", QUEUE_PARAMS));
 		ArgumentCaptor<CommandMessageDto> message = ArgumentCaptor.forClass(CommandMessageDto.class);
 		verify(publisher).publish(message.capture());
 		assertThat(message.getValue().type()).isEqualTo(CommandType.ROUTE);
@@ -941,6 +948,70 @@ class CommandServiceTest {
 
 		assertThat(command.params()).doesNotContainKeys("altFrame", "wpRadius", "l1Period");
 		assertThat(command.note()).isNull();
+	}
+
+	// --- landing sequence of ROUTE / MISSION_UPLOAD ----------------------------------
+
+	@ParameterizedTest
+	@EnumSource(value = CommandType.class, names = {"ROUTE", "MISSION_UPLOAD"})
+	void uploadsCarryTheLandingSequenceAtTheHome(CommandType type) throws Exception {
+		CommandDto command = issueWithAltitudes(service(false), type);
+
+		assertThat(command.params()).containsEntry("landing", QUEUE_PARAMS);
+		assertThat(command.note()).isNull();
+		assertThat(publishedParams()).containsEntry("landing", QUEUE_PARAMS);
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = CommandType.class, names = {"GOTO", "LAND", "RTL", "LOITER"})
+	void otherCommandsCarryNoLandingSequence(CommandType type) throws Exception {
+		CommandDto command = type == CommandType.RTL || type == CommandType.LOITER
+				? service(false).issue(1, type, null) : issueWithAltitudes(service(false), type);
+
+		assertThat(command.params()).doesNotContainKey("landing");
+	}
+
+	@Test
+	void aGotoSentAsARouteAndAResumeSentAsAnUploadCarryItToo() throws Exception {
+		when(routeService.plan(any(), anyDouble(), anyDouble())).thenReturn(new RoutePlan(false,
+				List.of(List.of(38.605, 39.30), List.of(38.61, 39.29)), 2500, List.of("Kışla")));
+		when(droneMissionService.resumeUpload(1)).thenReturn(Optional.of(Map.of(
+				"waypoints", List.of(List.of(38.61, 39.28, 100), List.of(38.62, 39.29, 100)), "loop", true,
+				"startSeq", 2)));
+		CommandService service = service(false);
+
+		CommandDto route = service.issue(1, CommandType.GOTO, Map.of("lat", 38.61, "lon", 39.29, "alt", 120));
+		CommandDto upload = service.issue(1, CommandType.RESUME_MISSION, null);
+
+		assertThat(route.type()).isEqualTo(CommandType.ROUTE);
+		assertThat(route.params()).containsEntry("landing", QUEUE_PARAMS);
+		assertThat(upload.type()).isEqualTo(CommandType.MISSION_UPLOAD);
+		assertThat(upload.params()).containsEntry("landing", QUEUE_PARAMS).containsEntry("startSeq", 2);
+	}
+
+	@Test
+	void withoutAHomeTheUploadGoesWithoutTheLandingSequenceAndANote() throws Exception {
+		when(landingService.planQueue(any())).thenReturn(Optional.empty());
+
+		CommandDto command = issueWithAltitudes(service(false), CommandType.MISSION_UPLOAD);
+
+		assertThat(command.status()).isEqualTo(CommandStatus.PENDING);
+		assertThat(command.params()).doesNotContainKey("landing");
+		assertThat(command.note()).isEqualTo("İniş dizisi eklenemedi, batarya bitince İHA evin üstünde tur atabilir: "
+				+ "İHA'nın home noktası bilinmiyor");
+	}
+
+	@Test
+	void aBlockedLandingLegLeavesTheLandingSequenceOutAfterTheTerrainNote() throws Exception {
+		when(liveStateService.find(1)).thenReturn(Optional.of(stateWithTerrain("UNAVAILABLE")));
+		when(landingService.planQueue(any())).thenThrow(new LandingBlockedException(
+				LandingBlockedException.Reason.LANDING_BLOCKED, List.of("Orduevi")));
+
+		CommandDto command = issueWithAltitudes(service(false), CommandType.ROUTE);
+
+		assertThat(publishedParams()).doesNotContainKey("landing");
+		assertThat(command.note()).isEqualTo(CommandService.TERRAIN_FALLBACK_NOTE + ". "
+				+ CommandService.LANDING_QUEUE_MISSING_NOTE + "İniş bacağı yasak bölgeden geçiyor: Orduevi");
 	}
 
 	// --- altitude frame: TERRAIN only with terrain data ----------------------------

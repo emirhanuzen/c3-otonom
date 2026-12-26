@@ -323,8 +323,11 @@ class OperationEventLogTest {
 	}
 
 	@Test
-	void theAlarmComesBeforeTheRtlItCauses() {
+	void theAlarmComesBeforeTheLandItCauses() {
 		long id = running(MEMBER);
+		// Over its home, far from any zone: the critical battery lands it at once (CriticalBatteryLanding).
+		when(liveStates.find(anyInt())).thenReturn(Optional.of(drone().mode("AUTO").armed(true).altRel(100.0)
+				.at(0.5, 0.5).home(0.5, 0.5).state()));
 
 		alarms.raise(MEMBER, battery(AlarmSeverity.CRITICAL), Instant.now());
 

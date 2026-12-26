@@ -1,14 +1,23 @@
 package com.otonomc3.core.drone.service;
 
 import java.util.EnumSet;
+import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import com.otonomc3.core.command.dto.CommandDto;
+import com.otonomc3.core.command.mapper.CommandParamsCodec;
+import com.otonomc3.core.command.persistence.CommandEntity;
+import com.otonomc3.core.command.persistence.CommandRepository;
 import com.otonomc3.core.command.service.CommandCompletedEvent;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
+import com.otonomc3.core.landing.service.LandingQueue;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
@@ -18,15 +27,18 @@ import org.springframework.stereotype.Component;
  * <ul>
  * <li>armed unknown: UNKNOWN; disarmed: GROUND_SAFE;</li>
  * <li>armed in mode TAKEOFF: TAKING_OFF;</li>
- * <li>armed and landing: LANDING. Landing is a landing mode ({@link #LANDING_MODES}) or AUTO while the
- * drone's last accepted mission-changing command is a LAND (followed from the command results);</li>
+ * <li>armed and landing: LANDING. Landing is a landing mode ({@link #LANDING_MODES}), or AUTO while the
+ * drone flies a landing mission: its last accepted mission-changing command is a LAND, or a ROUTE /
+ * MISSION_UPLOAD whose landing sequence ({@link LandingQueue}) the drone is in (status.missionSeq), e.g.
+ * after the autopilot's battery failsafe jumped there (followed from the command results);</li>
  * <li>armed and {@link #isAirborne}: AIRBORNE; armed without any altitude or speed: UNKNOWN;
  * otherwise GROUND_ARMED.</li>
  * </ul>
  *
- * <p>Which drones fly a LAND is kept in memory; after a restart of the core a landing in progress
- * shows as AIRBORNE until the drone disarms.
+ * <p>What each drone has on board is kept in memory. After a restart of the core it is read once per drone
+ * from its newest accepted mission-changing command, the first time the drone's phase is asked for.
  */
+@Slf4j
 @Component
 public class FlightPhaseResolver {
 
@@ -41,12 +53,53 @@ public class FlightPhaseResolver {
 	/** Modes in which the autopilot lands by itself (ArduPlane's quadplane modes; LAND for other firmware). */
 	public static final Set<String> LANDING_MODES = Set.of("LAND", "QLAND");
 
-	/** The commands after which what the drone flies in AUTO is no longer a landing. */
+	/** The commands after which what the drone flies in AUTO is no longer a LAND's landing. */
 	private static final Set<CommandType> NOT_LANDING = EnumSet.of(CommandType.MISSION_UPLOAD, CommandType.ROUTE,
 			CommandType.GOTO, CommandType.TAKEOFF, CommandType.RTL, CommandType.LOITER);
+	/** The commands that replace (TAKEOFF: clear) the mission on board. */
+	private static final Set<CommandType> MISSION_CHANGING = EnumSet.of(CommandType.MISSION_UPLOAD, CommandType.ROUTE,
+			CommandType.LAND, CommandType.TAKEOFF);
 
 	/** Drones whose last accepted mission-changing command is a LAND. */
 	private final Set<Integer> landing = ConcurrentHashMap.newKeySet();
+	/** droneId -> the item at which the landing sequence of its mission on board starts. */
+	private final Map<Integer, Integer> landingQueues = new ConcurrentHashMap<>();
+	/** Drones whose mission on board is known in this run (from a command result or read back once). */
+	private final Set<Integer> known = ConcurrentHashMap.newKeySet();
+
+	private final ObjectProvider<CommandRepository> commands;
+	private final ObjectProvider<CommandParamsCodec> paramsCodec;
+
+	/** Without a database: nothing is read back (unit tests). */
+	public FlightPhaseResolver() {
+		this((CommandRepository) null, null);
+	}
+
+	/** For tests: reads back from this repository. */
+	public FlightPhaseResolver(CommandRepository commands, CommandParamsCodec paramsCodec) {
+		this(provider(commands), provider(paramsCodec));
+	}
+
+	/** Both are optional: a context without the database (a web slice test) reads nothing back. */
+	@Autowired
+	public FlightPhaseResolver(ObjectProvider<CommandRepository> commands, ObjectProvider<CommandParamsCodec> paramsCodec) {
+		this.commands = commands;
+		this.paramsCodec = paramsCodec;
+	}
+
+	private static <T> ObjectProvider<T> provider(T bean) {
+		return new ObjectProvider<>() {
+			@Override
+			public T getObject() {
+				return bean;
+			}
+
+			@Override
+			public T getIfAvailable() {
+				return bean;
+			}
+		};
+	}
 
 	public FlightPhase resolve(DroneLiveState state) {
 		return state == null ? FlightPhase.UNKNOWN : resolve(state.message());
@@ -56,15 +109,20 @@ public class FlightPhaseResolver {
 		if (message == null) {
 			return FlightPhase.UNKNOWN;
 		}
-		Boolean armed = message.status() == null ? null : message.status().armed();
-		if (Boolean.FALSE.equals(armed) && message.droneId() != null) {
-			// Down and disarmed: the landing, if any, is over.
-			landing.remove(message.droneId());
+		Integer droneId = message.droneId();
+		if (droneId == null) {
+			return phase(message, false);
 		}
-		return phase(message, message.droneId() != null && landing.contains(message.droneId()));
+		readBack(droneId);
+		Boolean armed = message.status() == null ? null : message.status().armed();
+		if (Boolean.FALSE.equals(armed)) {
+			// Down and disarmed: the landing, if any, is over.
+			landing.remove(droneId);
+		}
+		return phase(message, landing.contains(droneId) || inLandingQueue(droneId, message));
 	}
 
-	/** The phase from the telemetry alone; landingMission: the drone flies a LAND's mission. */
+	/** The phase from the telemetry alone; landingMission: the drone flies a landing mission (when in AUTO). */
 	public static FlightPhase phase(TelemetryMessageDto message, boolean landingMission) {
 		TelemetryMessageDto.Status status = message == null ? null : message.status();
 		Boolean armed = status == null ? null : status.armed();
@@ -114,23 +172,70 @@ public class FlightPhaseResolver {
 		return message.position() == null ? null : message.position().altRel();
 	}
 
+	/**
+	 * True while the drone's mission item (status.missionSeq) is in the landing sequence of the ROUTE or
+	 * MISSION_UPLOAD it has on board. The mode (AUTO) is checked by {@link #phase}.
+	 */
+	public boolean inLandingQueue(int droneId, TelemetryMessageDto message) {
+		Integer start = landingQueues.get(droneId);
+		Integer seq = message == null || message.status() == null ? null : message.status().missionSeq();
+		return start != null && LandingQueue.contains(start, seq);
+	}
+
 	private static boolean hasHeightOrSpeed(TelemetryMessageDto message) {
 		return height(message) != null || (message.velocity() != null
 				&& (message.velocity().groundSpeed() != null || message.velocity().airSpeed() != null));
 	}
 
-	/** Follows which drones fly a LAND: an accepted LAND starts it, another accepted flight command ends it. */
+	/**
+	 * Follows what the drones fly: an accepted LAND starts its landing, another accepted flight command ends
+	 * it; an accepted ROUTE / MISSION_UPLOAD sets where its landing sequence starts, LAND and TAKEOFF (which
+	 * replace or clear the mission) forget it. GOTO, RTL and LOITER leave the mission on board as it is.
+	 */
 	@EventListener
 	public void onCommandCompleted(CommandCompletedEvent event) {
 		CommandDto command = event.command();
 		if (command.droneId() == null || command.status() != CommandStatus.ACCEPTED) {
 			return;
 		}
-		if (command.type() == CommandType.LAND) {
-			landing.add(command.droneId());
-		} else if (NOT_LANDING.contains(command.type())) {
-			landing.remove(command.droneId());
+		known.add(command.droneId());
+		apply(command.droneId(), command.type(), command.params());
+	}
+
+	private void apply(int droneId, CommandType type, Map<String, Object> params) {
+		if (type == CommandType.LAND) {
+			landing.add(droneId);
+		} else if (NOT_LANDING.contains(type)) {
+			landing.remove(droneId);
 		}
+		if (MISSION_CHANGING.contains(type)) {
+			OptionalInt start = LandingQueue.startSeq(type, params);
+			if (start.isPresent()) {
+				landingQueues.put(droneId, start.getAsInt());
+			} else {
+				landingQueues.remove(droneId);
+			}
+		}
+	}
+
+	/** Once per drone and run: what its newest accepted mission-changing command put on board. */
+	private void readBack(int droneId) {
+		CommandRepository repository = commands.getIfAvailable();
+		CommandParamsCodec codec = paramsCodec.getIfAvailable();
+		if (repository == null || codec == null || !known.add(droneId)) {
+			return;
+		}
+		try {
+			repository.findFirstByDroneIdAndTypeInOrderByIssuedAtDescIdDesc(droneId, MISSION_CHANGING)
+					.filter(command -> command.getStatus() == CommandStatus.ACCEPTED)
+					.ifPresent(command -> apply(droneId, command.getType(), params(command, codec)));
+		} catch (RuntimeException e) {
+			log.warn("The mission on board of drone {} could not be read back: {}", droneId, e.toString());
+		}
+	}
+
+	private static Map<String, Object> params(CommandEntity command, CommandParamsCodec codec) {
+		return command.getParams() == null ? Map.of() : codec.read(command.getParams());
 	}
 
 }

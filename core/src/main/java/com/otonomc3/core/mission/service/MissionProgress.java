@@ -110,6 +110,14 @@ public record MissionProgress(double fraction, Integer lap, Double deviationM, P
 		return atTheEnd ? progress.withPhase(Phase.COMPLETED) : progress;
 	}
 
+	/**
+	 * The last mission item of a mission of this many waypoints: the last waypoint, or a loop's DO_JUMP after
+	 * it. Any later item (the landing sequence, LandingQueue) is not part of the mission's progress.
+	 */
+	public static int lastItem(int waypointCount, boolean loop) {
+		return loop ? waypointCount + 1 : waypointCount;
+	}
+
 	/** Leg i goes from waypoint i to i + 1; a loop's last leg closes the mission. */
 	static double[] legLengths(List<MissionWaypointDto> waypoints, boolean loop) {
 		int n = waypoints.size();

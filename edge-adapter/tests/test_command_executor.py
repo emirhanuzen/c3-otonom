@@ -611,6 +611,23 @@ def test_takeoff_clears_the_landing_mission_of_an_earlier_land(executor, reader,
     assert "Drone 3: landing mission cleared before the take-off" in caplog.text
 
 
+def test_takeoff_clears_a_mission_whose_landing_sequence_follows_the_waypoints(executor, reader):
+    # A ROUTE / MISSION_UPLOAD of the core ends with [DO_LAND_START, home, approach, NAV_LAND]: the items
+    # are read until that DO_LAND_START, then the mission is cleared like LAND's.
+    executor.handle_message(command("TAKEOFF", {"alt": 60}))
+    answer_mission_on_board(executor, (mavlink.MAV_CMD_NAV_WAYPOINT, mavlink.MAV_CMD_NAV_WAYPOINT,
+                                       mavlink.MAV_CMD_DO_JUMP, mavlink.MAV_CMD_DO_LAND_START,
+                                       mavlink.MAV_CMD_NAV_WAYPOINT))
+    requested = [args[2] for name, args in reader.sent() if name == "mission_request_int"]
+    assert requested == [1, 2, 3, 4]
+    assert reader.sent()[-1] == ("mission_clear_all", (DRONE, 1, MISSION))
+    executor.on_mavlink(DRONE, mission_ack(mission_type=MISSION))
+    executor.on_mavlink(DRONE, param_value("TKOFF_ALT", 60))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE))
+    executor.on_mavlink(DRONE, ack(ARM))
+    assert single_result(executor).detail == "landing mission cleared, TKOFF_ALT=60, mode TAKEOFF set, armed"
+
+
 @pytest.mark.parametrize("on_board", [
     (mavlink.MAV_CMD_NAV_WAYPOINT, mavlink.MAV_CMD_NAV_WAYPOINT, mavlink.MAV_CMD_NAV_LOITER_UNLIM),
     (mavlink.MAV_CMD_NAV_WAYPOINT, mavlink.MAV_CMD_NAV_WAYPOINT, mavlink.MAV_CMD_DO_JUMP),
@@ -1263,6 +1280,115 @@ def test_mission_item_requests_each_have_their_own_timeout(executor, clock):
     assert "mission item request or MISSION_ACK (3 of 5 items sent)" in result.detail
 
 
+# --- Landing sequence of ROUTE / MISSION_UPLOAD -------------------------------------------
+
+QUEUE = {"approach": [38.6017, 39.2850, 60], "land": [38.6125, 39.2850]}
+LANDING_COMMANDS = [mavlink.MAV_CMD_DO_LAND_START, mavlink.MAV_CMD_NAV_WAYPOINT, mavlink.MAV_CMD_NAV_WAYPOINT,
+                    mavlink.MAV_CMD_NAV_LAND]
+
+
+def answer_rtl_altitude(executor, centimetres):
+    executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", centimetres))
+
+
+def finish_upload(executor, start_seq=1):
+    executor.on_mavlink(DRONE, mission_ack(mission_type=MISSION))
+    executor.on_mavlink(DRONE, mission_current(start_seq))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_SET_MODE))
+    return single_result(executor)
+
+
+def test_route_with_landing_appends_the_landing_sequence_after_the_loiter(executor, reader):
+    executor.handle_message(command("ROUTE", {"waypoints": ROUTE_POINTS, "landing": QUEUE}))
+    # The RTL altitude is read before the upload starts.
+    assert sent_names(reader) == ["param_request_read"]
+    assert sent_param_reads(reader) == ["ALT_HOLD_RTL"]
+    answer_rtl_altitude(executor, 10000)
+    assert reader.sent()[-1] == ("mission_count", (DRONE, 1, 8, MISSION))
+
+    request_route_items(executor, 8)
+    items = uploaded_items(reader)
+    assert [item[4] for item in items[3:]] == [mavlink.MAV_CMD_NAV_LOITER_UNLIM] + LANDING_COMMANDS
+    do_land_start, home, approach, land = items[4:]
+    assert (do_land_start[11], do_land_start[12]) == (386125000, 392850000)
+    # Home first, at the RTL altitude above home: the battery failsafe flies there from wherever it was.
+    assert (home[11], home[12], home[13]) == (386125000, 392850000, 100.0)
+    assert (approach[11], approach[12], approach[13]) == (386017000, 392850000, 60.0)
+    assert (land[11], land[12], land[13]) == (386125000, 392850000, 0)
+    assert {item[3] for item in items[4:]} == {mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT}
+    assert {item[6] for item in items} == {1}                  # autocontinue
+
+    result = finish_upload(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert result.detail == ("route of 3 waypoint(s) uploaded as the mission, landing sequence at items 4-7 "
+                             "(home at 100 m), item 1 current, mode AUTO set")
+
+
+def test_looped_mission_with_landing_puts_the_sequence_after_the_do_jump(executor, reader):
+    executor.handle_message(command("MISSION_UPLOAD", {"waypoints": MISSION_POINTS, "loop": True, "startSeq": 2,
+                                                       "landing": QUEUE}))
+    answer_rtl_altitude(executor, 8000)
+    assert reader.sent()[-1] == ("mission_count", (DRONE, 1, 9, MISSION))
+    request_route_items(executor, 9)
+    items = uploaded_items(reader)
+    assert [item[4] for item in items[4:]] == [mavlink.MAV_CMD_DO_JUMP] + LANDING_COMMANDS
+    assert (items[4][7], items[4][8]) == (1, -1)               # the loop still jumps to item 1 for ever
+    assert items[6][13] == 80.0
+
+    result = finish_upload(executor, start_seq=2)
+    assert result.status is CommandStatus.ACCEPTED
+    assert result.detail == ("looped mission of 3 waypoint(s) uploaded, landing sequence at items 5-8 "
+                             "(home at 80 m), item 2 current, mode AUTO set")
+
+
+def test_open_mission_with_landing_and_terrain_frame_puts_only_the_approach_above_the_ground(executor, reader):
+    executor.handle_message(command("MISSION_UPLOAD", {"waypoints": MISSION_POINTS, "loop": False,
+                                                       "altFrame": "TERRAIN", "landing": QUEUE}))
+    answer_rtl_altitude(executor, 10000)
+    request_route_items(executor, 8)
+    items = uploaded_items(reader)
+    assert [item[4] for item in items[4:]] == LANDING_COMMANDS
+    assert [item[3] for item in items[4:]] == [mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+                                               mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+                                               mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT_INT,
+                                               mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT]
+
+
+@pytest.mark.parametrize("answer", [None, -1])
+def test_unknown_rtl_altitude_puts_home_at_the_default_altitude(executor, reader, clock, answer):
+    executor.handle_message(command("ROUTE", {"waypoints": ROUTE_POINTS, "landing": QUEUE}))
+    if answer is None:
+        clock.advance(2)
+        executor.tick()                                         # ALT_HOLD_RTL never answered
+    else:
+        answer_rtl_altitude(executor, answer)                   # -1: RTL keeps the current altitude
+    request_route_items(executor, 8)
+    assert uploaded_items(reader)[5][13] == 100.0
+    assert "(home at 100 m)" in finish_upload(executor).detail
+
+
+def test_upload_without_landing_has_no_landing_sequence(executor, reader):
+    # An older core sends no landing: the mission is uploaded as before, without reading ALT_HOLD_RTL.
+    executor.handle_message(mission_command(loop=False))
+    assert reader.sent() == [("mission_count", (DRONE, 1, 4, MISSION))]
+    request_route_items(executor, 4)
+    assert mavlink.MAV_CMD_DO_LAND_START not in [item[4] for item in uploaded_items(reader)]
+
+
+@pytest.mark.parametrize("landing, detail", [
+    ("home", "landing must be an object with approach and land"),
+    ({"land": [38.6, 39.2]}, "landing.approach must be [lat, lon, alt]"),
+    ({"approach": [38.6, 39.2, -5], "land": [38.6, 39.2]}, "landing.approach alt must not be negative"),
+    ({"approach": [38.6, 39.2, 60]}, "landing.land must be [lat, lon]"),
+])
+def test_invalid_landing_is_rejected(executor, reader, landing, detail):
+    executor.handle_message(command("ROUTE", {"waypoints": ROUTE_POINTS, "landing": landing}))
+    result = single_result(executor)
+    assert result.status is CommandStatus.REJECTED
+    assert detail in result.detail
+    assert reader.sent() == []
+
+
 # --- LAND ------------------------------------------------------------------------------
 
 LAND_PARAMS = {"approach": [38.6017, 39.2850, 60], "land": [38.6125, 39.2850]}
@@ -1462,20 +1588,20 @@ def sent_param_reads(reader, drone=DRONE):
     return [args[2].decode() for name, args in reader.sent(drone) if name == "param_request_read"]
 
 
-def test_battery_setup_sets_rtl_failsafe_and_thresholds_from_the_capacity(battery_executor, reader, caplog):
+def test_battery_setup_sets_rtl_and_land_failsafes_and_thresholds_from_the_capacity(battery_executor, reader, caplog):
     caplog.set_level("INFO")
     battery_executor.tick()
     battery_executor.on_mavlink(DRONE, param_value("BATT_FS_LOW_ACT", 1))
-    battery_executor.on_mavlink(DRONE, param_value("BATT_FS_CRT_ACT", 1))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_FS_CRT_ACT", 2))
     assert sent_param_reads(reader) == ["BATT_CAPACITY"]
     battery_executor.on_mavlink(DRONE, param_value("BATT_CAPACITY", 3300))
     battery_executor.on_mavlink(DRONE, param_value("BATT_LOW_MAH", 990))
     battery_executor.on_mavlink(DRONE, param_value("BATT_CRT_MAH", 495))
 
-    assert sent_param_sets(reader) == [("BATT_FS_LOW_ACT", 1.0), ("BATT_FS_CRT_ACT", 1.0),
+    assert sent_param_sets(reader) == [("BATT_FS_LOW_ACT", 1.0), ("BATT_FS_CRT_ACT", 2.0),
                                        ("BATT_LOW_MAH", 990.0), ("BATT_CRT_MAH", 495.0)]
     assert battery_executor.take_results() == []
-    assert ("Battery failsafe setup of drone 3: BATT_FS_LOW_ACT=1, BATT_FS_CRT_ACT=1, BATT_LOW_MAH=990, "
+    assert ("Battery failsafe setup of drone 3: BATT_FS_LOW_ACT=1, BATT_FS_CRT_ACT=2, BATT_LOW_MAH=990, "
             "BATT_CRT_MAH=495 (ACCEPTED)") in caplog.text
     battery_executor.tick()
     assert len(sent_param_sets(reader)) == 4                  # only once per aircraft
@@ -1484,10 +1610,10 @@ def test_battery_setup_sets_rtl_failsafe_and_thresholds_from_the_capacity(batter
 def test_battery_setup_without_capacity_skips_the_thresholds_and_warns(battery_executor, reader, clock, caplog):
     battery_executor.tick()
     battery_executor.on_mavlink(DRONE, param_value("BATT_FS_LOW_ACT", 1))
-    battery_executor.on_mavlink(DRONE, param_value("BATT_FS_CRT_ACT", 1))
+    battery_executor.on_mavlink(DRONE, param_value("BATT_FS_CRT_ACT", 2))
     clock.advance(2)
     battery_executor.tick()                                   # BATT_CAPACITY never answered
-    assert sent_param_sets(reader) == [("BATT_FS_LOW_ACT", 1.0), ("BATT_FS_CRT_ACT", 1.0)]
+    assert sent_param_sets(reader) == [("BATT_FS_LOW_ACT", 1.0), ("BATT_FS_CRT_ACT", 2.0)]
     assert "BATT_CAPACITY unknown, thresholds skipped (FAILED)" in caplog.text
 
 
@@ -1495,7 +1621,7 @@ def test_battery_setup_logs_a_parameter_that_does_not_take_the_value(battery_exe
     battery_executor.tick()
     battery_executor.on_mavlink(DRONE, param_value("BATT_FS_LOW_ACT", 0))
     assert "parameter BATT_FS_LOW_ACT is 0, expected 1; skipped" in caplog.text
-    assert sent_param_sets(reader)[-1] == ("BATT_FS_CRT_ACT", 1.0)   # the rest of the setup goes on
+    assert sent_param_sets(reader)[-1] == ("BATT_FS_CRT_ACT", 2.0)   # the rest of the setup goes on
 
 
 def test_battery_setup_follows_the_terrain_setup(reader, clock):
@@ -1548,11 +1674,11 @@ def test_rtl_autoland_setup_sets_and_checks_rtl_autoland_once(autoland_executor,
     # to arm ("DO_LAND_START set and RTL_AUTOLAND disabled").
     caplog.set_level("INFO")
     autoland_executor.tick()
-    assert sent_param_sets(reader) == [("RTL_AUTOLAND", 1.0)]
-    autoland_executor.on_mavlink(DRONE, param_value("RTL_AUTOLAND", 1))
+    assert sent_param_sets(reader) == [("RTL_AUTOLAND", 3.0)]
+    autoland_executor.on_mavlink(DRONE, param_value("RTL_AUTOLAND", 3))
 
     assert autoland_executor.take_results() == []
-    assert "RTL autoland setup of drone 3: RTL_AUTOLAND=1 (ACCEPTED)" in caplog.text
+    assert "RTL autoland setup of drone 3: RTL_AUTOLAND=3 (ACCEPTED)" in caplog.text
     autoland_executor.tick()
     assert len(sent_param_sets(reader)) == 1                  # only once per aircraft
 
@@ -1567,14 +1693,14 @@ def test_rtl_autoland_not_set_is_warned(autoland_executor, clock, caplog, answer
         autoland_executor.on_mavlink(DRONE, param_value("RTL_AUTOLAND", answer))
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING" and "RTL autoland setup" in r.getMessage()]
     assert warnings == [f"RTL autoland setup of drone 3: RTL_AUTOLAND skipped ({skipped}); "
-                        f"a TAKEOFF after a LAND may be refused (FAILED)"]
+                        f"a TAKEOFF may be refused (FAILED)"]
 
 
 def test_takeoff_waits_for_rtl_autoland(autoland_executor, reader):
     autoland_executor.tick()
     autoland_executor.handle_message(command("TAKEOFF", {"alt": 60}))
     assert sent_names(reader) == ["param_set"]                # the TAKEOFF has not started yet
-    autoland_executor.on_mavlink(DRONE, param_value("RTL_AUTOLAND", 1))
+    autoland_executor.on_mavlink(DRONE, param_value("RTL_AUTOLAND", 3))
     assert sent_names(reader) == ["param_set", "mission_request_list"]
 
 
@@ -1586,8 +1712,8 @@ def test_setups_run_terrain_then_rtl_autoland_then_battery(reader, clock):
     every.on_mavlink(DRONE, param_value("TERRAIN_ENABLE", 1))
     every.on_mavlink(DRONE, param_value("TERRAIN_FOLLOW", 1))
     every.tick()
-    assert sent_param_sets(reader)[-1] == ("RTL_AUTOLAND", 1.0)
-    every.on_mavlink(DRONE, param_value("RTL_AUTOLAND", 1))
+    assert sent_param_sets(reader)[-1] == ("RTL_AUTOLAND", 3.0)
+    every.on_mavlink(DRONE, param_value("RTL_AUTOLAND", 3))
     every.tick()
     assert sent_param_sets(reader)[-1] == ("BATT_FS_LOW_ACT", 1.0)
 
