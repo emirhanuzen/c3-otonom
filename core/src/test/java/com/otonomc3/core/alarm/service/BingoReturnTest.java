@@ -75,7 +75,8 @@ class BingoReturnTest {
 		BingoProperties properties = new BingoProperties(true, autoRtl, d.defaultConsumptionPercentPerMin(),
 				d.minConsumptionPercentPerMin(), d.consumptionWindow(), d.minMeasurement(), d.cruiseSpeedMs(),
 				d.minGroundSpeedMs(), d.landingReservePercent(), d.safetyMarginPercent(), d.warnFactor(),
-				d.unreachableMarginPercent());
+				d.unreachableMarginPercent(), d.glideRatio(), d.impactRadiusFraction(), d.impactRadiusMinM(),
+				d.unmeasuredRadiusFactor());
 		return new BingoReturn(properties, liveStateService, new FlightPhaseResolver(), commandRepository,
 				commandService, alarmService, Clock.fixed(NOW, ZoneOffset.UTC));
 	}

@@ -1002,6 +1002,48 @@ body.drawer-open .leaflet-top.leaflet-left {
 	justify-content: center;
 }
 
+/* "SİM ARIZASI: BOŞALTMA" (sim profile only), on its own line under the values. */
+.drone-list .sim-fault {
+	grid-column: 2 / 9;
+	justify-self: start;
+}
+
+/* --- Estimated impact point (map.js updateImpact), only of a drone that cannot make it home ---------------- */
+
+.impact-mark {
+	background: none;
+	border: none;
+}
+
+.impact-mark svg {
+	display: block;
+}
+
+.impact-mark path {
+	fill: none;
+	stroke: var(--crit);
+	stroke-width: 2.5;
+	stroke-linecap: round;
+}
+
+.leaflet-tooltip.impact-label {
+	padding: 1px 5px;
+	border: 1px solid var(--crit);
+	border-radius: var(--radius-badge);
+	background: var(--label-bg);
+	box-shadow: none;
+	color: var(--crit-text);
+	font-family: var(--mono);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	line-height: 16px;
+	white-space: nowrap;
+}
+
+.leaflet-tooltip.impact-label::before {
+	display: none;
+}
+
 /* --- Drone markers ------------------------------------------------------------------------------- */
 
 /* Replaces Leaflet's default white box around divIcons; the icon has no size, its content is placed around the point. */
@@ -1474,9 +1516,18 @@ body.drawer-open .leaflet-top.leaflet-left {
 }
 
 /* "EVE ULAŞAMAZ": a status label in place of the number, so in label weight. */
+/* "EVE ULAŞAMAZ" is never cut: where it does not fit beside the percentage it moves to its own line. */
+.battery-line:has(> .return-need.unreachable) {
+	flex-wrap: wrap;
+	row-gap: 0;
+}
+
 .return-need.unreachable {
+	flex: none;
+	overflow: visible;
 	font-weight: 600;
 	letter-spacing: 0.02em;
+	text-overflow: clip;
 }
 
 .meter {

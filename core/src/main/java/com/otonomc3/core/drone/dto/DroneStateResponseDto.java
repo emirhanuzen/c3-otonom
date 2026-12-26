@@ -39,8 +39,10 @@ import io.swagger.v3.oas.annotations.media.Schema;
  * @param missionOutdated the assigned mission was edited after its upload: the drone flies an old version
  * @param returnBattery the battery a drone in the air needs to fly home and land (ReturnBatteryEstimator);
  *                      null on the ground, while landing, or when its position or home is unknown
+ * @param simFaults the fault injections in effect on a SITL aircraft (TelemetryMessageDto.SimFaults); only while
+ *                  the sim profile is on (otonom.sim.enabled), else null
  *
- * The last eight were added later; clients ignoring them are unaffected.
+ * The last nine were added later; clients ignoring them are unaffected.
  */
 public record DroneStateResponseDto(
 		Integer droneId,
@@ -91,12 +93,44 @@ public record DroneStateResponseDto(
 		boolean missionOutdated,
 		@Schema(description = "Havadaki İHA'nın eve dönüp inmesi için gereken batarya (bingo tahmini); yerde, "
 				+ "iniyorken ya da konum/ev bilinmiyorsa null. Sonradan eklendi")
-		ReturnBatteryDto returnBattery) {
+		ReturnBatteryDto returnBattery,
+		@Schema(description = "Yalnız simülasyon profilinde: İHA'da açık arıza enjeksiyonları (SITL parametrelerinden "
+				+ "okunur; FAULT_RESET'e kadar, SITL yeniden başlasa bile açık kalır). Simülasyon kapalıysa, "
+				+ "adaptör hiçbirini okuyamadıysa ya da eski adaptörde null. Sonradan eklendi")
+		TelemetryMessageDto.SimFaults simFaults) {
 
-	/** What the core works out for the card besides the telemetry (DroneStateAssembler); DroneMapper copies it in. */
-	public record View(FlightPhase flightPhase, Map<CommandType, CommandAvailabilityDto> availableCommands,
+	/** Without the simulator faults (none). */
+	public DroneStateResponseDto(Integer droneId, LinkStatus linkStatus, Instant lastSeenAt, long ageMs,
+			UUID sessionId, Long seq, Instant timestamp, TelemetryMessageDto.Position position,
+			TelemetryMessageDto.Velocity velocity, TelemetryMessageDto.Battery battery, TelemetryMessageDto.Gps gps,
+			TelemetryMessageDto.Status status, TelemetryMessageDto.Home home, TelemetryMessageDto.Attitude attitude,
+			Double missionProgress, Integer missionLap, TelemetryMessageDto.Terrain terrain,
+			TelemetryMessageDto.Navigation navigation, Double missionDeviation, MissionProgress.Phase missionPhase,
+			Double missionToFirstM, FlightPhase flightPhase, Map<CommandType, CommandAvailabilityDto> availableCommands,
 			String statusText, CommandType primaryCommand, String missionName, boolean missionOutdated,
 			ReturnBatteryDto returnBattery) {
+		this(droneId, linkStatus, lastSeenAt, ageMs, sessionId, seq, timestamp, position, velocity, battery, gps,
+				status, home, attitude, missionProgress, missionLap, terrain, navigation, missionDeviation,
+				missionPhase, missionToFirstM, flightPhase, availableCommands, statusText, primaryCommand, missionName,
+				missionOutdated, returnBattery, null);
+	}
+
+	/**
+	 * What the core works out for the card besides the telemetry (DroneStateAssembler); DroneMapper copies it in.
+	 *
+	 * @param simFaults the telemetry's simFaults while the sim profile is on, else null
+	 */
+	public record View(FlightPhase flightPhase, Map<CommandType, CommandAvailabilityDto> availableCommands,
+			String statusText, CommandType primaryCommand, String missionName, boolean missionOutdated,
+			ReturnBatteryDto returnBattery, TelemetryMessageDto.SimFaults simFaults) {
+
+		/** Without the simulator faults. */
+		public View(FlightPhase flightPhase, Map<CommandType, CommandAvailabilityDto> availableCommands,
+				String statusText, CommandType primaryCommand, String missionName, boolean missionOutdated,
+				ReturnBatteryDto returnBattery) {
+			this(flightPhase, availableCommands, statusText, primaryCommand, missionName, missionOutdated,
+					returnBattery, null);
+		}
 
 		/** Without the return battery (unknown). */
 		public View(FlightPhase flightPhase, Map<CommandType, CommandAvailabilityDto> availableCommands,

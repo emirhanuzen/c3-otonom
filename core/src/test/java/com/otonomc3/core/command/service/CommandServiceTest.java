@@ -499,7 +499,42 @@ class CommandServiceTest {
 	}
 
 	@ParameterizedTest
-	@EnumSource(value = CommandType.class, names = { "FAULT_BATTERY_DRAIN", "FAULT_LOW_ALTITUDE", "FAULT_RESET" })
+	@EnumSource(value = CommandType.class, names = { "FAULT_LINK_DROP_OFF" })
+	void linkDropOffIsSentToADroneThatIsNotOnline(CommandType type) throws Exception {
+		// The drop itself makes the drone STALE, then LOST; ending it early must still be possible.
+		for (LinkStatus link : List.of(LinkStatus.STALE, LinkStatus.LOST)) {
+			when(liveStateService.find(2)).thenReturn(Optional.of(state(2, link)));
+			assertThat(service(true).issue(2, type, null).status()).isEqualTo(CommandStatus.PENDING);
+		}
+		verify(publisher, times(2)).publish(any());
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = CommandType.class, names = { "FAULT_BATTERY_DRAIN_OFF", "FAULT_LOW_ALTITUDE_OFF",
+			"FAULT_BATTERY_CAPACITY_OFF", "FAULT_LINK_DROP", "FAULT_RESET" })
+	void otherSimFaultsNeedAnOnlineDrone(CommandType type) {
+		when(liveStateService.find(2)).thenReturn(Optional.of(state(2, LinkStatus.STALE)));
+
+		assertThatThrownBy(() -> service(true).issue(2, type, type == CommandType.FAULT_LINK_DROP
+				? Map.of("seconds", 5) : null)).isInstanceOf(DroneNotOnlineException.class);
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = CommandType.class, names = { "FAULT_BATTERY_DRAIN_OFF", "FAULT_LOW_ALTITUDE_OFF",
+			"FAULT_LINK_DROP_OFF", "FAULT_BATTERY_CAPACITY_OFF" })
+	void faultOffCommandsTakeNoParamsAndNeedTheSimulation(CommandType type) throws Exception {
+		assertThat(type.isSimFault()).isTrue();
+		assertThat(CommandValidator.validate(type, Map.of("enabled", true))).isEmpty();
+		assertThatThrownBy(() -> service(false).issue(1, type, null)).isInstanceOf(SimDisabledException.class);
+
+		CommandDto command = service(true).issue(1, type, null);
+		assertThat(command.status()).isEqualTo(CommandStatus.PENDING);
+		assertThat(command.params()).isEmpty();
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = CommandType.class, names = { "FAULT_BATTERY_DRAIN", "FAULT_LOW_ALTITUDE", "FAULT_RESET",
+			"FAULT_BATTERY_DRAIN_OFF", "FAULT_LOW_ALTITUDE_OFF", "FAULT_LINK_DROP_OFF", "FAULT_BATTERY_CAPACITY_OFF" })
 	void simFaultsAreSentToADroneOnTheGround(CommandType type) throws Exception {
 		when(liveStateService.find(1)).thenReturn(Optional.of(state(1, false, 0.0)));
 

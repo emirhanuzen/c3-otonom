@@ -23,6 +23,7 @@ public final class Telemetry {
 	private double lon = 39.3;
 	private TelemetryMessageDto.Home home;
 	private Integer missionSeq;
+	private TelemetryMessageDto.SimFaults simFaults;
 
 	public static Telemetry drone() {
 		return new Telemetry();
@@ -83,6 +84,11 @@ public final class Telemetry {
 		return this;
 	}
 
+	public Telemetry simFaults(TelemetryMessageDto.SimFaults value) {
+		simFaults = value;
+		return this;
+	}
+
 	public Telemetry missionSeq(Integer value) {
 		missionSeq = value;
 		return this;
@@ -100,7 +106,7 @@ public final class Telemetry {
 		TelemetryMessageDto.Battery batteryValue = battery == null ? null
 				: new TelemetryMessageDto.Battery(battery, 11.1);
 		return new TelemetryMessageDto(2, UUID.nameUUIDFromBytes(new byte[] { 1 }), 1, 1L, T0, position, velocity,
-				batteryValue, null, status, home, null, terrain, null);
+				batteryValue, null, status, home, null, terrain, null, simFaults);
 	}
 
 	public DroneLiveState state() {

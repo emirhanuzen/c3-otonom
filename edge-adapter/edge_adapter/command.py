@@ -46,6 +46,13 @@ class CommandType(enum.Enum):
     FAULT_LOW_ALTITUDE = "FAULT_LOW_ALTITUDE"
     FAULT_LINK_DROP = "FAULT_LINK_DROP"          # params: seconds (1..60)
     FAULT_RESET = "FAULT_RESET"
+    # Each turns one fault off and leaves the others (and the battery charge) as they are; no params.
+    # Separate types rather than an "enabled" param, so an older adapter rejects them instead of turning
+    # the fault on.
+    FAULT_BATTERY_DRAIN_OFF = "FAULT_BATTERY_DRAIN_OFF"        # BATT_AMP_PERVLT back to 17
+    FAULT_LOW_ALTITUDE_OFF = "FAULT_LOW_ALTITUDE_OFF"          # ALT_HOLD_RTL back to 100 m, no RTL
+    FAULT_LINK_DROP_OFF = "FAULT_LINK_DROP_OFF"                # ends a link drop early
+    FAULT_BATTERY_CAPACITY_OFF = "FAULT_BATTERY_CAPACITY_OFF"  # SIM_BATT_CAP_AH back to 0 (unlimited)
 
 
 class CommandStatus(enum.Enum):

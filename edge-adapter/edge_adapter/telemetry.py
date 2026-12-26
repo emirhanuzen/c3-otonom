@@ -82,6 +82,22 @@ class Home:
 
 
 @dataclass(frozen=True)
+class SimFaults:
+    """Fault injections (FAULT_* commands) in effect on a SITL aircraft, read from its parameters.
+
+    They stay until FAULT_RESET, also across a SITL restart (the parameters are kept in its EEPROM).
+    None: the parameter did not answer.
+    """
+    battery_drain: bool | None = None             # the battery percentage falls faster than normal
+    battery_drain_factor: float | None = None     # how many times faster
+    battery_capacity_limited: bool | None = None  # the simulated pack is not unlimited: it runs flat
+    battery_capacity_ah: float | None = None      # its capacity, amp-hours (0 = unlimited)
+    gps_loss: bool | None = None                  # the simulated GPS is off
+    low_rtl_altitude: bool | None = None          # the RTL altitude is very low (FAULT_LOW_ALTITUDE)
+    rtl_altitude_m: float | None = None           # the RTL altitude, metres
+
+
+@dataclass(frozen=True)
 class DroneTelemetry:
     drone_id: int
     position: Position = field(default_factory=Position)
@@ -93,3 +109,4 @@ class DroneTelemetry:
     attitude: Attitude = field(default_factory=Attitude)
     terrain: Terrain = field(default_factory=Terrain)
     navigation: Navigation = field(default_factory=Navigation)
+    sim_faults: SimFaults | None = None    # None: not read (yet), or not a SITL aircraft

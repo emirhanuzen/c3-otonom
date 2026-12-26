@@ -41,6 +41,28 @@ class TelemetryMessageDtoTest {
 	}
 
 	@Test
+	void readsTheSimulatorFaultsAndTakesThemAsUnknownWhenMissing() {
+		String json = """
+				{"schemaVersion":2,"droneId":1,"sessionId":"6f1c2a4e-9b1d-4c3e-8a7f-2d5e6b7c8d9e","seq":0,
+				 "timestamp":"2026-10-24T12:34:56.789Z",
+				 "simFaults":{"batteryDrain":true,"batteryDrainFactor":4.0,"batteryCapacityLimited":false,
+				              "batteryCapacityAh":0.0,"gpsLoss":null,"lowRtlAltitude":false,"rtlAltitudeM":100.0,
+				              "someFutureFault":true}}
+				""";
+
+		TelemetryMessageDto message = jsonMapper.readValue(json, TelemetryMessageDto.class);
+
+		assertThat(message.simFaults()).isEqualTo(
+				new TelemetryMessageDto.SimFaults(true, 4.0, false, 0.0, null, false, 100.0));
+		assertThat(jsonMapper.readValue("""
+				{"schemaVersion":2,"droneId":1,"seq":0,"simFaults":null}
+				""", TelemetryMessageDto.class).simFaults()).isNull();
+		assertThat(jsonMapper.readValue("""
+				{"schemaVersion":2,"droneId":1,"seq":0}
+				""", TelemetryMessageDto.class).simFaults()).isNull();
+	}
+
+	@Test
 	void readsTheOnboardFenceFieldsOfTheStatus() {
 		String json = """
 				{"schemaVersion":2,"droneId":1,"sessionId":"6f1c2a4e-9b1d-4c3e-8a7f-2d5e6b7c8d9e","seq":0,

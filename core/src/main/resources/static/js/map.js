@@ -57,6 +57,10 @@
  */
 (() => {
 	const Ui = window.OtonomUi;
+	/** "SİM ARIZASI: …" badges (sim-fault-logic.js); the core sends simFaults only in the sim profile. */
+	const SimFaultLogic = window.OtonomSimFaults;
+	/** Texts of the estimated impact point of a drone that cannot make it home (impact-logic.js). */
+	const Impact = window.OtonomImpact;
 	const MissionLogic = window.OtonomMissionLogic;
 	const CENTER = [38.6069, 39.2914]; // Elazığ Airport
 	const ZOOM = 14;
@@ -175,11 +179,12 @@
 				entry.symbolKey = null;
 				updateMarker(entry);
 			}
+			updateImpact(entry);
 		});
 	});
 
 	/**
-	 * droneId -> { state, marker, vector, symbolKey, segments, listItem }. segments are the trail's
+	 * droneId -> { state, marker, vector, impact, symbolKey, segments, listItem }. segments are the trail's
 	 * pieces, oldest first: { line, points, startedAt }, points being { latLng, time }.
 	 */
 	const drones = new Map();
@@ -192,6 +197,20 @@
 	 * labels always stay above the trails.
 	 */
 	const trailLayer = L.layerGroup().addTo(map);
+
+	/**
+	 * Estimated impact points (core: returnBattery.impactPoint), only of drones that cannot make it home; nothing
+	 * otherwise (DESIGN.md 1.1). Per drone: a --crit dashed line from the drone, the uncertainty circle and an X.
+	 */
+	const impactLayer = L.layerGroup().addTo(map);
+	const IMPACT_ICON = L.divIcon({
+		className: 'impact-mark',
+		html: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 3 L13 13 M13 3 L3 13"/></svg>',
+		iconSize: [16, 16],
+		iconAnchor: [8, 8],
+	});
+	// Panning or zooming may move an impact label under the selected drone's card, or out from under it.
+	map.on('moveend', () => drones.forEach((entry) => placeImpactLabel(entry)));
 
 	/** Set once the drawers are set up (missions.js renders into the "Görevler" drawer). */
 	let missions = null;
@@ -442,6 +461,7 @@
 					<h2 class="card-name"></h2>
 					<span class="pill mode-pill" title="Uçuş modu"></span>
 					<span class="pill arm-pill"></span>
+					<span class="pill warn sim-fault-pill" hidden></span>
 					<span class="card-link"><span class="link-icon"></span><span class="link-text"></span></span>
 					<span class="command-target" hidden></span>
 					<span class="card-operation" hidden></span>
@@ -506,6 +526,7 @@
 		card.name = cardEl.querySelector('.card-name');
 		card.mode = cardEl.querySelector('.mode-pill');
 		card.arm = cardEl.querySelector('.arm-pill');
+		card.simFault = cardEl.querySelector('.sim-fault-pill');
 		card.linkIcon = cardEl.querySelector('.card-link .link-icon');
 		card.linkText = cardEl.querySelector('.card-link .link-text');
 		card.compassStrip = cardEl.querySelector('.compass-strip');
@@ -546,6 +567,7 @@
 		card.arm.textContent = armed == null ? 'ARM ?' : (armed ? 'ARMED' : 'SAFE');
 		card.arm.className = `pill arm-pill${armed ? ' crit' : ''}`;
 		card.arm.title = armed == null ? 'Motorların durumu bilinmiyor' : (armed ? 'Motorlar açık' : 'Motorlar kapalı');
+		renderSimFaultBadge(card.simFault, state.simFaults);
 
 		const ageS = state.ageMs / 1000;
 		Ui.setStatusIcon(card.linkIcon, Ui.LINK_KINDS[state.linkStatus], LINK_LABELS[state.linkStatus] ?? '');
@@ -684,13 +706,27 @@
 			: (need.level === 'CRITICAL' ? ' crit-text' : (need.level === 'WARNING' ? ' warn-text' : ''))}`;
 		const km = Ui.formatNumber(need.distanceM / 1000, 1);
 		const consumption = Ui.formatNumber(need.consumptionPerMin, 1);
-		element.title = `Eve dönüp inmek için gereken batarya: %${need.requiredPercent} (${km} km düz çizgi, `
+		element.title = (need.unreachable ? 'EVE ULAŞAMAZ · ' : '') + `Eve dönüp inmek için gereken batarya: %${need.requiredPercent} (${km} km düz çizgi, `
 			+ `tüketim %${consumption}/dk, ${need.consumptionMeasured ? 'bu uçuşta ölçülen' : 'varsayılan'}; `
 			+ 'iniş ve güvenlik payı dahil)'
 			+ (need.unreachable ? ' · Kalan batarya yetmiyor, İHA eve ulaşamaz; nereye ineceğine operatör karar '
 				+ 'vermeli (otomatik eylem yok)' : '')
+			+ (Impact.impactOf({ returnBattery: need }) ? ` · ${Impact.title(need.impactPoint)}` : '')
 			+ (!need.unreachable && need.level === 'WARNING' ? ' · Bingo yaklaşıyor' : '')
 			+ (!need.unreachable && need.level === 'CRITICAL' ? ' · Bingo: eve dönülmeli' : '');
+	}
+
+	/**
+	 * "SİM ARIZASI: BOŞALTMA" (--warn badge) on the card and the list row while a simulator fault is on; hidden
+	 * otherwise, and always outside the sim profile (the core sends no simFaults there).
+	 */
+	function renderSimFaultBadge(element, simFaults) {
+		const text = SimFaultLogic.badgeText(simFaults, Ui.upper);
+		element.hidden = text == null;
+		if (text != null && element.textContent !== text) {
+			element.textContent = text;
+		}
+		element.title = SimFaultLogic.badgeTitle(simFaults);
 	}
 
 	/** The alarm engine's thresholds (otonom.alarm.battery-*-percent), for the color of the battery bar. */
@@ -846,6 +882,7 @@
 			+ '<span class="swatch" title="İHA rengi"></span><span class="mode" title="Uçuş modu"></span>'
 			+ '<span class="alt" title="İrtifa (eve göre)"></span><span class="speed" title="Yer hızı"></span>'
 			+ '<span class="battery" title="Batarya"></span><span class="alarm-level"></span>'
+			+ '<span class="sim-fault pill warn" hidden></span>'
 			+ '<span class="age" hidden></span>';
 		item.querySelector('.name').textContent = label(droneId);
 		item.querySelector('.swatch').style.background = droneColor(droneId);
@@ -899,6 +936,7 @@
 			alarmEl.innerHTML = '';
 			delete alarmEl.dataset.kind;
 		}
+		renderSimFaultBadge(listItem.querySelector('.sim-fault'), state.simFaults);
 		const age = listItem.querySelector('.age');
 		age.hidden = !stale;
 		if (stale) {
@@ -922,7 +960,7 @@
 		// The mission editor's altitude label follows the drone's terrain data.
 		const terrainChanged = entry?.state.terrain?.terrainStatus !== state.terrain?.terrainStatus;
 		if (!entry) {
-			entry = { segments: [], marker: null, vector: null, symbolKey: null };
+			entry = { segments: [], marker: null, vector: null, impact: null, symbolKey: null };
 			entry.listItem = createListItem(state.droneId);
 			drones.set(state.droneId, entry);
 			loadFenceStatus(state.droneId);
@@ -950,6 +988,7 @@
 			updateMarker(entry);
 		}
 		updateVector(entry);
+		updateImpact(entry);
 		updateListItem(entry);
 		updateFleetSummary();
 		missions.updateProgress();
@@ -1175,6 +1214,82 @@
 		}
 	}
 
+	/**
+	 * The estimated impact point of a drone that cannot make it home (Impact.impactOf): a --crit dashed line from
+	 * the drone, a dashed uncertainty circle, an X and the mono label "Tahmini düşme ±300 m"; for the selected drone
+	 * the label also gives the distance, the time and the no-fly zone it lies in. Removed as soon as the core sends
+	 * none (the drone can make it home again, landed, or its position is unknown). Faded with stale data.
+	 */
+	function updateImpact(entry) {
+		const { state } = entry;
+		const point = Impact.impactOf(state);
+		const start = positionOf(state);
+		if (!point || !start) {
+			if (entry.impact) {
+				impactLayer.removeLayer(entry.impact.line);
+				impactLayer.removeLayer(entry.impact.circle);
+				impactLayer.removeLayer(entry.impact.mark);
+				entry.impact = null;
+			}
+			return;
+		}
+		const end = L.latLng(point.lat, point.lon);
+		const crit = Ui.color('--crit');
+		const fade = isStale(state) ? STALE_OPACITY : 1;
+		const lineStyle = { color: crit, weight: 2, opacity: 0.9 * fade, dashArray: '6 6' };
+		const circleStyle = { color: crit, weight: 1.5, opacity: 0.8 * fade, dashArray: '4 4', fillColor: crit,
+			fillOpacity: 0.08 * fade };
+		if (!entry.impact) {
+			const common = { interactive: false, pane: 'vectors' };
+			entry.impact = {
+				line: L.polyline([start, end], { ...lineStyle, ...common }).addTo(impactLayer),
+				circle: L.circle(end, { radius: point.radiusM, ...circleStyle, ...common }).addTo(impactLayer),
+				mark: L.marker(end, { icon: IMPACT_ICON, interactive: false, keyboard: false }).addTo(impactLayer),
+			};
+			entry.impact.mark.bindTooltip('', { permanent: true, direction: 'right', offset: [10, 0],
+				className: 'impact-label' });
+		} else {
+			entry.impact.line.setLatLngs([start, end]).setStyle(lineStyle);
+			entry.impact.circle.setLatLng(end).setRadius(point.radiusM).setStyle(circleStyle);
+			entry.impact.mark.setLatLng(end);
+		}
+		entry.impact.mark.setOpacity(fade);
+		const lines = state.droneId === selectedDroneId ? Impact.detailLines(point) : [Impact.label(point)];
+		const html = lines.map((line) => Ui.escapeHtml(line)).join('<br>');
+		const tooltip = entry.impact.mark.getTooltip();
+		if (tooltip.getContent() !== html) {
+			tooltip.setContent(html);
+		}
+		placeImpactLabel(entry);
+	}
+
+	/**
+	 * The impact label on the side of its X where it does not run under the selected drone's card (Impact.labelPlacement);
+	 * to the right when no card is open. Placed again whenever the map moves.
+	 */
+	function placeImpactLabel(entry) {
+		const tooltip = entry.impact?.mark.getTooltip();
+		const element = tooltip?.getElement();
+		if (!element) {
+			return;
+		}
+		let place = { side: 'right', offset: Impact.labelOffset('right') };
+		if (!cardEl.hidden) {
+			const origin = map.getContainer().getBoundingClientRect();
+			const box = cardEl.getBoundingClientRect();
+			const card = { left: box.left - origin.left, top: box.top - origin.top, right: box.right - origin.left,
+				bottom: box.bottom - origin.top };
+			const at = map.latLngToContainerPoint(entry.impact.mark.getLatLng());
+			place = Impact.labelPlacement(at.x, at.y, { width: element.offsetWidth, height: element.offsetHeight }, [card]);
+		}
+		const offset = tooltip.options.offset;
+		if (tooltip.options.direction !== place.side || offset?.[0] !== place.offset[0] || offset?.[1] !== place.offset[1]) {
+			tooltip.options.direction = place.side;
+			tooltip.options.offset = place.offset;
+			tooltip.update();
+		}
+	}
+
 	// --- Onboard fences -------------------------------------------------------------
 
 	function fenceText(fence) {
@@ -1267,6 +1382,7 @@
 				if (entry.marker) {
 					updateMarker(entry);
 				}
+				updateImpact(entry);    // the selected drone's label also gives the distance and the time
 			}
 		});
 		updateCommandControls();

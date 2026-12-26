@@ -70,7 +70,25 @@ public enum CommandType {
 	/** Params: seconds (1..60). */
 	FAULT_LINK_DROP(true),
 
-	FAULT_RESET(true);
+	FAULT_RESET(true),
+
+	/*
+	 * Each turns one fault off and leaves the others, and the battery charge, as they are; no params.
+	 * Separate types rather than an "enabled" param, so an older adapter rejects them (unknown type)
+	 * instead of turning the fault on.
+	 */
+
+	/** BATT_AMP_PERVLT back to SITL's 17; the battery is not refilled. */
+	FAULT_BATTERY_DRAIN_OFF(true),
+
+	/** ALT_HOLD_RTL back to 100 m, without an RTL. */
+	FAULT_LOW_ALTITUDE_OFF(true),
+
+	/** Ends a FAULT_LINK_DROP early; also taken while the drone's link is not ONLINE (the drop makes it so). */
+	FAULT_LINK_DROP_OFF(true),
+
+	/** SIM_BATT_CAP_AH back to 0 (SITL's unlimited simulated pack). */
+	FAULT_BATTERY_CAPACITY_OFF(true);
 
 	private final boolean simFault;
 

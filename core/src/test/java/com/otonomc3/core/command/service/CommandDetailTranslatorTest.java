@@ -39,6 +39,18 @@ class CommandDetailTranslatorTest {
 	}
 
 	@Test
+	void translatesTheSingleFaultOffs() {
+		assertThat(CommandDetailTranslator.translate("battery drain off: BATT_AMP_PERVLT=17"))
+				.isEqualTo("Batarya boşaltma durduruldu (batarya doldurulmadı) (battery drain off: BATT_AMP_PERVLT=17)");
+		assertThat(CommandDetailTranslator.translate("low RTL altitude off: ALT_HOLD_RTL=10000"))
+				.startsWith("Eve dönüş irtifası 100 m'ye döndürüldü (");
+		assertThat(CommandDetailTranslator.translate("battery capacity unlimited: SIM_BATT_CAP_AH=0"))
+				.startsWith("Simülasyon batarya kapasitesi sınırsıza döndürüldü (");
+		assertThat(CommandDetailTranslator.translate("telemetry of drone 2 is published again"))
+				.startsWith("İHA 2 telemetrisi yeniden yayınlanıyor (");
+	}
+
+	@Test
 	void saysWhenTheAutopilotGaveNoReason() {
 		assertThat(CommandDetailTranslator.translate("arming refused by the aircraft: MAV_RESULT_DENIED; "
 				+ "the autopilot reported no reason, see the MAVProxy console"))

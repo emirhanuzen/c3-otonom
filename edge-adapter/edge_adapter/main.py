@@ -14,8 +14,10 @@ What it does, in a single loop (no threads):
      (docs/contracts/command-v1.md). An aircraft under FAULT_LINK_DROP gets
      no snapshots for the requested time.
   7. Once per aircraft: sets TERRAIN_ENABLE / TERRAIN_FOLLOW (1, or 0 with
-     ADAPTER_ONBOARD_TERRAIN=false), RTL_AUTOLAND=1 and the battery failsafe, and logs
+     ADAPTER_ONBOARD_TERRAIN=false), RTL_AUTOLAND=3 (go-around only) and the battery failsafe, and logs
      when its terrain data is missing or still loading (terrain_watch.py).
+  8. On every (re)connect of an aircraft and after every FAULT_* command: reads the SITL
+     fault parameters and publishes them as the snapshot's simFaults.
 
 Data flow of one snapshot:
   mavlink_reader (raw MAVLink messages) -> mavlink_mapper (DroneTelemetry)
@@ -81,7 +83,8 @@ def run():
                               config.rabbitmq_user, config.rabbitmq_password,
                               max_backoff_s=config.rabbitmq_max_backoff_s)
     # When an aircraft is first heard: setup_terrain sets TERRAIN_ENABLE / TERRAIN_FOLLOW (1 with
-    # onboard terrain, else 0); setup_rtl_autoland sets RTL_AUTOLAND=1 so the landing mission LAND
+    # onboard terrain, else 0); setup_rtl_autoland sets RTL_AUTOLAND=3 (go-around only: passes the
+    # DO_LAND_START arming check without changing RTL) so the landing mission LAND
     # leaves behind does not block the next arming; setup_battery makes its battery failsafe
     # return home (BATT_FS_*_ACT, BATT_*_VOLT, BATT_*_MAH); setup_sim_battery_check warns when SIM_BATT_CAP_AH or
     # BATT_AMP_PERVLT were left off by a FAULT_BATTERY_DRAIN (kept in the EEPROM across SITL restarts).
@@ -89,12 +92,14 @@ def run():
     executor = CommandExecutor(reader, setup_terrain=True, setup_battery=True, setup_rtl_autoland=True,
                                setup_sim_battery_check=True, onboard_terrain=config.onboard_terrain,
                                battery_low_volt=config.battery_low_volt,
-                               battery_critical_volt=config.battery_critical_volt)
+                               battery_critical_volt=config.battery_critical_volt, read_sim_faults=True)
     log.info("Battery failsafe voltages %g V / %g V (ADAPTER_BATT_LOW_VOLT / ADAPTER_BATT_CRT_VOLT)",
              config.battery_low_volt, config.battery_critical_volt)
     terrain = TerrainWatch(onboard_terrain=config.onboard_terrain)
     # COMMAND_ACK / PARAM_VALUE read by reader.poll() go straight to the waiting commands.
     reader.add_listener(executor.on_mavlink)
+    # On every (re)connect the SITL fault parameters are read again (telemetry simFaults): they survive a SITL restart.
+    reader.add_connect_listener(executor.on_connect)
 
     publish_period = 1 / config.publish_rate_hz
     seq = defaultdict(int)       # next sequence number per aircraft, starts at 0
@@ -123,7 +128,7 @@ def run():
                 for drone_id, state in reader.fresh_drones(config.stale_after_s):
                     if executor.is_link_dropped(drone_id):
                         continue  # FAULT_LINK_DROP: the core must see this aircraft go silent
-                    telemetry = to_telemetry(drone_id, state)
+                    telemetry = to_telemetry(drone_id, state, executor.sim_faults(drone_id))
                     terrain.update(drone_id, telemetry.terrain.status)
                     outbox.append(drone_id, to_json(build_snapshot(telemetry, session_id, seq[drone_id], timestamp)))
                     seq[drone_id] += 1

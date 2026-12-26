@@ -125,7 +125,13 @@ public final class CommandDetailTranslator {
 			rule("fence (\\S+): fence items cleared, .*", m -> "Yasak bölgeler temizlendi, fence kapatıldı"),
 			rule("telemetry of drone (\\d+) is not published for ([\\d.]+) s",
 					m -> "İHA " + m.group(1) + " telemetrisi " + m.group(2) + " sn yayınlanmayacak"),
+			rule("telemetry of drone (\\d+) is published again",
+					m -> "İHA " + m.group(1) + " telemetrisi yeniden yayınlanıyor"),
 			rule("faults reset: .*", m -> "Arızalar sıfırlandı"),
+			// The single fault offs (FAULT_*_OFF).
+			rule("battery drain off: .*", m -> "Batarya boşaltma durduruldu (batarya doldurulmadı)"),
+			rule("low RTL altitude off: .*", m -> "Eve dönüş irtifası 100 m'ye döndürüldü"),
+			rule("battery capacity unlimited: .*", m -> "Simülasyon batarya kapasitesi sınırsıza döndürüldü"),
 			rule("battery drain x(\\d+): .*",
 					m -> "Batarya tüketimi " + m.group(1) + " kat hızlandırıldı"),
 			rule("SIM_BATT_CAP_AH=([\\d.]+)", m -> "Simülasyon batarya kapasitesi " + m.group(1) + " Ah yapıldı"),

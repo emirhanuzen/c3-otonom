@@ -18,9 +18,13 @@ UINT8_UNKNOWN = 255
 UINT16_UNKNOWN = 65535
 
 
-def to_telemetry(drone_id, state):
-    """Build the DroneTelemetry of one aircraft from its DroneState."""
+def to_telemetry(drone_id, state, sim_faults=None):
+    """Build the DroneTelemetry of one aircraft from its DroneState.
+
+    sim_faults: the SimFaults the command executor last read from its parameters, or None.
+    """
     return DroneTelemetry(
+        sim_faults=sim_faults,
         drone_id=drone_id,
         position=_position(state.messages.get("GLOBAL_POSITION_INT")),
         velocity=_velocity(state.messages.get("VFR_HUD")),

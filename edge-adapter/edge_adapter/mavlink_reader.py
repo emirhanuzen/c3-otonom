@@ -82,10 +82,17 @@ class MavlinkReader:
         self._drone_links = {}
         # Called as listener(system_id, msg) for every FORWARDED message.
         self._listeners = []
+        # Called as listener(system_id) when an autopilot is first heard on a newly opened link.
+        self._connect_listeners = []
 
     def add_listener(self, listener):
         """Register listener(system_id, msg), called for every FORWARDED message."""
         self._listeners.append(listener)
+
+    def add_connect_listener(self, listener):
+        """Register listener(system_id), called when an autopilot answers on a newly opened link: the first
+        time it is heard, and again after every reconnect (a SITL restart, for example)."""
+        self._connect_listeners.append(listener)
 
     def latest(self, sysid, kind):
         """The latest stored message of this WANTED type from aircraft sysid, or None."""
@@ -159,6 +166,11 @@ class MavlinkReader:
         link.stream_requested = True
         log.info("Aircraft %d answered on %s, telemetry stream requested at %d Hz",
                  msg.get_srcSystem(), link.connection_string, self.stream_rate_hz)
+        for listener in self._connect_listeners:
+            try:
+                listener(msg.get_srcSystem())
+            except Exception:  # noqa: BLE001 - one bad listener must not stop reading
+                log.exception("Connect listener failed for aircraft %d", msg.get_srcSystem())
 
     # --- Polling --------------------------------------------------------------
     def poll(self):

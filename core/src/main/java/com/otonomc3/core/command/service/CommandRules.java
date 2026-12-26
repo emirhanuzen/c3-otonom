@@ -36,7 +36,7 @@ import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
  * (and the FAULT_* types with the simulation on) are allowed, every other type is refused with
  * {@link #PHASE_UNKNOWN}. RTL on the ground is disabled on the card (it would do nothing) but the API
  * still takes it ({@link #API_EXEMPT}); so are FENCE_UPLOAD and the FAULT_* types. A drone whose link is
- * not ONLINE takes nothing.
+ * not ONLINE takes nothing but FAULT_LINK_DROP_OFF ({@link #LINK_EXEMPT}).
  */
 public final class CommandRules {
 
@@ -53,9 +53,13 @@ public final class CommandRules {
 	public static final String PHASE_UNKNOWN = "İHA'nın uçuş durumu bilinmiyor";
 
 	/** Refused on the card but still taken by the API in every phase. */
-	public static final Set<CommandType> API_EXEMPT = EnumSet.of(CommandType.RTL, CommandType.FENCE_UPLOAD,
-			CommandType.FAULT_BATTERY_DRAIN, CommandType.FAULT_GPS_LOSS, CommandType.FAULT_LOW_ALTITUDE,
-			CommandType.FAULT_LINK_DROP, CommandType.FAULT_RESET);
+	public static final Set<CommandType> API_EXEMPT = apiExempt();
+
+	/**
+	 * Taken whatever the link status: FAULT_LINK_DROP_OFF ends the drop that made the drone STALE or LOST
+	 * (the adapter still reads its commands while it does not publish the telemetry).
+	 */
+	public static final Set<CommandType> LINK_EXEMPT = EnumSet.of(CommandType.FAULT_LINK_DROP_OFF);
 
 	private static final Set<CommandType> AIRBORNE_ONLY = EnumSet.of(CommandType.LOITER, CommandType.GOTO,
 			CommandType.RESUME_MISSION, CommandType.LAND);
@@ -64,12 +68,24 @@ public final class CommandRules {
 	private CommandRules() {
 	}
 
+	/** RTL, FENCE_UPLOAD and every FAULT_* type. */
+	private static Set<CommandType> apiExempt() {
+		Set<CommandType> exempt = EnumSet.of(CommandType.RTL, CommandType.FENCE_UPLOAD);
+		for (CommandType type : CommandType.values()) {
+			if (type.isSimFault()) {
+				exempt.add(type);
+			}
+		}
+		return exempt;
+	}
+
 	/** Every command type's availability for a drone in this phase and link state. */
 	public static Map<CommandType, CommandAvailabilityDto> availability(FlightPhase phase, LinkStatus linkStatus,
 			TelemetryMessageDto message, boolean simEnabled) {
 		Map<CommandType, CommandAvailabilityDto> result = new EnumMap<>(CommandType.class);
 		for (CommandType type : CommandType.values()) {
-			result.put(type, linkStatus != LinkStatus.ONLINE ? CommandAvailabilityDto.disabled(NOT_ONLINE)
+			result.put(type, linkStatus != LinkStatus.ONLINE && !LINK_EXEMPT.contains(type)
+					? CommandAvailabilityDto.disabled(NOT_ONLINE)
 					: availability(type, phase, message, simEnabled));
 		}
 		return result;

@@ -201,3 +201,44 @@ def test_mission_download_replies_go_to_listeners():
         command=mavlink.MAV_CMD_DO_LAND_START, current=0, autocontinue=1, param1=0, param2=0, param3=0,
         param4=0, x=0, y=0, z=0, mission_type=mission)), now=1.0)
     assert received == ["MISSION_COUNT", "MISSION_ITEM_INT"]
+
+
+def heartbeat_from(sysid=3):
+    return from_aircraft(mavlink.MAVLink_heartbeat_message(
+        type=mavlink.MAV_TYPE_FIXED_WING, autopilot=mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA,
+        base_mode=0, custom_mode=0, system_status=mavlink.MAV_STATE_STANDBY, mavlink_version=3), sysid=sysid)
+
+
+def test_connect_listeners_hear_every_newly_opened_link_once():
+    # The SITL fault parameters survive a SITL restart, so the executor reads them again after each reconnect.
+    reader, link = make_reader()
+    link.conn = RecordingConnection()
+    link.stream_requested = False
+    connected = []
+    reader.add_connect_listener(connected.append)
+
+    reader._handle(link, heartbeat_from(), now=1.0)
+    reader._handle(link, heartbeat_from(), now=2.0)    # the same link: no new connection
+    assert connected == [3]
+
+    link.stream_requested = False                      # what a reconnect (_try_connect) does
+    reader._handle(link, heartbeat_from(), now=10.0)
+    assert connected == [3, 3]
+    assert reader.connection_for(3) is link.conn       # known before the listener runs
+
+
+def test_failing_connect_listener_does_not_stop_reading():
+    reader, link = make_reader()
+    link.conn = RecordingConnection()
+    link.stream_requested = False
+    heard = []
+
+    def broken(sysid):
+        raise RuntimeError("boom")
+
+    reader.add_connect_listener(broken)
+    reader.add_connect_listener(heard.append)
+    reader._handle(link, heartbeat_from(), now=1.0)
+
+    assert heard == [3]
+    assert reader.latest(3, "HEARTBEAT") is not None

@@ -19,9 +19,13 @@ window.OtonomCommands = (() => {
 		FENCE_UPLOAD: 'Otopilot bölgeleri',
 		FAULT_BATTERY_DRAIN: 'Bataryayı boşalt',
 		FAULT_GPS_LOSS: 'GPS arızası',
-		FAULT_LOW_ALTITUDE: 'Alçak irtifa',
+		FAULT_LOW_ALTITUDE: 'Alçak eve dönüş',
 		FAULT_LINK_DROP: 'Bağlantıyı kes',
-		FAULT_RESET: 'Sıfırla',
+		FAULT_RESET: 'Tüm arızaları kapat ve bataryayı doldur',
+		FAULT_BATTERY_DRAIN_OFF: 'Boşaltmayı durdur',
+		FAULT_LOW_ALTITUDE_OFF: 'Alçak dönüşü kapat',
+		FAULT_LINK_DROP_OFF: 'Bağlantı kesmeyi bitir',
+		FAULT_BATTERY_CAPACITY_OFF: 'Batarya kapasitesini düzelt',
 	};
 
 	const STATUS_LABELS = {
@@ -106,7 +110,7 @@ window.OtonomCommands = (() => {
 	function typeLabel(command) {
 		const base = TYPE_LABELS[command.type] ?? command.type;
 		if (command.type === 'FAULT_GPS_LOSS' && command.params?.enabled != null) {
-			return command.params.enabled ? 'GPS kes' : 'GPS aç';
+			return command.params.enabled ? 'GPS kes' : "GPS'i aç";
 		}
 		if (command.type === 'TAKEOFF' && command.params?.alt != null) {
 			return `${base} (${command.params.alt} m)`;

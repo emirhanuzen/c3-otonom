@@ -119,11 +119,25 @@ class CommandRulesTest {
 		if (link == LinkStatus.ONLINE) {
 			assertThat(availability.get(CommandType.RTL).enabled()).isTrue();
 		} else {
-			assertThat(availability.values()).allSatisfy(value -> {
-				assertThat(value.enabled()).isFalse();
-				assertThat(value.reason()).isEqualTo("Bağlantı yok, komut gönderilemez");
+			availability.forEach((type, value) -> {
+				if (type == CommandType.FAULT_LINK_DROP_OFF) {
+					// The link drop is what made the drone STALE or LOST: it can still be ended early.
+					assertThat(value.enabled()).as("%s", type).isTrue();
+				} else {
+					assertThat(value.enabled()).as("%s", type).isFalse();
+					assertThat(value.reason()).isEqualTo("Bağlantı yok, komut gönderilemez");
+				}
 			});
 		}
+	}
+
+	@Test
+	void everySimFaultIsExemptFromThePhaseTable() {
+		for (CommandType type : CommandType.values()) {
+			assertThat(CommandRules.API_EXEMPT.contains(type)).as("%s", type)
+					.isEqualTo(type.isSimFault() || type == CommandType.RTL || type == CommandType.FENCE_UPLOAD);
+		}
+		assertThat(CommandRules.LINK_EXEMPT).containsExactly(CommandType.FAULT_LINK_DROP_OFF);
 	}
 
 	@Test

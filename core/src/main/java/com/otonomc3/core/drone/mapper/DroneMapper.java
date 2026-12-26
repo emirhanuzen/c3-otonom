@@ -52,6 +52,7 @@ public interface DroneMapper {
 	@Mapping(target = "missionName", source = "view.missionName")
 	@Mapping(target = "missionOutdated", source = "view.missionOutdated")
 	@Mapping(target = "returnBattery", source = "view.returnBattery")
+	@Mapping(target = "simFaults", source = "view.simFaults")
 	DroneStateResponseDto toDto(DroneLiveState state, MissionProgress progress, DroneStateResponseDto.View view);
 
 	@Named("toMillis")

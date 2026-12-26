@@ -26,7 +26,8 @@ public record TelemetryMessageDto(
 		Home home,
 		Attitude attitude,
 		Terrain terrain,
-		Navigation navigation) {
+		Navigation navigation,
+		SimFaults simFaults) {
 
 	public static final int SCHEMA_VERSION = 2;
 
@@ -34,14 +35,14 @@ public record TelemetryMessageDto(
 	public TelemetryMessageDto(Integer schemaVersion, UUID sessionId, Integer droneId, Long seq, Instant timestamp,
 			Position position, Velocity velocity, Battery battery, Gps gps, Status status) {
 		this(schemaVersion, sessionId, droneId, seq, timestamp, position, velocity, battery, gps, status, null, null,
-				null, null);
+				null, null, null);
 	}
 
 	/** Without the attitude (unknown; publishers before it was added). */
 	public TelemetryMessageDto(Integer schemaVersion, UUID sessionId, Integer droneId, Long seq, Instant timestamp,
 			Position position, Velocity velocity, Battery battery, Gps gps, Status status, Home home) {
 		this(schemaVersion, sessionId, droneId, seq, timestamp, position, velocity, battery, gps, status, home, null,
-				null, null);
+				null, null, null);
 	}
 
 	/** Without the terrain and the navigation (publishers before they were added). */
@@ -49,7 +50,35 @@ public record TelemetryMessageDto(
 			Position position, Velocity velocity, Battery battery, Gps gps, Status status, Home home,
 			Attitude attitude) {
 		this(schemaVersion, sessionId, droneId, seq, timestamp, position, velocity, battery, gps, status, home,
-				attitude, null, null);
+				attitude, null, null, null);
+	}
+
+	/** Without the simulator faults (publishers before they were added, and real aircraft). */
+	public TelemetryMessageDto(Integer schemaVersion, UUID sessionId, Integer droneId, Long seq, Instant timestamp,
+			Position position, Velocity velocity, Battery battery, Gps gps, Status status, Home home,
+			Attitude attitude, Terrain terrain, Navigation navigation) {
+		this(schemaVersion, sessionId, droneId, seq, timestamp, position, velocity, battery, gps, status, home,
+				attitude, terrain, navigation, null);
+	}
+
+	/**
+	 * The fault injections (FAULT_* commands) in effect on a SITL aircraft, read by the edge adapter from the
+	 * simulator's parameters when it connects and after every FAULT_* command; added without a schema version
+	 * change. The whole object is null when the adapter could read none of them (not SITL, older adapter); a
+	 * field is null when its parameter did not answer. A fault stays until FAULT_RESET, also across a SITL restart
+	 * (the parameters are kept in its EEPROM).
+	 *
+	 * @param batteryDrain           BATT_AMP_PERVLT is not SITL's 17: the battery percentage falls faster
+	 * @param batteryDrainFactor     how many times faster (BATT_AMP_PERVLT / 17)
+	 * @param batteryCapacityLimited SIM_BATT_CAP_AH is not 0 (unlimited): the simulated pack runs flat
+	 * @param batteryCapacityAh      SIM_BATT_CAP_AH
+	 * @param gpsLoss                the simulated GPS is off (SIM_GPS1_ENABLE=0 or SIM_GPS_DISABLE=1)
+	 * @param lowRtlAltitude         ALT_HOLD_RTL is 20 m or lower (FAULT_LOW_ALTITUDE)
+	 * @param rtlAltitudeM           ALT_HOLD_RTL in metres
+	 */
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record SimFaults(Boolean batteryDrain, Double batteryDrainFactor, Boolean batteryCapacityLimited,
+			Double batteryCapacityAh, Boolean gpsLoss, Boolean lowRtlAltitude, Double rtlAltitudeM) {
 	}
 
 	/** The terrain under the drone, as terrainStatus says (MAVLink TERRAIN_REPORT). */

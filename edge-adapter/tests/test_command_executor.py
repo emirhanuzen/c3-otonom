@@ -400,6 +400,63 @@ def test_link_drop_hides_telemetry_for_the_requested_time(executor, reader, cloc
     assert not executor.is_link_dropped(DRONE)
 
 
+def test_drain_off_puts_17_back_and_does_not_refill_the_battery(executor, reader):
+    drain(executor)
+    reader.sent().clear()
+
+    executor.handle_message(command("FAULT_BATTERY_DRAIN_OFF", command_id="00000000-0000-0000-0000-000000000002"))
+    assert sent_param_sets(reader) == [("BATT_AMP_PERVLT", 17.0)]
+    executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17.0))
+
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert result.detail == "battery drain off: BATT_AMP_PERVLT=17"
+    # Only the scale: no MAV_CMD_BATTERY_RESET, the other faults are left alone.
+    assert [name for name, _ in reader.sent()] == ["param_set"]
+
+
+def test_low_altitude_off_puts_100_m_back_without_rtl(executor, reader):
+    executor.handle_message(command("FAULT_LOW_ALTITUDE_OFF"))
+    assert sent_param_sets(reader) == [("ALT_HOLD_RTL", 10000.0)]
+
+    executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 10000))
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert result.detail == "low RTL altitude off: ALT_HOLD_RTL=10000"
+    assert [name for name, _ in reader.sent()] == ["param_set"]   # no RTL
+
+
+def test_link_drop_off_ends_the_drop_early(executor, reader, clock):
+    executor.handle_message(command("FAULT_LINK_DROP", {"seconds": 30}))
+    executor.take_results()
+    clock.advance(4)
+    assert executor.is_link_dropped(DRONE)
+
+    executor.handle_message(command("FAULT_LINK_DROP_OFF", command_id="00000000-0000-0000-0000-000000000002"))
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert result.detail == f"telemetry of drone {DRONE} is published again"
+    assert not executor.is_link_dropped(DRONE)
+    assert reader.sent() == []
+
+
+def test_link_drop_off_without_a_drop_is_accepted(executor):
+    executor.handle_message(command("FAULT_LINK_DROP_OFF"))
+    assert single_result(executor).status is CommandStatus.ACCEPTED
+    assert not executor.is_link_dropped(DRONE)
+
+
+def test_battery_capacity_off_makes_the_simulated_pack_unlimited(executor, reader):
+    executor.handle_message(command("FAULT_BATTERY_CAPACITY_OFF"))
+    assert sent_param_sets(reader) == [("SIM_BATT_CAP_AH", 0.0)]
+
+    executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 0))
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert result.detail == "battery capacity unlimited: SIM_BATT_CAP_AH=0"
+    assert [name for name, _ in reader.sent()] == ["param_set"]
+
+
 def test_reset_restores_everything_and_cancels_link_drop(executor, reader):
     executor.handle_message(command("FAULT_LINK_DROP", {"seconds": 60}))
     executor.take_results()
@@ -1868,3 +1925,145 @@ def test_goto_with_terrain_frame_sends_do_reposition_above_the_terrain(executor,
     assert args[2] == mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT_INT
     executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_DO_REPOSITION))
     assert single_result(executor).detail.endswith("at 120 m above the terrain")
+
+
+# --- Fault state (simFaults) --------------------------------------------------------
+
+@pytest.fixture
+def fault_executor(reader, clock):
+    return CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc,
+                           read_sim_faults=True)
+
+
+def answer_fault_read(executor, capacity=0, scale=17, gps=("SIM_GPS1_ENABLE", 1), rtl=10000, drone=DRONE):
+    """Answer the four reads of a fault read in order; None leaves that one unanswered (it times out)."""
+    for name, value in (("SIM_BATT_CAP_AH", capacity), ("BATT_AMP_PERVLT", scale), gps, ("ALT_HOLD_RTL", rtl)):
+        if value is not None:
+            executor.on_mavlink(drone, param_value(name, value))
+
+
+def test_sim_faults_from_params_reads_each_fault():
+    from edge_adapter.command_executor import sim_faults_from_params
+    from edge_adapter.telemetry import SimFaults
+
+    assert sim_faults_from_params(0.0, 17.0, "SIM_GPS1_ENABLE", 1.0, 10000.0) == SimFaults(
+        battery_drain=False, battery_drain_factor=1.0, battery_capacity_limited=False, battery_capacity_ah=0.0,
+        gps_loss=False, low_rtl_altitude=False, rtl_altitude_m=100.0)
+    # A drain (17 x 4), a pack of 0.3 Ah, GPS off and the RTL altitude of FAULT_LOW_ALTITUDE.
+    faults = sim_faults_from_params(0.30000001192092896, 68.0, "SIM_GPS1_ENABLE", 0.0, 2000.0)
+    assert faults.battery_drain and faults.battery_drain_factor == 4.0
+    assert faults.battery_capacity_limited and faults.gps_loss and faults.low_rtl_altitude
+    assert faults.rtl_altitude_m == 20.0
+    # Older firmware: SIM_GPS_DISABLE=1 is GPS off. ALT_HOLD_RTL -1 keeps the altitude, not a low one.
+    older = sim_faults_from_params(None, None, "SIM_GPS_DISABLE", 1.0, -1.0)
+    assert older.gps_loss is True and older.low_rtl_altitude is False
+    assert older.battery_drain is None and older.battery_capacity_limited is None
+    assert sim_faults_from_params(None, None, "SIM_GPS_DISABLE", 0.0, None).gps_loss is False
+    # Not SITL: nothing answered.
+    assert sim_faults_from_params(None, None, None, None, None) is None
+
+
+def test_faults_are_read_on_connect_and_change_nothing(fault_executor, reader, caplog):
+    caplog.set_level("INFO")
+    assert fault_executor.sim_faults(DRONE) is None
+    fault_executor.on_connect(DRONE)
+    fault_executor.tick()
+    answer_fault_read(fault_executor, scale=68)
+
+    assert sent_param_reads(reader) == ["SIM_BATT_CAP_AH", "BATT_AMP_PERVLT", "SIM_GPS1_ENABLE", "SIM_GPS_DISABLE",
+                                        "ALT_HOLD_RTL"]
+    assert sent_param_sets(reader) == []
+    assert fault_executor.take_results() == []
+    faults = fault_executor.sim_faults(DRONE)
+    assert faults.battery_drain is True and faults.battery_drain_factor == 4.0
+    assert faults.gps_loss is False and faults.low_rtl_altitude is False
+    assert "Sim fault read of drone 3: faults: battery drain x4 (ACCEPTED)" in caplog.text
+
+
+def test_faults_are_read_again_after_every_fault_command(fault_executor, reader):
+    fault_executor.handle_message(command("FAULT_BATTERY_DRAIN"))
+    fault_executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 68))
+    assert single_result(fault_executor).status is CommandStatus.ACCEPTED
+    assert sent_param_reads(reader) == []
+
+    fault_executor.tick()
+    answer_fault_read(fault_executor, scale=68)
+    assert sent_param_reads(reader)[0] == "SIM_BATT_CAP_AH"
+    assert fault_executor.sim_faults(DRONE).battery_drain is True
+
+    # FAULT_RESET: read again, and the drain is gone. The GPS parameter found before is read alone.
+    fault_executor.handle_message(command("FAULT_RESET"))
+    fault_executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 0))
+    fault_executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))
+    fault_executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
+    fault_executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 10000))
+    fault_executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET))
+    assert single_result(fault_executor).status is CommandStatus.ACCEPTED
+    reads_before = len(sent_param_reads(reader))
+    fault_executor.tick()
+    answer_fault_read(fault_executor)
+    assert sent_param_reads(reader)[reads_before:] == ["SIM_BATT_CAP_AH", "BATT_AMP_PERVLT", "SIM_GPS1_ENABLE",
+                                                       "ALT_HOLD_RTL"]
+    faults = fault_executor.sim_faults(DRONE)
+    assert (faults.battery_drain, faults.battery_capacity_limited, faults.gps_loss, faults.low_rtl_altitude) == (
+        False, False, False, False)
+
+
+def test_an_off_command_reads_the_faults_again_and_leaves_the_others(fault_executor, reader):
+    # Drain and low RTL altitude on; turning the drain off leaves the low altitude on.
+    fault_executor.handle_message(command("FAULT_BATTERY_DRAIN_OFF"))
+    fault_executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))
+    assert single_result(fault_executor).status is CommandStatus.ACCEPTED
+
+    fault_executor.tick()
+    answer_fault_read(fault_executor, scale=17, rtl=2000)
+    faults = fault_executor.sim_faults(DRONE)
+    assert faults.battery_drain is False
+    assert faults.low_rtl_altitude is True
+
+
+def test_a_refused_fault_command_also_reads_the_faults_again(fault_executor, reader):
+    fault_executor.handle_message(command("FAULT_BATTERY_DRAIN"))
+    fault_executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))   # did not take the value
+    assert single_result(fault_executor).status is CommandStatus.FAILED
+    fault_executor.tick()
+    assert sent_param_reads(reader) == ["SIM_BATT_CAP_AH"]
+
+
+def test_other_commands_do_not_read_the_faults(fault_executor, reader):
+    fault_executor.handle_message(command("RTL"))
+    fault_executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH))
+    fault_executor.tick()
+    assert sent_param_reads(reader) == []
+
+
+def test_a_waiting_command_goes_before_the_fault_read(fault_executor, reader):
+    fault_executor.on_connect(DRONE)
+    fault_executor.handle_message(command("RTL"))
+    fault_executor.tick()
+    assert reader.sent()[0][0] == "command_long"
+    assert sent_param_reads(reader) == []
+
+    fault_executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH))
+    fault_executor.tick()
+    assert sent_param_reads(reader) == ["SIM_BATT_CAP_AH"]
+
+
+def test_without_sitl_parameters_the_faults_stay_unknown(fault_executor, clock):
+    fault_executor.on_connect(DRONE)
+    fault_executor.tick()
+    for _ in range(4):                     # each read waits 2 s, then gives up
+        clock.advance(2)
+        fault_executor.tick()
+
+    assert fault_executor.sim_faults(DRONE) is None
+    assert fault_executor.take_results() == []
+
+
+def test_fault_reads_are_off_by_default(executor, reader):
+    executor.on_connect(DRONE)
+    executor.handle_message(command("FAULT_LINK_DROP", {"seconds": 5}))
+    executor.take_results()
+    executor.tick()
+    assert sent_param_reads(reader) == []
+    assert executor.sim_faults(DRONE) is None

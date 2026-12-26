@@ -20,6 +20,7 @@ VOLTAGE_DIGITS = 2
 HEADING_DIGITS = 1
 ATTITUDE_DIGITS = 1
 TERRAIN_DIGITS = 1
+SIM_FAULT_DIGITS = 2
 
 
 def _round(value, digits):
@@ -92,6 +93,22 @@ def build_snapshot(telemetry, session_id, seq, timestamp):
             "xtrackError": _round(telemetry.navigation.xtrack_error, TERRAIN_DIGITS),
             "wpDist": _round(telemetry.navigation.wp_dist, TERRAIN_DIGITS),
         },
+        # Also added without a schema version change: the SITL fault injections in effect, null when unknown.
+        "simFaults": _sim_faults(telemetry.sim_faults),
+    }
+
+
+def _sim_faults(faults):
+    if faults is None:
+        return None
+    return {
+        "batteryDrain": faults.battery_drain,
+        "batteryDrainFactor": _round(faults.battery_drain_factor, SIM_FAULT_DIGITS),
+        "batteryCapacityLimited": faults.battery_capacity_limited,
+        "batteryCapacityAh": _round(faults.battery_capacity_ah, SIM_FAULT_DIGITS),
+        "gpsLoss": faults.gps_loss,
+        "lowRtlAltitude": faults.low_rtl_altitude,
+        "rtlAltitudeM": _round(faults.rtl_altitude_m, SIM_FAULT_DIGITS),
     }
 
 

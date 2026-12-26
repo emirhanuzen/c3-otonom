@@ -32,6 +32,7 @@ from pymavlink import mavutil
 
 from edge_adapter.command import Command, CommandResult, CommandStatus, CommandType
 from edge_adapter.command_schema import InvalidCommand, parse_command
+from edge_adapter.telemetry import SimFaults
 
 log = logging.getLogger(__name__)
 mavlink = mavutil.mavlink
@@ -159,6 +160,11 @@ MISSION_KIND_TERRAIN = "terrain"
 MISSION_CLEARED = "{kind} mission cleared"
 LOW_RTL_ALTITUDE_CM = 2000
 NORMAL_RTL_ALTITUDE_CM = 10000
+# Fault state (read_sim_faults): SIM_BATT_CAP_AH, BATT_AMP_PERVLT, the GPS switch and ALT_HOLD_RTL are read when
+# an aircraft answers on a newly opened link (also after a SITL restart) and after every FAULT_* command, and
+# published as the telemetry's simFaults (sim_faults_from_params). A fault stays until FAULT_RESET.
+SIM_FAULT_READ = "Sim fault read"
+FAULT_PREFIX = "FAULT_"
 
 
 @dataclass(frozen=True)
@@ -196,7 +202,8 @@ class CommandExecutor:
     def __init__(self, reader, reply_timeout_s=REPLY_TIMEOUT_S, max_age_s=MAX_COMMAND_AGE_S,
                  monotonic=time.monotonic, utcnow=_utcnow, setup_terrain=False, setup_battery=False,
                  onboard_terrain=True, setup_rtl_autoland=False, setup_sim_battery_check=False,
-                 battery_low_volt=BATTERY_LOW_VOLT, battery_critical_volt=BATTERY_CRITICAL_VOLT):
+                 battery_low_volt=BATTERY_LOW_VOLT, battery_critical_volt=BATTERY_CRITICAL_VOLT,
+                 read_sim_faults=False):
         self.reader = reader
         self.reply_timeout_s = reply_timeout_s
         self.max_age = timedelta(seconds=max_age_s)
@@ -221,6 +228,10 @@ class CommandExecutor:
             (setup_sim_battery_check, "SITL battery check", self._sim_battery_check),
         ) if enabled]
         self._next_setup = defaultdict(int)  # drone_id -> index in _setups of its next setup
+        # read_sim_faults: the fault state is read on connect (on_connect) and after every FAULT_* command.
+        self._read_sim_faults = read_sim_faults
+        self._fault_reads = set()          # drone_ids whose fault state is to be read when they are idle
+        self._sim_faults = {}              # drone_id -> SimFaults last read, or None when nothing answered
 
     # --- Called from the main loop ----------------------------------------------
     def handle_message(self, body):
@@ -262,6 +273,8 @@ class CommandExecutor:
                                      f"no {run.wait.description} within {self.reply_timeout_s:g} s")
         if self._setups:
             self._start_setups()
+        if self._fault_reads:
+            self._start_fault_reads()
         for drone_id in list(self._queues):
             self._start_next(drone_id)
         for drone_id, until in list(self._link_drop_until.items()):
@@ -272,6 +285,15 @@ class CommandExecutor:
         """Finished results, oldest first; each is returned only once."""
         results, self._results = self._results, []
         return results
+
+    def on_connect(self, drone_id):
+        """An autopilot answered on a newly opened link (MavlinkReader.add_connect_listener): read its faults."""
+        if self._read_sim_faults:
+            self._fault_reads.add(drone_id)
+
+    def sim_faults(self, drone_id):
+        """The SimFaults last read from this aircraft, or None (not read yet, or no parameter answered)."""
+        return self._sim_faults.get(drone_id)
 
     def is_link_dropped(self, drone_id):
         """True while a FAULT_LINK_DROP of this aircraft is in effect: its telemetry must not be published."""
@@ -387,8 +409,53 @@ class CommandExecutor:
             raise _Outcome(CommandStatus.FAILED, detail)
         return detail
 
+    # --- Fault state (adapter task, no result) ---------------------------------------
+    def _start_fault_reads(self):
+        """Start the fault read of every aircraft waiting for one that is not busy (its commands go first)."""
+        for drone_id in sorted(self._fault_reads):
+            if (drone_id in self._running or self._queues.get(drone_id)
+                    or self.reader.connection_for(drone_id) is None):
+                continue
+            self._fault_reads.discard(drone_id)
+            run = _Run(None, self._fault_read(drone_id), internal=(drone_id, SIM_FAULT_READ))
+            self._running[drone_id] = run
+            self._advance(run, None)
+
+    def _fault_read(self, drone_id):
+        """SIM_BATT_CAP_AH, BATT_AMP_PERVLT, the GPS switch and ALT_HOLD_RTL, each optional; the result is kept for
+        sim_faults(). Changes nothing on the aircraft."""
+        capacity = yield from self._try_read_param(drone_id, PARAM_BATTERY_CAPACITY)
+        scale = yield from self._try_read_param(drone_id, PARAM_BATT_AMP_PERVLT)
+        gps_name, gps_value = yield from self._try_read_gps(drone_id)
+        rtl = yield from self._try_read_param(drone_id, PARAM_RTL_ALTITUDE)
+        faults = sim_faults_from_params(capacity, scale, gps_name, gps_value, rtl)
+        self._sim_faults[drone_id] = faults
+        return f"faults: {_fault_summary(faults)}"
+
+    def _try_read_gps(self, drone_id):
+        """(name, value) of the GPS switch parameter this firmware has, or (None, None) when neither answers."""
+        name = self._gps_param.get(drone_id)
+        if name is not None:
+            value = yield from self._try_read_param(drone_id, name)
+            return (name, value) if value is not None else (None, None)
+        names = (PARAM_GPS_ENABLE, PARAM_GPS_DISABLE)
+        conn = self._connection(drone_id)
+        for candidate in names:
+            conn.mav.param_request_read_send(drone_id, AUTOPILOT, candidate.encode("ascii"), -1)
+        reply = yield _Await(f"PARAM_VALUE for {PARAM_GPS_ENABLE} or {PARAM_GPS_DISABLE}",
+                             lambda m: m.get_type() == "PARAM_VALUE" and _param_id(m) in names,
+                             timeout_s=OPTIONAL_PARAM_TIMEOUT_S, optional=True)
+        if reply is None:
+            return None, None
+        name = _param_id(reply)
+        self._gps_param[drone_id] = name
+        return name, reply.param_value
+
     def _finish_command(self, command, status, detail):
         self._finish(command.command_id, command.drone_id, command.type.value, status, detail)
+        # Whatever the outcome, the fault state on board may have changed: read it again.
+        if self._read_sim_faults and command.type.value.startswith(FAULT_PREFIX):
+            self._fault_reads.add(command.drone_id)
 
     def _finish(self, command_id, drone_id, command_type, status, detail):
         self._results.append(CommandResult(command_id=command_id, drone_id=drone_id, status=status,
@@ -445,6 +512,21 @@ class CommandExecutor:
             # Nothing is sent to the aircraft; only the adapter stops publishing it.
             self._link_drop_until[drone_id] = self._monotonic() + params["seconds"]
             return f"telemetry of drone {drone_id} is not published for {params['seconds']:g} s"
+        if kind is CommandType.FAULT_BATTERY_DRAIN_OFF:
+            # The battery is not refilled: the charge used so far stays used.
+            detail = yield from self._set_param(drone_id, PARAM_BATT_AMP_PERVLT, SITL_AMP_PER_VOLT)
+            return f"battery drain off: {detail}"
+        if kind is CommandType.FAULT_LOW_ALTITUDE_OFF:
+            # No RTL: the aircraft keeps doing what it does; only its next RTL climbs to the normal altitude.
+            detail = yield from self._set_param(drone_id, PARAM_RTL_ALTITUDE, NORMAL_RTL_ALTITUDE_CM)
+            return f"low RTL altitude off: {detail}"
+        if kind is CommandType.FAULT_LINK_DROP_OFF:
+            # Nothing is sent to the aircraft; the adapter publishes it again (also when no drop was on).
+            self._link_drop_until.pop(drone_id, None)
+            return f"telemetry of drone {drone_id} is published again"
+        if kind is CommandType.FAULT_BATTERY_CAPACITY_OFF:
+            detail = yield from self._set_param(drone_id, PARAM_BATTERY_CAPACITY, SITL_BATT_CAP_AH_UNLIMITED)
+            return f"battery capacity unlimited: {detail}"
         if kind is CommandType.FAULT_RESET:
             self._link_drop_until.pop(drone_id, None)
             battery = yield from self._set_param(drone_id, PARAM_BATTERY_CAPACITY, SITL_BATT_CAP_AH_UNLIMITED)
@@ -923,6 +1005,53 @@ class CommandExecutor:
             raise _Outcome(CommandStatus.REJECTED,
                            f"{_command_name(command)} refused by the aircraft: {_result_name(ack.result)}")
         return f"{_command_name(command)} accepted"
+
+
+def sim_faults_from_params(capacity_ah, amp_per_volt, gps_param, gps_value, rtl_cm):
+    """The SimFaults these SITL parameter values mean; None when none of them is known.
+
+    - battery drain: BATT_AMP_PERVLT is not SITL's 17 (FAULT_BATTERY_DRAIN sets 17 x BATTERY_DRAIN_FACTOR);
+    - battery capacity limited: SIM_BATT_CAP_AH is not 0 (unlimited), so the simulated pack runs flat;
+    - GPS loss: SIM_GPS1_ENABLE is 0, or SIM_GPS_DISABLE is 1 (older firmware);
+    - low RTL altitude: ALT_HOLD_RTL between 0 and LOW_RTL_ALTITUDE_CM (FAULT_LOW_ALTITUDE); -1 keeps the altitude.
+    Each is None when its parameter is unknown.
+    """
+    if capacity_ah is None and amp_per_volt is None and gps_value is None and rtl_cm is None:
+        return None
+    drain = None if amp_per_volt is None else not math.isclose(amp_per_volt, SITL_AMP_PER_VOLT, rel_tol=1e-4)
+    limited = None if capacity_ah is None else not math.isclose(capacity_ah, SITL_BATT_CAP_AH_UNLIMITED,
+                                                                 abs_tol=1e-4)
+    if gps_value is None:
+        gps_loss = None
+    elif gps_param == PARAM_GPS_ENABLE:
+        gps_loss = gps_value < 0.5
+    else:
+        gps_loss = gps_value >= 0.5
+    return SimFaults(
+        battery_drain=drain,
+        battery_drain_factor=None if amp_per_volt is None else amp_per_volt / SITL_AMP_PER_VOLT,
+        battery_capacity_limited=limited,
+        battery_capacity_ah=capacity_ah,
+        gps_loss=gps_loss,
+        low_rtl_altitude=None if rtl_cm is None else 0 <= rtl_cm <= LOW_RTL_ALTITUDE_CM,
+        rtl_altitude_m=None if rtl_cm is None else rtl_cm / 100,
+    )
+
+
+def _fault_summary(faults):
+    """For the log: the faults that are on, "none", or "parameters not found"."""
+    if faults is None:
+        return "parameters not found"
+    active = []
+    if faults.battery_drain:
+        active.append(f"battery drain x{faults.battery_drain_factor:g}")
+    if faults.battery_capacity_limited:
+        active.append(f"battery capacity {faults.battery_capacity_ah:g} Ah")
+    if faults.gps_loss:
+        active.append("GPS off")
+    if faults.low_rtl_altitude:
+        active.append(f"RTL altitude {faults.rtl_altitude_m:g} m")
+    return ", ".join(active) if active else "none"
 
 
 def _nav_item(command, point, frame=mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT):

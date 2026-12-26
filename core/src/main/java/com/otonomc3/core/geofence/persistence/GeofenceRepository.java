@@ -36,6 +36,12 @@ public interface GeofenceRepository extends JpaRepository<GeofenceEntity, Long> 
 			@Param("targetLat") double targetLat, @Param("targetLon") double targetLon,
 			@Param("corridor") double corridorM, @Param("at") Instant at);
 
+	/** Names of the zones effective at {@code at} that contain the point (geography, on the spheroid), ordered by id. */
+	@Query(value = "SELECT g.name FROM geofence g WHERE " + EFFECTIVE
+			+ " AND ST_Intersects(g.area, CAST(ST_SetSRID(ST_MakePoint(:lon, :lat), 4326) AS geography))"
+			+ " ORDER BY g.id", nativeQuery = true)
+	List<String> findEffectiveNamesAt(@Param("lat") double lat, @Param("lon") double lon, @Param("at") Instant at);
+
 	/** @return 0 when the geofence does not exist */
 	@Transactional
 	@Modifying

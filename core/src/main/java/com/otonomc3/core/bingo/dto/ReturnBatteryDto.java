@@ -17,12 +17,22 @@ public record ReturnBatteryDto(
 		boolean consumptionMeasured,
 		@Schema(description = "true: gereken batarya, kalanı otonom.bingo.unreachable-margin-percent puandan fazla "
 				+ "aşıyor; İHA eve ulaşamaz (level de CRITICAL'dir). Kalan bilinmiyorsa false")
-		boolean unreachable) {
+		boolean unreachable,
+		@Schema(description = "Yalnız unreachable iken: eve giderken tahmini düşme noktası. Ulaşılabilirken, ya da "
+				+ "batarya ve süzülme eve yetiyorsa null. Sonradan eklendi; bilmeyen istemciler etkilenmez")
+		ImpactPointDto impactPoint) {
+
+	/** Without the impact point (none). */
+	public ReturnBatteryDto(int requiredPercent, ReturnEstimate.Level level, double distanceM,
+			double consumptionPerMin, boolean consumptionMeasured, boolean unreachable) {
+		this(requiredPercent, level, distanceM, consumptionPerMin, consumptionMeasured, unreachable, null);
+	}
 
 	public static ReturnBatteryDto of(ReturnEstimate estimate) {
 		return new ReturnBatteryDto(estimate.requiredPercent(), estimate.level(),
 				Math.round(estimate.distanceM()), Math.round(estimate.consumptionPerMin() * 10) / 10.0,
-				estimate.consumptionMeasured(), estimate.unreachable());
+				estimate.consumptionMeasured(), estimate.unreachable(),
+				estimate.impactPoint() == null ? null : ImpactPointDto.of(estimate.impactPoint()));
 	}
 
 }

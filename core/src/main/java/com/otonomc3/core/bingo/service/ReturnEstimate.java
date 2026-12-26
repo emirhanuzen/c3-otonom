@@ -13,9 +13,11 @@ package com.otonomc3.core.bingo.service;
  * @param level              how the remaining battery compares with the required one
  * @param unreachable        the required is more than the remaining plus otonom.bingo.unreachable-margin-percent:
  *                           the drone cannot make it home (its level is CRITICAL as well); false when unknown
+ * @param impactPoint        only while unreachable: where it is estimated to come down on the way home; null
+ *                           otherwise, and when the battery and the glide would still carry it home
  */
 public record ReturnEstimate(double distanceM, double speedMs, double consumptionPerMin, boolean consumptionMeasured,
-		int requiredPercent, Integer remainingPercent, Level level, boolean unreachable) {
+		int requiredPercent, Integer remainingPercent, Level level, boolean unreachable, ImpactPoint impactPoint) {
 
 	public enum Level {
 		/** Enough battery, or the remaining one is unknown. */

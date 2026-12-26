@@ -136,7 +136,8 @@ public class CommandService {
 	 * @throws InvalidCommandException  when the params are invalid
 	 * @throws SimDisabledException     for a FAULT_* type while simulation is disabled
 	 * @throws DroneNotFoundException   when no live state is known for the drone
-	 * @throws DroneNotOnlineException  when the drone's link is not ONLINE
+	 * @throws DroneNotOnlineException  when the drone's link is not ONLINE (but for FAULT_LINK_DROP_OFF,
+	 *                                  CommandRules.LINK_EXEMPT)
 	 * @throws DroneOnGroundException   for a flight command while the drone is on the ground (its flight
 	 *                                  phase, FlightPhaseResolver; the table is CommandRules, applied by
 	 *                                  CommandValidator.checkAllowed; RTL, FENCE_UPLOAD and FAULT_* are exempt)
@@ -187,7 +188,7 @@ public class CommandService {
 			throw new SimDisabledException(type);
 		}
 		DroneLiveState state = liveStateService.find(droneId).orElseThrow(() -> new DroneNotFoundException(droneId));
-		if (state.linkStatus() != LinkStatus.ONLINE) {
+		if (state.linkStatus() != LinkStatus.ONLINE && !CommandRules.LINK_EXEMPT.contains(type)) {
 			throw new DroneNotOnlineException(droneId, state.linkStatus());
 		}
 		FlightPhase phase = phaseResolver.resolve(state);

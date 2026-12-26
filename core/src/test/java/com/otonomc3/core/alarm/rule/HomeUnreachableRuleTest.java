@@ -3,11 +3,15 @@ package com.otonomc3.core.alarm.rule;
 import static com.otonomc3.core.drone.service.Telemetry.drone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import java.util.Optional;
 
 import com.otonomc3.core.bingo.service.BatteryConsumptionTracker;
+import com.otonomc3.core.bingo.service.ImpactZoneLocator;
 import com.otonomc3.core.bingo.service.ReturnBatteryEstimator;
 import com.otonomc3.core.config.BingoProperties;
 import com.otonomc3.core.drone.service.FlightPhaseResolver;
@@ -60,6 +64,28 @@ class HomeUnreachableRuleTest {
 	}
 
 	@Test
+	void anImpactPointInANoFlyZoneIsNamedInTheText() {
+		ImpactZoneLocator locator = mock(ImpactZoneLocator.class);
+		when(locator.zoneAt(anyDouble(), anyDouble())).thenReturn(Optional.of("Elazığ Havaalanı"));
+		HomeUnreachableRule withZones = new HomeUnreachableRule(BingoProperties.defaults(), new FlightPhaseResolver(),
+				new ReturnBatteryEstimator(BingoProperties.defaults(), tracker, landingService, locator));
+
+		assertThat(withZones.evaluate(far(5).state())).hasValueSatisfying(condition -> assertThat(condition.message())
+				.endsWith("(otomatik eylem yok); tahmini düşme noktası: Elazığ Havaalanı bölgesi"));
+	}
+
+	@Test
+	void anImpactPointOutsideTheZonesAddsNothing() {
+		ImpactZoneLocator locator = mock(ImpactZoneLocator.class);
+		when(locator.zoneAt(anyDouble(), anyDouble())).thenReturn(Optional.empty());
+		HomeUnreachableRule withZones = new HomeUnreachableRule(BingoProperties.defaults(), new FlightPhaseResolver(),
+				new ReturnBatteryEstimator(BingoProperties.defaults(), tracker, landingService, locator));
+
+		assertThat(withZones.evaluate(far(5).state())).hasValueSatisfying(condition -> assertThat(condition.message())
+				.endsWith("(otomatik eylem yok)").doesNotContain("tahmini düşme"));
+	}
+
+	@Test
 	void withinTheMarginItIsOnlyBingo() {
 		assertThat(rule.evaluate(far(51).state())).isEmpty();      // 61 is not more than 51 + 10
 		assertThat(rule.evaluate(far(61).state())).isEmpty();
@@ -71,7 +97,8 @@ class HomeUnreachableRuleTest {
 		BingoProperties d = BingoProperties.defaults();
 		HomeUnreachableRule strict = rule(new BingoProperties(true, true, d.defaultConsumptionPercentPerMin(),
 				d.minConsumptionPercentPerMin(), d.consumptionWindow(), d.minMeasurement(), d.cruiseSpeedMs(),
-				d.minGroundSpeedMs(), d.landingReservePercent(), d.safetyMarginPercent(), d.warnFactor(), 0));
+				d.minGroundSpeedMs(), d.landingReservePercent(), d.safetyMarginPercent(), d.warnFactor(), 0,
+				d.glideRatio(), d.impactRadiusFraction(), d.impactRadiusMinM(), d.unmeasuredRadiusFactor()));
 		assertThat(strict.evaluate(far(60).state())).map(AlarmCondition::type).hasValue(AlarmType.HOME_UNREACHABLE);
 		assertThat(strict.evaluate(far(61).state())).isEmpty();
 	}
@@ -101,7 +128,8 @@ class HomeUnreachableRuleTest {
 		HomeUnreachableRule disabled = rule(new BingoProperties(false, true, d.defaultConsumptionPercentPerMin(),
 				d.minConsumptionPercentPerMin(), d.consumptionWindow(), d.minMeasurement(), d.cruiseSpeedMs(),
 				d.minGroundSpeedMs(), d.landingReservePercent(), d.safetyMarginPercent(), d.warnFactor(),
-				d.unreachableMarginPercent()));
+				d.unreachableMarginPercent(), d.glideRatio(), d.impactRadiusFraction(), d.impactRadiusMinM(),
+				d.unmeasuredRadiusFactor()));
 		assertThat(disabled.evaluate(far(5).state())).isEmpty();
 	}
 

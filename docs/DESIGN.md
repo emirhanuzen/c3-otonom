@@ -138,6 +138,7 @@ Sol: ürün adı (büyük harf, 13 px / 700, geniş harf aralığı). Orta: sür
 - Genişlik en fazla 720 px; dar ekranda haritanın serbest kısmına sığacak kadar daralır.
 - Üst satır: İHA rengi şeridi, ad, mod rozeti, arm durumu (`ARMED` kritik rozet / `SAFE` nötr rozet), varsa operasyon adı (nötr metin).
 - Telemetri kutucukları (mono): İRTİFA, HIZ, YÖN, BATARYA (çubuk; %30 altı `--warn`, %15 altı `--crit`; havadayken aynı satırın sağında küçük `Dönüş: %18`, eve dönüp inmek için gereken batarya: normalde `--text-2`, bingo yaklaşınca `--warn-text`, bingoda `--crit-text`; gereken kalanı açıkça aşınca yüzde yerine `EVE ULAŞAMAZ` (`--crit-text`, 600); ayrıntı tooltip'te), GPS (fix + uydu), BAĞLANTI (yaş). Kutucuk `--bg-2` zemin, 8 px köşe. Değer bayatsa kutucuk soluklaşır.
+- Simülasyonda (yalnız sim profili) İHA'da açık bir arıza enjeksiyonu varsa üst satırda ve listedeki satırında `--warn` kenarlıklı rozet: `SİM ARIZASI: BOŞALTMA` (birden fazlaysa `+N`; hepsi tooltip'te). Arıza yoksa rozet görünmez.
 - **Mini uçuş göstergeleri**: yön şeridi (pusula bandı) ve irtifa/hız sayısal kutuları. Yapay ufuk sade, iki tonlu (gök/yer mor-gri tonları), dekorsuz.
 - Görev ilerleme: `Şafak Operasyonu · 4/12` + 2 px ince çubuk (`--accent`).
 - Komut sırası: birincil eylem (bağlama göre HAVALAN ya da GÖREV) birincil buton; diğerleri hayalet buton.
@@ -163,6 +164,7 @@ Satır başına tek olay, üç sütun: mono zaman (`14:32:07`), İHA etiketi (mo
 - Sembolün yanında etiket bloğu (mono, küçük, `--bg-1` %85 zemin): `IHA-2 / 098m / 22` (ad / irtifa / hız). Yön, sembolden çıkan kısa bir hız vektörü çizgisiyle (uzunluk = 30 sn'lik yol) gösterilir. Bu vektör öngörülü yasak bölge tahminiyle aynı mantık.
 - İzler: İHA renginde, zamanla soluklaşan çizgi.
 - Bölgeler: kalıcı koyu kırmızı dolgu + kilit simgesi; geçici turuncu kesikli; görev mor kesikli; etkin olmayan gri kesikli. Otopilot sınırları ince siyah/beyaz kesikli.
+- Tahmini düşme noktası: yalnız İHA eve ulaşamazken (core `returnBattery.impactPoint`). İHA'dan noktaya `--crit` kesikli çizgi, noktada `--crit` X, kesikli belirsizlik dairesi (çok düşük dolgu) ve mono etiket `Tahmini düşme ±300 m`; seçili İHA'da etiket mesafe, süre ("yaklaşık 2 dk 10 sn sonra") ve içine düştüğü yasak bölgeyi de söyler. "Tahmini" kelimesi hiç düşmez. Normal durumda hiçbir şey çizilmez.
 - Rota ve görev: aktif bacak düz, gelecek bacaklar kesikli, tamamlanan bacaklar soluk. Yol noktaları numaralı küçük daireler.
 - Koyu temada harita karoları soluk, düşük kontrastlı ve hafif mor-gri tonlu olmalı (CSS filtre); haritadaki renkler semboloji ile yarışmamalı.
 

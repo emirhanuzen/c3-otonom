@@ -32,7 +32,11 @@ final class OperationEventSummary {
 			Map.entry(CommandType.FAULT_GPS_LOSS, "GPS arızası"),
 			Map.entry(CommandType.FAULT_LOW_ALTITUDE, "Alçak irtifa"),
 			Map.entry(CommandType.FAULT_LINK_DROP, "Bağlantıyı kes"),
-			Map.entry(CommandType.FAULT_RESET, "Sıfırla"));
+			Map.entry(CommandType.FAULT_RESET, "Sıfırla"),
+			Map.entry(CommandType.FAULT_BATTERY_DRAIN_OFF, "Boşaltmayı durdur"),
+			Map.entry(CommandType.FAULT_LOW_ALTITUDE_OFF, "Alçak dönüşü kapat"),
+			Map.entry(CommandType.FAULT_LINK_DROP_OFF, "Bağlantı kesmeyi bitir"),
+			Map.entry(CommandType.FAULT_BATTERY_CAPACITY_OFF, "Batarya kapasitesini düzelt"));
 
 	private OperationEventSummary() {
 	}

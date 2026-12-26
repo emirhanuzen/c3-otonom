@@ -7,6 +7,7 @@ import static org.mockito.Mockito.lenient;
 
 import java.util.Optional;
 
+import com.otonomc3.core.bingo.dto.ImpactPointDto;
 import com.otonomc3.core.bingo.service.BatteryConsumptionTracker;
 import com.otonomc3.core.bingo.service.ReturnBatteryEstimator;
 import com.otonomc3.core.bingo.service.ReturnEstimate;
@@ -19,6 +20,7 @@ import com.otonomc3.core.landing.service.LandingPlan;
 import com.otonomc3.core.landing.service.LandingService;
 import com.otonomc3.core.mission.service.MissionProgress;
 import com.otonomc3.core.mission.service.MissionProgressService;
+import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -63,6 +65,48 @@ class DroneStateAssemblerTest {
 		assertThat(assembler.assemble(drone().armed(false).altRel(0.0).battery(75).state()).returnBattery()).isNull();
 		assertThat(assembler.assemble(drone().mode("LAND").armed(true).altRel(80.0).battery(75).state())
 				.returnBattery()).isNull();
+	}
+
+	@Test
+	void theSimulatorFaultsArePassedOnOnlyInTheSimProfile() {
+		TelemetryMessageDto.SimFaults faults = new TelemetryMessageDto.SimFaults(true, 4.0, false, 0.0, false, false,
+				100.0);
+		DroneLiveState state = drone().armed(false).altRel(0.0).simFaults(faults).state();
+
+		assertThat(assembler.assemble(state).simFaults()).isNull();
+
+		DroneStateAssembler sim = new DroneStateAssembler(new FlightPhaseResolver(), missionProgress,
+				new SimProperties(true), new DroneMapperImpl(), new ReturnBatteryEstimator(BingoProperties.defaults(),
+				new BatteryConsumptionTracker(BingoProperties.defaults()), landingService));
+		assertThat(sim.assemble(state).simFaults()).isEqualTo(faults);
+		// An adapter that read none of them (or an older one): none.
+		assertThat(sim.assemble(drone().armed(false).altRel(0.0).state()).simFaults()).isNull();
+	}
+
+	@Test
+	void anUnreachableHomeGivesTheEstimatedImpactPoint() {
+		lenient().when(landingService.home(any())).thenReturn(Optional.of(new LandingPlan(38.60, 39.30,
+				LandingPlan.HomeSource.AUTOPILOT, 38.589, 39.30, 60, 0)));
+
+		// 11.1 km out with 5 %: 61 % needed. 5 / 6 %/min = 50 s x 22 m/s = 1100 m, + 150 m x 8 = 1200 m gliding.
+		DroneStateResponseDto dto = assembler.assemble(drone().mode("AUTO").armed(true).altRel(150.0)
+				.at(38.70, 39.30).groundSpeed(22.0).battery(5).state());
+
+		assertThat(dto.returnBattery().unreachable()).isTrue();
+		ImpactPointDto impact = dto.returnBattery().impactPoint();
+		assertThat(impact).isNotNull();
+		assertThat(impact.distanceM()).isEqualTo(2300);
+		assertThat(impact.secondsToImpact()).isEqualTo(105.0);   // 50 s + 1200 m / 22 m/s
+		// Not measured: 20 % of 2300 m = 460 m, x 2 = 920 m.
+		assertThat(impact.radiusM()).isEqualTo(920);
+		assertThat(impact.insideZone()).isFalse();
+		assertThat(impact.zoneName()).isNull();
+		assertThat(impact.lat()).isBetween(38.60, 38.70);
+		assertThat(impact.lon()).isEqualTo(39.30);
+
+		// Reachable: no impact point.
+		assertThat(assembler.assemble(drone().mode("AUTO").armed(true).altRel(150.0).at(38.70, 39.30)
+				.groundSpeed(22.0).battery(75).state()).returnBattery().impactPoint()).isNull();
 	}
 
 	@Test

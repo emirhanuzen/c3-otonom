@@ -33,6 +33,15 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param unreachableMarginPercent        HOME_UNREACHABLE (HomeUnreachableRule) while the required battery is more
  *                                        than the remaining plus this many percentage points: the drone cannot
  *                                        make it home even with the estimate's error; no automatic action
+ * @param glideRatio                      for the estimated impact point of a drone that cannot make it home
+ *                                        (ReturnBatteryEstimator#impactPoint): once the battery is spent the
+ *                                        motor stops and the plane glides this many metres per metre of height
+ *                                        above home
+ * @param impactRadiusFraction            the impact point's uncertainty radius is this fraction of the distance
+ *                                        flown to it (powered and gliding) ...
+ * @param impactRadiusMinM                ... but never less than this many metres ...
+ * @param unmeasuredRadiusFactor          ... and this many times larger while the consumption is not measured
+ *                                        in this flight (the default one is used)
  */
 @ConfigurationProperties("otonom.bingo")
 public record BingoProperties(
@@ -47,7 +56,11 @@ public record BingoProperties(
 		@DefaultValue("5") double landingReservePercent,
 		@DefaultValue("5") double safetyMarginPercent,
 		@DefaultValue("1.3") double warnFactor,
-		@DefaultValue("10") double unreachableMarginPercent) {
+		@DefaultValue("10") double unreachableMarginPercent,
+		@DefaultValue("8") double glideRatio,
+		@DefaultValue("0.2") double impactRadiusFraction,
+		@DefaultValue("150") double impactRadiusMinM,
+		@DefaultValue("2") double unmeasuredRadiusFactor) {
 
 	public BingoProperties {
 		if (!(defaultConsumptionPercentPerMin > 0) || !(minConsumptionPercentPerMin > 0)
@@ -63,6 +76,11 @@ public record BingoProperties(
 			throw new IllegalArgumentException(
 					"otonom.bingo.unreachable-margin-percent must not be negative, was " + unreachableMarginPercent);
 		}
+		if (!(glideRatio >= 0) || !(impactRadiusFraction >= 0) || !(impactRadiusMinM >= 0)
+				|| !(unmeasuredRadiusFactor >= 1)) {
+			throw new IllegalArgumentException("otonom.bingo.glide-ratio, impact-radius-fraction and "
+					+ "impact-radius-min-m must not be negative, unmeasured-radius-factor must be at least 1");
+		}
 		if (!(warnFactor >= 1)) {
 			throw new IllegalArgumentException("otonom.bingo.warn-factor must be at least 1, was " + warnFactor);
 		}
@@ -76,7 +94,7 @@ public record BingoProperties(
 	/** The defaults of application.properties, for tests. */
 	public static BingoProperties defaults() {
 		return new BingoProperties(true, true, 6, 1, Duration.ofSeconds(60), Duration.ofSeconds(20), 22, 5, 5, 5, 1.3,
-				10);
+				10, 8, 0.2, 150, 2);
 	}
 
 	/** The part of the required battery that does not depend on the distance. */

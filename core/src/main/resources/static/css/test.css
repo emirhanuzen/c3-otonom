@@ -138,12 +138,36 @@ tr.empty td {
 	gap: 6px;
 }
 
-/* Stale data fades, as on the map; the link cell stays readable. */
+/* Stale data fades, as on the map; the link cell and the fault buttons (each disabled with its reason) stay readable. */
 .fleet-table tr:is(.status-stale, .status-lost) :is(td.battery, td.gps, td.alt, td.mode) {
 	opacity: var(--stale-opacity);
 }
 
-.faults {
+/* What each fault does, whether it lasts and how it goes off. */
+.fault-legend {
+	display: grid;
+	gap: 2px;
+	margin: 0 0 12px;
+	font-size: 12px;
+}
+
+.fault-legend div {
+	display: grid;
+	grid-template-columns: 200px minmax(0, 1fr);
+	gap: 12px;
+}
+
+.fault-legend dt {
+	font-weight: 500;
+}
+
+.fault-legend dd {
+	margin: 0;
+	color: var(--text-2);
+}
+
+/* One on/off button per fault, then the reset apart; the capacity warning below when there is one. */
+.fault-buttons {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
@@ -155,8 +179,64 @@ tr.empty td {
 	gap: 4px;
 }
 
-.test-page .faults .reset:not(:disabled) {
-	border-color: var(--accent);
+/* A fault that is on: the button is lit in --warn (outlined, as a warning badge; no filled colour). */
+.test-page .fault-buttons button.fault-toggle.on:not(:disabled) {
+	border-color: var(--warn);
+	background: color-mix(in srgb, var(--warn) 12%, transparent);
+	color: var(--warn-text);
+}
+
+.test-page .fault-buttons button.fault-toggle.on:hover:not(:disabled) {
+	background: color-mix(in srgb, var(--warn) 20%, transparent);
+}
+
+/* Secondary: outlined, after a divider. */
+.test-page .fault-buttons .reset {
+	margin-left: 6px;
+	position: relative;
+}
+
+.test-page .fault-buttons .reset::before {
+	content: '';
+	position: absolute;
+	left: -7px;
+	top: 6px;
+	bottom: 6px;
+	border-left: 1px solid var(--line);
+}
+
+.capacity-warning {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	margin-top: 6px;
+	color: var(--warn-text);
+	font-size: 12px;
+}
+
+
+/* "düzelt": a text link (--accent), not a button; disabled with its reason in the tooltip. */
+.test-page .capacity-warning button.text-link {
+	min-height: 0;
+	padding: 0;
+	border: none;
+	background: none;
+	color: var(--accent);
+	font-size: 12px;
+	font-weight: 500;
+	letter-spacing: 0;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.test-page .capacity-warning button.text-link:hover:not(:disabled) {
+	background: none;
+}
+
+.test-page .capacity-warning button.text-link:disabled {
+	background: none;
+	color: var(--text-3);
+	text-decoration: none;
 }
 
 /* --- History table ---------------------------------------------------------------- */

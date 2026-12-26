@@ -66,6 +66,14 @@ def test_disarm_takes_no_params():
     assert command.params == {}
 
 
+@pytest.mark.parametrize("command_type", ["FAULT_BATTERY_DRAIN_OFF", "FAULT_LOW_ALTITUDE_OFF",
+                                          "FAULT_LINK_DROP_OFF", "FAULT_BATTERY_CAPACITY_OFF"])
+def test_fault_off_commands_take_no_params(command_type):
+    command = parse_command(body(type=command_type, params={"enabled": False}))
+    assert command.type is CommandType(command_type)
+    assert command.params == {}
+
+
 SQUARE = [[38.60, 39.30], [38.60, 39.31], [38.61, 39.31], [38.61, 39.30]]
 
 

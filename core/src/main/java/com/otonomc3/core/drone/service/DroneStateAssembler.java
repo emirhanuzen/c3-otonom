@@ -20,7 +20,8 @@ import org.springframework.stereotype.Component;
  * Builds the live state of a drone for the REST API and /topic/drones: the telemetry, the mission
  * progress, the flight phase (FlightPhaseResolver), the commands it can take (CommandRules), the
  * card's status line and its main button, and in the air the battery needed to fly home
- * (ReturnBatteryEstimator). The interface draws from these alone and works out none of them itself.
+ * (ReturnBatteryEstimator), and in the sim profile only the simulator faults in effect (the telemetry's
+ * simFaults). The interface draws from these alone and works out none of them itself.
  */
 @Component
 public class DroneStateAssembler {
@@ -69,7 +70,7 @@ public class DroneStateAssembler {
 		return mapper.toDto(state, progress, new DroneStateResponseDto.View(phase, available,
 				statusText(phase, mode, onMission ? mission.name() : null), primaryCommand(phase, onMission),
 				mission == null ? null : mission.name(), mission != null && mission.outdated(),
-				returnBattery(state, phase)));
+				returnBattery(state, phase), simProperties.enabled() ? message.simFaults() : null));
 	}
 
 	/** Only in the air (AIRBORNE, TAKING_OFF): on the ground and while landing there is no way home to fly. */

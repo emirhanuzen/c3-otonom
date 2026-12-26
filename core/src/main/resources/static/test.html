@@ -26,10 +26,15 @@
 
 		<section id="fleet" hidden>
 			<h2>İHA'lar ve arıza komutları</h2>
-			<p class="hint">Arızalar SITL parametrelerini değiştirir. Komutlar yalnızca çevrimiçi İHA'lara gönderilebilir.
-				"Sıfırla" arızaları geri alır ve bataryayı %100'e doldurur (MAV_CMD_BATTERY_RESET).</p>
+			<p class="hint">Her arızanın tek düğmesi vardır: basınca açılır, düğme yanar; yeniden basınca yalnız o
+				arıza kapanır. Düğmenin durumu adaptörün SITL'den okuduğu gerçek değerdir (bağlantıda ve her arıza
+				komutundan sonra okunur). Arızalar tek seferlik değildir: kapatılana kadar, SITL yeniden başlasa bile
+				açık kalır. Komutlar yalnızca çevrimiçi İHA'lara gönderilebilir; süren bir bağlantı kesme her durumda
+				erken bitirilebilir. "Tüm arızaları kapat ve bataryayı doldur" hepsini geri alır ve bataryayı %100'e
+				doldurur (MAV_CMD_BATTERY_RESET).</p>
 			<p class="hint battery-note" id="battery-note" hidden>Bu otopilot batarya sıfırlamayı desteklemiyor:
-				batarya kapasitesi 10 Ah'ye çekildi ama mevcut şarj dolmadı. SITL yeniden başlatılınca batarya dolar.</p>
+				arızalar kapandı ama mevcut şarj dolmadı. SITL yeniden başlatılınca batarya dolar.</p>
+			<dl class="fault-legend" id="fault-legend"></dl>
 			<div class="table-wrap">
 				<table class="fleet-table">
 					<thead>
@@ -40,7 +45,7 @@
 							<th>GPS (FIX / UYDU)</th>
 							<th class="num">İRTİFA</th>
 							<th>MOD</th>
-							<th>ARIZA KOMUTLARI</th>
+							<th>ARIZALAR</th>
 						</tr>
 					</thead>
 					<tbody id="fleet-body">
@@ -74,6 +79,7 @@
 	<script src="https://cdn.jsdelivr.net/npm/@stomp/stompjs@7.0.0/bundles/stomp.umd.min.js"></script>
 	<script src="js/ui.js"></script>
 	<script src="js/commands.js"></script>
+	<script src="js/sim-fault-logic.js"></script>
 	<script src="js/test.js"></script>
 </body>
 </html>

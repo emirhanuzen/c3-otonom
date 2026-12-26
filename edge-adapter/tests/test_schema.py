@@ -4,7 +4,8 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from edge_adapter.schema import SCHEMA_VERSION, build_snapshot, to_json
-from edge_adapter.telemetry import Attitude, Battery, Navigation, Terrain, DroneTelemetry, Gps, Home, Position, Status, Velocity
+from edge_adapter.telemetry import (Attitude, Battery, Navigation, Terrain, DroneTelemetry, Gps, Home, Position,
+                                    SimFaults, Status, Velocity)
 
 TIMESTAMP = datetime(2026, 10, 24, 12, 34, 56, 789123, tzinfo=timezone.utc)
 SESSION_ID = "0b6f1c2e-5d4a-4e8b-9a37-2f1d6c8e4b90"
@@ -36,7 +37,7 @@ def test_top_level_fields():
     assert snap["timestamp"] == "2026-10-24T12:34:56.789Z"
     assert set(snap) == {"schemaVersion", "droneId", "sessionId", "seq", "timestamp",
                          "position", "velocity", "battery", "gps", "status", "home", "attitude",
-                         "terrain", "navigation"}
+                         "terrain", "navigation", "simFaults"}
 
 
 def test_timestamp_is_converted_to_utc():
@@ -109,3 +110,14 @@ def test_terrain_and_navigation_are_null_until_known_and_rounded_after():
                                       navigation=Navigation(xtrack_error=-12.34, wp_dist=640.0)))
     assert snap["terrain"] == {"terrainHeight": 1012.3, "agl": 85.1, "terrainStatus": "OK"}
     assert snap["navigation"] == {"xtrackError": -12.3, "wpDist": 640.0}
+
+
+def test_sim_faults_are_null_until_read_and_rounded_after():
+    assert snapshot_of(DroneTelemetry(drone_id=1))["simFaults"] is None
+
+    faults = SimFaults(battery_drain=True, battery_drain_factor=4.000001, battery_capacity_limited=False,
+                       battery_capacity_ah=0.0, gps_loss=None, low_rtl_altitude=True, rtl_altitude_m=20.004)
+    assert snapshot_of(DroneTelemetry(drone_id=1, sim_faults=faults))["simFaults"] == {
+        "batteryDrain": True, "batteryDrainFactor": 4.0, "batteryCapacityLimited": False, "batteryCapacityAh": 0.0,
+        "gpsLoss": None, "lowRtlAltitude": True, "rtlAltitudeM": 20.0,
+    }

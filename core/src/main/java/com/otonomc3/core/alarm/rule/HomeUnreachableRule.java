@@ -4,6 +4,7 @@ import java.util.EnumSet;
 import java.util.Optional;
 import java.util.Set;
 
+import com.otonomc3.core.bingo.service.ImpactPoint;
 import com.otonomc3.core.bingo.service.ReturnBatteryEstimator;
 import com.otonomc3.core.bingo.service.ReturnEstimate;
 import com.otonomc3.core.config.BingoProperties;
@@ -20,6 +21,8 @@ import org.springframework.stereotype.Component;
  * (BingoReturn); this one sends nothing, because the way home will not do and where to put the drone down instead
  * is the operator's call. Off with otonom.bingo.enabled=false, like BINGO. Old data (link not ONLINE), a landing
  * drone or an unknown battery, position or home: no alarm. The consumption measurement is fed by BingoRule only.
+ * When the estimated impact point (ReturnEstimate#impactPoint) lies in a no-fly zone, the text names the zone;
+ * like the rest of the text, it is the one of the evaluation that raised the alarm.
  */
 @Component
 public class HomeUnreachableRule implements AlarmRule {
@@ -50,7 +53,13 @@ public class HomeUnreachableRule implements AlarmRule {
 		return new AlarmCondition(AlarmType.HOME_UNREACHABLE, AlarmSeverity.CRITICAL,
 				"Eve ulaşamaz: dönüş için %" + estimate.requiredPercent() + " gerekli, kalan %"
 						+ estimate.remainingPercent() + ". Batarya eve dönüp inmeye yetmiyor; nereye ineceğine "
-						+ "operatör karar vermeli (otomatik eylem yok)");
+						+ "operatör karar vermeli (otomatik eylem yok)" + impactText(estimate.impactPoint()));
+	}
+
+	/** "; tahmini düşme noktası: <zone> bölgesi" while the estimated impact point lies in a no-fly zone. */
+	private static String impactText(ImpactPoint impact) {
+		return impact != null && impact.insideZone() ? "; tahmini düşme noktası: " + impact.zoneName() + " bölgesi"
+				: "";
 	}
 
 }
