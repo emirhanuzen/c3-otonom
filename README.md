@@ -60,6 +60,7 @@ Mimari kararlar `docs/adr/`, mesaj sözleşmeleri `docs/contracts/`, arayüz tas
 - Bağlantı kaybı, düşük batarya, GPS bozulması, alçak irtifa, araziye yakınlık, yasak bölge ihlali ve yaklaşma (30 sn tahmin), otopilot bölge koruması, rotadan sapma.
 - ISA-18.2'ye uygun alarm yönetimi: onay ile kapanma ayrı; bağlantı yokken alarmlar dondurulur.
 - Kritik bataryada havadaki İHA evde iner: her rota ve görevin sonunda bir iniş dizisi vardır ve otopilotun batarya koruması oraya atlar (bağlantı kopsa da çalışır). Core yedek olarak, ev yakınındaki ve henüz inmeyen İHA'ya bir kez iniş komutu gönderir.
+- Bingo (dönüş enerjisi) koruması: eve dönüp inmek için gereken batarya, ölçülen tüketimle sürekli hesaplanır ve İHA kartında "Dönüş: %X" olarak görünür. Kalan, gerekene yaklaşınca uyarı, düşünce kritik alarm ve uçuş başına bir kez otomatik eve dönüş (RTL). Görev doğrulaması, görev + dönüş batarya menzilini aşıyorsa uyarır.
 
 ### Komuta ve kontrol
 - Web arayüzünden havalan, bekle, noktaya git, göreve devam, eve dön, iniş, motoru kapat.

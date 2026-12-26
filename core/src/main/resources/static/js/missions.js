@@ -1211,11 +1211,22 @@ window.OtonomMissions = (() => {
 			summaryEl.append(`${summary} · irtifalar ${altitudeReference()}`);
 			summaryEl.className = `mission-summary ${summaryClass}`;
 			const warnings = validation?.warnings ?? [];
-			warningsEl.hidden = warnings.length === 0;
-			warningsEl.replaceChildren(...warnings.map((warning) => {
+			// The range check (core: validation.range) warns, never blocks; it is not a sharp turn to smooth.
+			const range = validation?.range?.exceeds ? validation.range : null;
+			const warningTexts = warnings.map((warning) => warning.message);
+			if (range) {
+				warningTexts.push(range.message);
+			}
+			warningsEl.hidden = warningTexts.length === 0;
+			warningsEl.replaceChildren(...warningTexts.map((text, index) => {
 				const item = document.createElement('li');
 				item.innerHTML = Ui.statusIcon('warn', 'Uyarı');
-				item.append(warning.message);
+				item.append(text);
+				if (range && index === warningTexts.length - 1) {
+					item.title = range.homeAssumed
+						? 'Tahmin: seyir hızı ve batarya tüketimi ayarlarından; ev bilinmediği için dönüş görevin 1. noktasına sayıldı'
+						: 'Tahmin: seyir hızı ve İHA\'nın batarya tüketiminden; eve düz çizgi dönüş, iniş ve güvenlik payı dahil';
+				}
 				return item;
 			}));
 

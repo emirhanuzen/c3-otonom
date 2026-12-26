@@ -6,13 +6,16 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.LinkedHashSet;
 import java.util.stream.Collectors;
 
+import com.otonomc3.core.bingo.service.ReturnBatteryEstimator;
 import com.otonomc3.core.config.MissionProperties;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.mission.dto.MissionLegDto;
+import com.otonomc3.core.mission.dto.MissionRangeDto;
 import com.otonomc3.core.mission.dto.MissionValidationDto;
 import com.otonomc3.core.mission.dto.MissionWarningDto;
 import com.otonomc3.core.mission.dto.MissionWaypointDto;
@@ -32,19 +35,28 @@ import org.springframework.stereotype.Service;
  * to the blocked legs and, when asked, smooths the sharp corners ({@link MissionGeometry}).
  *
  * <p>Turns sharper than otonom.mission.sharp-turn-deg are warnings: they do not block the mission,
- * but the plane will overshoot them and leave the planned line for a while.
+ * but the plane will overshoot them and leave the planned line for a while. So is a mission whose
+ * length plus the way home needs more battery than the drone has ({@link #range}).
  */
 @Service
 public class MissionChecker {
 
+	/** The battery assumed for a mission validated without a drone, or with an unknown battery. */
+	static final int FULL_BATTERY_PERCENT = 100;
+	/** Decimal comma in the operator's texts ("18,4 km"). */
+	private static final Locale TURKISH = Locale.forLanguageTag("tr-TR");
+
 	private final RoutePlanner planner;
 	private final RouteService routeService;
 	private final MissionProperties properties;
+	private final ReturnBatteryEstimator returnEstimator;
 
-	public MissionChecker(RoutePlanner planner, RouteService routeService, MissionProperties properties) {
+	public MissionChecker(RoutePlanner planner, RouteService routeService, MissionProperties properties,
+			ReturnBatteryEstimator returnEstimator) {
 		this.planner = planner;
 		this.routeService = routeService;
 		this.properties = properties;
+		this.returnEstimator = returnEstimator;
 	}
 
 	/** "3. noktada keskin dönüş (150°): sapma beklenir" for every turn sharper than sharp-turn-deg. */
@@ -85,7 +97,45 @@ public class MissionChecker {
 		List<MissionWaypointZoneDto> zones = inZone.entrySet().stream()
 				.map(entry -> new MissionWaypointZoneDto(entry.getKey(), List.copyOf(entry.getValue())))
 				.toList();
-		return new MissionValidationDto(ok, legs, List.copyOf(inZone.keySet()), zones, warnings(waypoints, loop));
+		return new MissionValidationDto(ok, legs, List.copyOf(inZone.keySet()), zones, warnings(waypoints, loop),
+				range(waypoints, loop, drone));
+	}
+
+	/**
+	 * Whether the battery covers the mission and the way home, with the bingo estimate's settings: the drone to
+	 * the first waypoint (with a drone), the legs (one lap of a loop), and from the end (the first waypoint of a
+	 * loop) straight to the drone's home, at otonom.bingo.cruise-speed-ms with the drone's measured consumption
+	 * or the default one, plus the landing reserve and the safety margin. Without a drone, or with one whose
+	 * home is unknown, the first waypoint stands in for the home; without a known battery 100 % is assumed.
+	 * Never blocks the mission.
+	 */
+	MissionRangeDto range(List<MissionWaypointDto> waypoints, boolean loop, DroneLiveState drone) {
+		MissionWaypointDto first = waypoints.getFirst();
+		double distance = 0;
+		if (drone != null) {
+			double[] position = position(drone);
+			distance += ReturnBatteryEstimator.distanceM(position[0], position[1], first.lat(), first.lon());
+		}
+		for (int[] leg : missionLegs(waypoints.size(), loop)) {
+			MissionWaypointDto from = waypoints.get(leg[0]);
+			MissionWaypointDto to = waypoints.get(leg[1]);
+			distance += ReturnBatteryEstimator.distanceM(from.lat(), from.lon(), to.lat(), to.lon());
+		}
+		MissionWaypointDto end = loop ? first : waypoints.getLast();
+		Optional<double[]> home = drone == null ? Optional.empty() : returnEstimator.home(drone);
+		double[] target = home.orElse(new double[] { first.lat(), first.lon() });
+		distance += ReturnBatteryEstimator.distanceM(end.lat(), end.lon(), target[0], target[1]);
+
+		Integer battery = drone == null || drone.message().battery() == null ? null
+				: drone.message().battery().percent();
+		int available = battery == null ? FULL_BATTERY_PERCENT : battery;
+		double consumption = drone == null ? returnEstimator.defaultConsumption()
+				: returnEstimator.consumption(drone.droneId());
+		int required = returnEstimator.requiredPercent(distance, returnEstimator.cruiseSpeed(), consumption);
+		boolean exceeds = required > available;
+		String message = exceeds ? String.format(TURKISH, "Görev + dönüş batarya menzilini aşıyor: %%%d gerekli, "
+				+ "%%%d var (%.1f km)", required, available, distance / 1000) : null;
+		return new MissionRangeDto(Math.round(distance), required, available, exceeds, message, home.isEmpty());
 	}
 
 	private static void addZones(Map<Integer, LinkedHashSet<String>> inZone, int index, List<String> zones) {

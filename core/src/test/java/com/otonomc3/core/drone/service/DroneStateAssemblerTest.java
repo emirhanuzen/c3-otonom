@@ -7,10 +7,16 @@ import static org.mockito.Mockito.lenient;
 
 import java.util.Optional;
 
+import com.otonomc3.core.bingo.service.BatteryConsumptionTracker;
+import com.otonomc3.core.bingo.service.ReturnBatteryEstimator;
+import com.otonomc3.core.bingo.service.ReturnEstimate;
 import com.otonomc3.core.command.service.CommandType;
+import com.otonomc3.core.config.BingoProperties;
 import com.otonomc3.core.config.SimProperties;
 import com.otonomc3.core.drone.dto.DroneStateResponseDto;
 import com.otonomc3.core.drone.mapper.DroneMapperImpl;
+import com.otonomc3.core.landing.service.LandingPlan;
+import com.otonomc3.core.landing.service.LandingService;
 import com.otonomc3.core.mission.service.MissionProgress;
 import com.otonomc3.core.mission.service.MissionProgressService;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,14 +32,43 @@ class DroneStateAssemblerTest {
 	@Mock
 	private MissionProgressService missionProgress;
 
+	@Mock
+	private LandingService landingService;
+
 	private DroneStateAssembler assembler;
 
 	@BeforeEach
 	void setUp() {
 		assembler = new DroneStateAssembler(new FlightPhaseResolver(), missionProgress, new SimProperties(false),
-				new DroneMapperImpl());
+				new DroneMapperImpl(), new ReturnBatteryEstimator(BingoProperties.defaults(),
+				new BatteryConsumptionTracker(BingoProperties.defaults()), landingService));
 		lenient().when(missionProgress.progress(any())).thenReturn(Optional.empty());
 		lenient().when(missionProgress.assigned(1)).thenReturn(Optional.empty());
+	}
+
+	@Test
+	void inTheAirTheCardGetsTheBatteryNeededToFlyHome() {
+		lenient().when(landingService.home(any())).thenReturn(Optional.of(new LandingPlan(38.60, 39.30,
+				LandingPlan.HomeSource.AUTOPILOT, 38.589, 39.30, 60, 0)));
+
+		// 11.1 km at 22 m/s with 6 %/min: 61 % needed; 75 % is below 61 x 1.3.
+		DroneStateResponseDto flying = assembler.assemble(drone().mode("AUTO").armed(true).altRel(150.0)
+				.at(38.70, 39.30).groundSpeed(22.0).battery(75).state());
+		assertThat(flying.returnBattery()).isNotNull();
+		assertThat(flying.returnBattery().requiredPercent()).isEqualTo(61);
+		assertThat(flying.returnBattery().level()).isEqualTo(ReturnEstimate.Level.WARNING);
+		assertThat(flying.returnBattery().consumptionMeasured()).isFalse();
+
+		// On the ground and while landing there is no way home to fly.
+		assertThat(assembler.assemble(drone().armed(false).altRel(0.0).battery(75).state()).returnBattery()).isNull();
+		assertThat(assembler.assemble(drone().mode("LAND").armed(true).altRel(80.0).battery(75).state())
+				.returnBattery()).isNull();
+	}
+
+	@Test
+	void withoutAKnownHomeThereIsNoReturnBattery() {
+		assertThat(assembler.assemble(drone().mode("AUTO").armed(true).altRel(150.0).battery(75).state())
+				.returnBattery()).isNull();
 	}
 
 	@Test

@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
+import com.otonomc3.core.bingo.dto.ReturnBatteryDto;
 import com.otonomc3.core.command.dto.CommandAvailabilityDto;
 import com.otonomc3.core.command.service.CommandType;
 import com.otonomc3.core.drone.service.FlightPhase;
@@ -36,8 +37,10 @@ import io.swagger.v3.oas.annotations.media.Schema;
  *                       RESUME_MISSION otherwise in the air; null in the other phases
  * @param missionName  the assigned mission's name; null without one
  * @param missionOutdated the assigned mission was edited after its upload: the drone flies an old version
+ * @param returnBattery the battery a drone in the air needs to fly home and land (ReturnBatteryEstimator);
+ *                      null on the ground, while landing, or when its position or home is unknown
  *
- * The last seven were added later; clients ignoring them are unaffected.
+ * The last eight were added later; clients ignoring them are unaffected.
  */
 public record DroneStateResponseDto(
 		Integer droneId,
@@ -85,11 +88,22 @@ public record DroneStateResponseDto(
 		@Schema(description = "Atanmış görevin adı; görev yoksa null", example = "Şafak Operasyonu")
 		String missionName,
 		@Schema(description = "Görev, İHA'ya yüklendikten sonra düzenlendi: İHA eski sürümü uçuyor", example = "false")
-		boolean missionOutdated) {
+		boolean missionOutdated,
+		@Schema(description = "Havadaki İHA'nın eve dönüp inmesi için gereken batarya (bingo tahmini); yerde, "
+				+ "iniyorken ya da konum/ev bilinmiyorsa null. Sonradan eklendi")
+		ReturnBatteryDto returnBattery) {
 
 	/** What the core works out for the card besides the telemetry (DroneStateAssembler); DroneMapper copies it in. */
 	public record View(FlightPhase flightPhase, Map<CommandType, CommandAvailabilityDto> availableCommands,
-			String statusText, CommandType primaryCommand, String missionName, boolean missionOutdated) {
+			String statusText, CommandType primaryCommand, String missionName, boolean missionOutdated,
+			ReturnBatteryDto returnBattery) {
+
+		/** Without the return battery (unknown). */
+		public View(FlightPhase flightPhase, Map<CommandType, CommandAvailabilityDto> availableCommands,
+				String statusText, CommandType primaryCommand, String missionName, boolean missionOutdated) {
+			this(flightPhase, availableCommands, statusText, primaryCommand, missionName, missionOutdated, null);
+		}
+
 	}
 
 }

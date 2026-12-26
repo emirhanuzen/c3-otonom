@@ -1439,6 +1439,40 @@ body.drawer-open .leaflet-top.leaflet-left {
 	color: var(--crit-text);
 }
 
+.warn-text {
+	color: var(--warn-text);
+}
+
+/* The battery tile's first line: the percentage, and in the air "Dönüş: %18" on the right. The percentage
+   never shrinks; the return text gives way first (its full meaning is in its tooltip). */
+.battery-line {
+	display: flex;
+	align-items: baseline;
+	gap: 6px;
+	min-width: 0;
+}
+
+.battery-line > [data-field="battery"] {
+	flex: none;
+}
+
+.return-need {
+	min-width: 0;
+	margin-left: auto;
+	overflow: hidden;
+	color: var(--text-2);
+	font-size: 11px;
+	text-overflow: ellipsis;
+}
+
+.return-need.warn-text {
+	color: var(--warn-text);
+}
+
+.return-need.crit-text {
+	color: var(--crit-text);
+}
+
 .meter {
 	display: block;
 	height: 4px;

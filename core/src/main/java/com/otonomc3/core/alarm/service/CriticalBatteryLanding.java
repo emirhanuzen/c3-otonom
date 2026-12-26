@@ -214,11 +214,20 @@ public class CriticalBatteryLanding {
 
 	/** An automatic LAND went to the drone since its last TAKEOFF (or, without one, within FLIGHT_MEMORY). */
 	private boolean landSentThisFlight(int droneId) {
+		return sentThisFlight(commandRepository, clock, droneId, CommandType.LAND, COMMAND_NOTE);
+	}
+
+	/**
+	 * A command of this type whose note starts with notePrefix went to the drone since its last TAKEOFF (or,
+	 * without one, within FLIGHT_MEMORY). Shared with BingoReturn.
+	 */
+	static boolean sentThisFlight(CommandRepository commandRepository, Clock clock, int droneId, CommandType type,
+			String notePrefix) {
 		Instant since = commandRepository.findFirstByDroneIdAndTypeInOrderByIssuedAtDescIdDesc(droneId, TAKEOFF)
 				.map(CommandEntity::getIssuedAt)
 				.orElse(clock.instant().minus(FLIGHT_MEMORY));
 		return commandRepository.existsByDroneIdAndTypeAndNoteStartingWithAndIssuedAtGreaterThanEqual(droneId,
-				CommandType.LAND, COMMAND_NOTE, since);
+				type, notePrefix, since);
 	}
 
 	/** Metres from the drone to its home (LandingService#home), or null when either is unknown. */

@@ -7,6 +7,8 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
+import com.otonomc3.core.bingo.dto.ReturnBatteryDto;
+import com.otonomc3.core.bingo.service.ReturnEstimate;
 import com.otonomc3.core.command.dto.CommandAvailabilityDto;
 import com.otonomc3.core.command.service.CommandRules;
 import com.otonomc3.core.command.service.CommandType;
@@ -32,12 +34,14 @@ class DroneMapperTest {
 		Map<CommandType, CommandAvailabilityDto> available = CommandRules.availability(FlightPhase.AIRBORNE,
 				LinkStatus.ONLINE, state.message(), false);
 		DroneStateResponseDto.View view = new DroneStateResponseDto.View(FlightPhase.AIRBORNE, available,
-				"Görevde · Şafak Operasyonu", CommandType.LOITER, "Şafak Operasyonu", true);
+				"Görevde · Şafak Operasyonu", CommandType.LOITER, "Şafak Operasyonu", true,
+				new ReturnBatteryDto(18, ReturnEstimate.Level.WARNING, 4200, 6.5, true));
 
 		DroneStateResponseDto dto = mapper.toDto(state, progress, view);
 
 		assertThat(dto).isEqualTo(legacyFrom(state, progress, view));
 		assertThat(dto.ageMs()).isEqualTo(1500);
+		assertThat(dto.returnBattery().requiredPercent()).isEqualTo(18);
 		// Passed on as it is, not copied.
 		assertThat(dto.availableCommands()).isSameAs(available);
 	}
@@ -107,7 +111,8 @@ class DroneMapperTest {
 				view.statusText(),
 				view.primaryCommand(),
 				view.missionName(),
-				view.missionOutdated());
+				view.missionOutdated(),
+				view.returnBattery());
 	}
 
 }

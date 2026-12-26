@@ -19,7 +19,11 @@ import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
 import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.mission.service.MissionProgress;
+import com.otonomc3.core.bingo.service.BatteryConsumptionTracker;
+import com.otonomc3.core.bingo.service.ReturnBatteryEstimator;
+import com.otonomc3.core.config.BingoProperties;
 import com.otonomc3.core.config.SimProperties;
+import com.otonomc3.core.landing.service.LandingService;
 import com.otonomc3.core.drone.service.DroneStateAssembler;
 import com.otonomc3.core.drone.service.FlightPhaseResolver;
 import com.otonomc3.core.mission.service.MissionProgressService;
@@ -48,6 +52,9 @@ class DroneStateBroadcasterTest {
 	@Mock
 	private MissionProgressService missionProgress;
 
+	@Mock
+	private LandingService landingService;
+
 	@Captor
 	private ArgumentCaptor<Object> payloadCaptor;
 
@@ -57,7 +64,8 @@ class DroneStateBroadcasterTest {
 	void setUp() {
 		broadcaster = new DroneStateBroadcaster(service, messagingTemplate,
 				new DroneStateAssembler(new FlightPhaseResolver(), missionProgress, new SimProperties(false),
-				new DroneMapperImpl()));
+				new DroneMapperImpl(), new ReturnBatteryEstimator(BingoProperties.defaults(),
+				new BatteryConsumptionTracker(BingoProperties.defaults()), landingService)));
 	}
 
 	@Test

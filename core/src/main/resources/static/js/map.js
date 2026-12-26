@@ -131,6 +131,7 @@
 		FENCE_BREACH: 'Otopilot koruması devrede',
 		TERRAIN_CLEARANCE: 'Araziye yakın',
 		ROUTE_DEVIATION: 'Rotadan sapma',
+		BINGO: 'Dönüş enerjisi (bingo)',
 	};
 	const ALARM_SEVERITY_LABELS = {
 		CRITICAL: 'Kritik',
@@ -464,7 +465,8 @@
 					</div>
 					<dl class="card-tiles">
 						<div class="tile"><dt>YÖN</dt><dd data-field="heading"></dd></div>
-						<div class="tile"><dt>BATARYA</dt><dd><span data-field="battery"></span>
+						<div class="tile"><dt>BATARYA</dt><dd><span class="battery-line"><span data-field="battery"></span>
+							<span class="return-need" hidden></span></span>
 							<span class="meter battery-meter"><span class="meter-fill"></span></span></dd></div>
 						<div class="tile"><dt>GPS</dt><dd data-field="gps"></dd></div>
 						<div class="tile"><dt>BAĞLANTI</dt><dd data-field="link"></dd></div>
@@ -515,6 +517,7 @@
 		card.fields = Object.fromEntries([...cardEl.querySelectorAll('[data-field]')]
 			.map((element) => [element.dataset.field, element]));
 		card.batteryMeter = cardEl.querySelector('.battery-meter');
+		card.returnNeed = cardEl.querySelector('.return-need');
 		card.mission = cardEl.querySelector('.card-mission');
 		card.missionLine = cardEl.querySelector('.mission-line');
 		card.operation = cardEl.querySelector('.card-operation');
@@ -572,6 +575,7 @@
 		setField('fence', fenceText(fence));
 		card.fields.fence.classList.toggle('crit-text', fence?.status === 'FAILED');
 
+		renderReturnNeed(state.returnBattery);
 		card.batteryMeter.hidden = percent == null;
 		card.batteryMeter.className = `meter battery-meter ${batteryLevel(percent)}`;
 		card.batteryMeter.firstElementChild.style.width = `${Math.max(0, Math.min(100, percent ?? 0))}%`;
@@ -657,6 +661,30 @@
 		if (card.fields[name].innerHTML !== wrapped) {
 			card.fields[name].innerHTML = wrapped;
 		}
+	}
+
+	/**
+	 * "Dönüş: %18", the battery needed to fly home and land (core: returnBattery, only in the air): neutral,
+	 * --warn while bingo approaches (WARNING), --crit at bingo (CRITICAL). Hidden when the core sends none.
+	 */
+	function renderReturnNeed(need) {
+		const element = card.returnNeed;
+		element.hidden = need == null;
+		if (need == null) {
+			return;
+		}
+		const html = `Dönüş: <span class="num">%${need.requiredPercent}</span>`;
+		if (element.innerHTML !== html) {
+			element.innerHTML = html;
+		}
+		element.className = `return-need${need.level === 'CRITICAL' ? ' crit-text'
+			: (need.level === 'WARNING' ? ' warn-text' : '')}`;
+		const km = Ui.formatNumber(need.distanceM / 1000, 1);
+		const consumption = Ui.formatNumber(need.consumptionPerMin, 1);
+		element.title = `Eve dönüp inmek için gereken batarya: ${km} km düz çizgi, tüketim %${consumption}/dk `
+			+ `(${need.consumptionMeasured ? 'bu uçuşta ölçülen' : 'varsayılan'}), iniş ve güvenlik payı dahil`
+			+ (need.level === 'WARNING' ? ' · Bingo yaklaşıyor' : '')
+			+ (need.level === 'CRITICAL' ? ' · Bingo: eve dönülmeli' : '');
 	}
 
 	/** The alarm engine's thresholds (otonom.alarm.battery-*-percent), for the color of the battery bar. */

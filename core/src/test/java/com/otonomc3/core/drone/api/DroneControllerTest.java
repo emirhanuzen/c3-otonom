@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import com.otonomc3.core.bingo.service.ReturnBatteryEstimator;
 import com.otonomc3.core.config.SimProperties;
 import com.otonomc3.core.drone.mapper.DroneMapperImpl;
 import com.otonomc3.core.drone.service.DroneLiveState;
@@ -58,6 +59,10 @@ class DroneControllerTest {
 
 	@MockitoBean
 	private MissionProgressService missionProgress;
+
+	/** Returns no estimate: returnBattery is null. */
+	@MockitoBean
+	private ReturnBatteryEstimator returnEstimator;
 
 	@Test
 	void returnsAllDrones() throws Exception {

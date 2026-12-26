@@ -126,6 +126,8 @@ public final class CommandDetailTranslator {
 			rule("telemetry of drone (\\d+) is not published for ([\\d.]+) s",
 					m -> "İHA " + m.group(1) + " telemetrisi " + m.group(2) + " sn yayınlanmayacak"),
 			rule("faults reset: .*", m -> "Arızalar sıfırlandı"),
+			rule("battery drain x(\\d+): .*",
+					m -> "Batarya tüketimi " + m.group(1) + " kat hızlandırıldı"),
 			rule("SIM_BATT_CAP_AH=([\\d.]+)", m -> "Simülasyon batarya kapasitesi " + m.group(1) + " Ah yapıldı"),
 			rule("SIM_GPS1_ENABLE=0|SIM_GPS_DISABLE=1", m -> "Simülasyonda GPS kapatıldı"),
 			rule("SIM_GPS1_ENABLE=1|SIM_GPS_DISABLE=0", m -> "Simülasyonda GPS açıldı"),

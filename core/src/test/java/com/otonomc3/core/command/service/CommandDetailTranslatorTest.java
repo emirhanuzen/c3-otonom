@@ -33,6 +33,12 @@ class CommandDetailTranslatorTest {
 	}
 
 	@Test
+	void translatesTheBatteryDrain() {
+		assertThat(CommandDetailTranslator.translate("battery drain x4: BATT_AMP_PERVLT=68"))
+				.isEqualTo("Batarya tüketimi 4 kat hızlandırıldı (battery drain x4: BATT_AMP_PERVLT=68)");
+	}
+
+	@Test
 	void saysWhenTheAutopilotGaveNoReason() {
 		assertThat(CommandDetailTranslator.translate("arming refused by the aircraft: MAV_RESULT_DENIED; "
 				+ "the autopilot reported no reason, see the MAVProxy console"))

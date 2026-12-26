@@ -28,6 +28,12 @@ public enum AlarmType {
 	TERRAIN_CLEARANCE,
 
 	/** In AUTO, the drone has been off its line to the current waypoint (navigation.xtrackError) for a while. */
-	ROUTE_DEVIATION
+	ROUTE_DEVIATION,
+
+	/**
+	 * An airborne drone's battery is near (WARNING) or at (CRITICAL) what it needs to fly home and land
+	 * (BingoRule); a CRITICAL one gets RTL once (BingoReturn).
+	 */
+	BINGO
 
 }

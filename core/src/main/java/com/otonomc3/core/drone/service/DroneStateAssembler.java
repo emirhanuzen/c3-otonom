@@ -3,6 +3,8 @@ package com.otonomc3.core.drone.service;
 import java.util.Map;
 import java.util.Set;
 
+import com.otonomc3.core.bingo.dto.ReturnBatteryDto;
+import com.otonomc3.core.bingo.service.ReturnBatteryEstimator;
 import com.otonomc3.core.command.dto.CommandAvailabilityDto;
 import com.otonomc3.core.command.service.CommandRules;
 import com.otonomc3.core.command.service.CommandType;
@@ -17,8 +19,8 @@ import org.springframework.stereotype.Component;
 /**
  * Builds the live state of a drone for the REST API and /topic/drones: the telemetry, the mission
  * progress, the flight phase (FlightPhaseResolver), the commands it can take (CommandRules), the
- * card's status line and its main button. The interface draws from these alone and works out none
- * of them itself.
+ * card's status line and its main button, and in the air the battery needed to fly home
+ * (ReturnBatteryEstimator). The interface draws from these alone and works out none of them itself.
  */
 @Component
 public class DroneStateAssembler {
@@ -43,13 +45,15 @@ public class DroneStateAssembler {
 	private final MissionProgressService missionProgress;
 	private final SimProperties simProperties;
 	private final DroneMapper mapper;
+	private final ReturnBatteryEstimator returnEstimator;
 
 	public DroneStateAssembler(FlightPhaseResolver phaseResolver, MissionProgressService missionProgress,
-			SimProperties simProperties, DroneMapper mapper) {
+			SimProperties simProperties, DroneMapper mapper, ReturnBatteryEstimator returnEstimator) {
 		this.phaseResolver = phaseResolver;
 		this.missionProgress = missionProgress;
 		this.simProperties = simProperties;
 		this.mapper = mapper;
+		this.returnEstimator = returnEstimator;
 	}
 
 	public DroneStateResponseDto assemble(DroneLiveState state) {
@@ -64,7 +68,16 @@ public class DroneStateAssembler {
 		boolean onMission = mission != null && progress != null && FLYING_MISSION.contains(progress.phase());
 		return mapper.toDto(state, progress, new DroneStateResponseDto.View(phase, available,
 				statusText(phase, mode, onMission ? mission.name() : null), primaryCommand(phase, onMission),
-				mission == null ? null : mission.name(), mission != null && mission.outdated()));
+				mission == null ? null : mission.name(), mission != null && mission.outdated(),
+				returnBattery(state, phase)));
+	}
+
+	/** Only in the air (AIRBORNE, TAKING_OFF): on the ground and while landing there is no way home to fly. */
+	private ReturnBatteryDto returnBattery(DroneLiveState state, FlightPhase phase) {
+		if (phase != FlightPhase.AIRBORNE && phase != FlightPhase.TAKING_OFF) {
+			return null;
+		}
+		return returnEstimator.estimate(state).map(ReturnBatteryDto::of).orElse(null);
 	}
 
 	/**

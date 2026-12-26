@@ -284,22 +284,50 @@ def test_queued_command_starts_when_the_previous_one_times_out(executor, clock, 
 
 # --- Simulator faults ----------------------------------------------------------------
 
-def test_battery_drain_sets_and_verifies_parameter(executor, reader):
-    executor.handle_message(command("FAULT_BATTERY_DRAIN"))
-    assert sent_param_sets(reader) == [("SIM_BATT_CAP_AH", 0.3)]
+def requested_params(reader):
+    return [args[2].decode() for name, args in reader.sent() if name == "param_request_read"]
 
-    # PARAM_VALUE carries a float32.
-    executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 0.30000001192092896))
-    assert single_result(executor).status is CommandStatus.ACCEPTED
+
+def drain(executor):
+    """FAULT_BATTERY_DRAIN answered: BATT_AMP_PERVLT set to 4 x 17."""
+    executor.handle_message(command("FAULT_BATTERY_DRAIN"))
+    executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 68.0))
+    return single_result(executor)
+
+
+def test_battery_drain_multiplies_the_current_scale_so_the_percentage_falls_faster(executor, reader):
+    executor.handle_message(command("FAULT_BATTERY_DRAIN"))
+    # SITL's current pin is fixed at 17 A/V: the drain sets 4 x 17 without reading anything, and
+    # SIM_BATT_CAP_AH (the simulated pack, whose voltage the motor needs) is not touched.
+    assert requested_params(reader) == []
+    assert sent_param_sets(reader) == [("BATT_AMP_PERVLT", 68.0)]
+
+    executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 68.0))
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert result.detail == "battery drain x4: BATT_AMP_PERVLT=68"
+
+
+def test_a_second_drain_also_after_an_adapter_restart_does_not_multiply_again(executor, reader, clock):
+    drain(executor)
+    reader.sent().clear()
+    executor.handle_message(command("FAULT_BATTERY_DRAIN"))
+    assert sent_param_sets(reader) == [("BATT_AMP_PERVLT", 68.0)]
+
+    # A new adapter knows nothing of the first drain; the aircraft still has 68.
+    restarted = CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc)
+    reader.sent().clear()
+    restarted.handle_message(command("FAULT_BATTERY_DRAIN", command_id="00000000-0000-0000-0000-000000000002"))
+    assert sent_param_sets(reader) == [("BATT_AMP_PERVLT", 68.0)]
 
 
 def test_parameter_with_other_value_is_failed(executor):
     executor.handle_message(command("FAULT_BATTERY_DRAIN"))
-    executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 10.0))
+    executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17.0))
 
     result = single_result(executor)
     assert result.status is CommandStatus.FAILED
-    assert "SIM_BATT_CAP_AH is 10" in result.detail
+    assert "BATT_AMP_PERVLT is 17, expected 68" in result.detail
 
 
 def test_param_value_of_another_parameter_is_ignored(executor):
@@ -379,7 +407,8 @@ def test_reset_restores_everything_and_cancels_link_drop(executor, reader):
     executor.handle_message(command("FAULT_RESET"))
     assert not executor.is_link_dropped(DRONE)
 
-    executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 10))
+    executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 0))
+    executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))
     executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 0))   # answer to the lookup
     executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))   # answer to the PARAM_SET
     executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 10000))
@@ -388,17 +417,48 @@ def test_reset_restores_everything_and_cancels_link_drop(executor, reader):
                                                   0xFF, 100, 0.0, 0.0, 0.0, 0.0, 0.0))
     executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET))
 
-    assert sent_param_sets(reader) == [("SIM_BATT_CAP_AH", 10.0), ("SIM_GPS1_ENABLE", 1.0),
-                                       ("ALT_HOLD_RTL", 10000.0)]
+    # SITL defaults: the unlimited simulated pack (0) and the fixed 17 A/V current scale.
+    assert sent_param_sets(reader) == [("SIM_BATT_CAP_AH", 0.0), ("BATT_AMP_PERVLT", 17.0),
+                                       ("SIM_GPS1_ENABLE", 1.0), ("ALT_HOLD_RTL", 10000.0)]
     result = single_result(executor)
     assert result.status is CommandStatus.ACCEPTED
     assert "battery reset to 100 %" in result.detail
     assert "link drop cancelled" in result.detail
 
 
+def test_reset_after_an_adapter_restart_still_puts_17_back(reader, clock):
+    # The drain was sent by an earlier adapter run; this one has never seen it.
+    restarted = CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc)
+    restarted.handle_message(command("FAULT_RESET"))
+    restarted.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 0))
+    assert sent_param_sets(reader)[-1] == ("BATT_AMP_PERVLT", 17.0)
+    restarted.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))
+    restarted.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 0))
+    restarted.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
+    restarted.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 10000))
+    restarted.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET))
+    assert single_result(restarted).status is CommandStatus.ACCEPTED
+
+
+def test_reset_without_a_current_scale_still_succeeds(executor, reader, clock):
+    executor.handle_message(command("FAULT_RESET"))
+    executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 0))
+    clock.advance(2)
+    executor.tick()                                  # no BATT_AMP_PERVLT on this firmware: skipped
+    executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 0))
+    executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
+    executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 10000))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET))
+
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert "BATT_AMP_PERVLT skipped (no answer)" in result.detail
+
+
 def test_reset_without_battery_reset_still_succeeds_and_says_so(executor, reader):
     executor.handle_message(command("FAULT_RESET"))
-    executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 10))
+    executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 0))
+    executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))
     executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 0))
     executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
     executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 10000))
@@ -1622,6 +1682,49 @@ def test_battery_setup_logs_a_parameter_that_does_not_take_the_value(battery_exe
     battery_executor.on_mavlink(DRONE, param_value("BATT_FS_LOW_ACT", 0))
     assert "parameter BATT_FS_LOW_ACT is 0, expected 1; skipped" in caplog.text
     assert sent_param_sets(reader)[-1] == ("BATT_FS_CRT_ACT", 2.0)   # the rest of the setup goes on
+
+
+@pytest.fixture
+def sim_check_executor(reader, clock):
+    reader.fleet = {DRONE: object()}
+    return CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc,
+                           setup_sim_battery_check=True)
+
+
+def test_sim_battery_check_with_good_values_only_reads(sim_check_executor, reader, caplog):
+    caplog.set_level("INFO")
+    sim_check_executor.tick()
+    sim_check_executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 0))
+    sim_check_executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))
+
+    assert sent_param_reads(reader) == ["SIM_BATT_CAP_AH", "BATT_AMP_PERVLT"]
+    assert sent_param_sets(reader) == []                      # a check, it changes nothing
+    assert sim_check_executor.take_results() == []
+    assert "SITL battery check of drone 3: SIM_BATT_CAP_AH and BATT_AMP_PERVLT as expected (ACCEPTED)" in caplog.text
+
+
+def test_sim_battery_check_warns_about_values_left_by_a_drain(sim_check_executor, reader, caplog):
+    sim_check_executor.tick()
+    sim_check_executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 0.30000001192092896))
+    sim_check_executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 68))
+
+    assert sent_param_sets(reader) == []
+    warning = [r for r in caplog.records if r.levelname == "WARNING" and "SITL battery check" in r.getMessage()]
+    assert len(warning) == 1
+    message = warning[0].getMessage()
+    assert "SIM_BATT_CAP_AH is 0.3, expected 0 (unlimited)" in message
+    assert "BATT_AMP_PERVLT is 68, expected 17" in message
+    assert "send FAULT_RESET to fix" in message
+
+
+def test_sim_battery_check_without_sitl_parameters_is_quiet(sim_check_executor, reader, clock, caplog):
+    sim_check_executor.tick()
+    clock.advance(2)
+    sim_check_executor.tick()                                 # SIM_BATT_CAP_AH: no answer
+    clock.advance(2)
+    sim_check_executor.tick()                                 # BATT_AMP_PERVLT: no answer
+
+    assert not [r for r in caplog.records if r.levelname == "WARNING" and "SITL battery check" in r.getMessage()]
 
 
 def test_battery_setup_follows_the_terrain_setup(reader, clock):

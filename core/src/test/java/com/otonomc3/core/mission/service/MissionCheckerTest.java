@@ -12,10 +12,14 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import com.otonomc3.core.bingo.service.BatteryConsumptionTracker;
+import com.otonomc3.core.bingo.service.ReturnBatteryEstimator;
+import com.otonomc3.core.config.BingoProperties;
 import com.otonomc3.core.config.RouteProperties;
 import com.otonomc3.core.config.MissionProperties;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.LinkStatus;
+import com.otonomc3.core.landing.service.LandingService;
 import com.otonomc3.core.mission.dto.MissionLegDto;
 import com.otonomc3.core.mission.dto.MissionValidationDto;
 import com.otonomc3.core.mission.dto.MissionWaypointDto;
@@ -45,7 +49,10 @@ class MissionCheckerTest {
 
 	private final RoutePlanner planner = new RoutePlanner(new RouteProperties(150, 10_000, 22));
 	private final RouteService routeService = mock(RouteService.class);
-	private final MissionChecker checker = new MissionChecker(planner, routeService, MissionProperties.defaults());
+	private final LandingService landingService = mock(LandingService.class);
+	private final BatteryConsumptionTracker tracker = new BatteryConsumptionTracker(BingoProperties.defaults());
+	private final MissionChecker checker = new MissionChecker(planner, routeService, MissionProperties.defaults(),
+			new ReturnBatteryEstimator(BingoProperties.defaults(), tracker, landingService));
 
 	private final List<RouteObstacle> zones = List.of(zone("Kışla", 2500, -500, 3500, 500));
 
@@ -257,7 +264,74 @@ class MissionCheckerTest {
 				.hasMessageContaining("en fazla 2 nokta");
 	}
 
+	// --- range (bingo defaults: 22 m/s, 6 %/min, 5 + 5 % reserves) ---------------------------
+
+	@Test
+	void aMissionWithinTheBatteryIsNoWarningAndTheFirstWaypointStandsInForTheHome() {
+		// 6 km + 2 km, back from the last waypoint to the first 6.3 km: 14.3 km = 10.85 min x 6 + 10 -> 76 %.
+		MissionValidationDto validation = checker.validate(
+				List.of(point(0, 2000, 100), point(6000, 2000, 100), point(6000, 4000, 100)), false, null);
+
+		assertThat(validation.range()).satisfies(range -> {
+			assertThat(range.distanceM()).isCloseTo(14_325, within(15.0));
+			assertThat(range.requiredPercent()).isEqualTo(76);
+			assertThat(range.availablePercent()).isEqualTo(100);
+			assertThat(range.exceeds()).isFalse();
+			assertThat(range.message()).isNull();
+			assertThat(range.homeAssumed()).isTrue();
+		});
+		assertThat(validation.ok()).isTrue();
+	}
+
+	@Test
+	void aMissionBeyondTheBatteryIsAWarningThatDoesNotBlock() {
+		// 40 km out and 40 km back: 60.6 min x 6 + 10 -> 374 %.
+		MissionValidationDto validation = checker.validate(
+				List.of(point(0, 2000, 100), point(40_000, 2000, 100)), false, null);
+
+		assertThat(validation.ok()).isTrue();
+		assertThat(validation.warnings()).isEmpty();
+		assertThat(validation.range().exceeds()).isTrue();
+		assertThat(validation.range().message())
+				.isEqualTo("Görev + dönüş batarya menzilini aşıyor: %374 gerekli, %100 var (80,0 km)");
+	}
+
+	@Test
+	void withADroneItsWayToTheMissionItsHomeAndItsBatteryCount() {
+		double[] home = local(0, 0);
+		when(landingService.home(org.mockito.ArgumentMatchers.any())).thenReturn(java.util.Optional.of(
+				new com.otonomc3.core.landing.service.LandingPlan(home[0], home[1],
+						com.otonomc3.core.landing.service.LandingPlan.HomeSource.AUTOPILOT, home[0], home[1], 60, 0)));
+
+		// 2 km to the first waypoint, 6 km of mission, 6.3 km home: 76 % needed, 30 % there.
+		MissionValidationDto validation = checker.validate(List.of(point(0, 2000, 100), point(6000, 2000, 100)),
+				false, droneWithBattery(local(0, 0), 30));
+
+		assertThat(validation.range().requiredPercent()).isEqualTo(76);
+		assertThat(validation.range().availablePercent()).isEqualTo(30);
+		assertThat(validation.range().homeAssumed()).isFalse();
+		assertThat(validation.range().message())
+				.isEqualTo("Görev + dönüş batarya menzilini aşıyor: %76 gerekli, %30 var (14,3 km)");
+	}
+
+	@Test
+	void aLoopCountsOneLapAndEndsAtItsFirstWaypoint() {
+		// A 2 x 2 km square: 8 km, already back at the first waypoint: 6.06 min x 6 + 10 -> 47 %.
+		MissionValidationDto validation = checker.validate(List.of(point(0, 2000, 100), point(2000, 2000, 100),
+				point(2000, 4000, 100), point(0, 4000, 100)), true, null);
+
+		assertThat(validation.range().distanceM()).isCloseTo(8_000, within(10.0));
+		assertThat(validation.range().requiredPercent()).isEqualTo(47);
+	}
+
 	// --- helpers ----------------------------------------------------------------------
+
+	private static DroneLiveState droneWithBattery(double[] latLon, int battery) {
+		TelemetryMessageDto message = new TelemetryMessageDto(2, UUID.randomUUID(), 1, 1L, Instant.EPOCH,
+				new TelemetryMessageDto.Position(latLon[0], latLon[1], 1100.0, 100.0, 90.0), null,
+				new TelemetryMessageDto.Battery(battery, 11.1), null, new TelemetryMessageDto.Status("AUTO", true));
+		return new DroneLiveState(message, Instant.EPOCH, Duration.ZERO, LinkStatus.ONLINE);
+	}
 
 	private static MissionWaypointDto point(double x, double y, double alt) {
 		double[] latLon = local(x, y);

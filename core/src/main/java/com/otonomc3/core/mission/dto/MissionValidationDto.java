@@ -16,17 +16,25 @@ public record MissionValidationDto(
 		@Schema(description = "waypointsInZone'daki her nokta için onu içine alan bölgeler")
 		List<MissionWaypointZoneDto> waypointZones,
 		@Schema(description = "Engellemeyen uyarılar: otonom.mission.sharp-turn-deg'den keskin dönüşler")
-		List<MissionWarningDto> warnings) {
+		List<MissionWarningDto> warnings,
+		@Schema(description = "Görev + dönüşün batarya menziline sığıp sığmadığı; engellemez (ok'u etkilemez). "
+				+ "Sonradan eklendi; null olabilir") MissionRangeDto range) {
 
 	/** Without the zones of the waypoints and the warnings. */
 	public MissionValidationDto(boolean ok, List<MissionLegDto> legs, List<Integer> waypointsInZone) {
-		this(ok, legs, waypointsInZone, List.of(), List.of());
+		this(ok, legs, waypointsInZone, List.of(), List.of(), null);
 	}
 
 	/** Without the warnings. */
 	public MissionValidationDto(boolean ok, List<MissionLegDto> legs, List<Integer> waypointsInZone,
 			List<MissionWaypointZoneDto> waypointZones) {
-		this(ok, legs, waypointsInZone, waypointZones, List.of());
+		this(ok, legs, waypointsInZone, waypointZones, List.of(), null);
+	}
+
+	/** Without the range check. */
+	public MissionValidationDto(boolean ok, List<MissionLegDto> legs, List<Integer> waypointsInZone,
+			List<MissionWaypointZoneDto> waypointZones, List<MissionWarningDto> warnings) {
+		this(ok, legs, waypointsInZone, waypointZones, warnings, null);
 	}
 
 }

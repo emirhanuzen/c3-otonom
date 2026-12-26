@@ -118,8 +118,23 @@ PARAM_GPS_DISABLE = "SIM_GPS_DISABLE"
 # read before each such upload); this when it cannot be read or is negative (-1 = keep the altitude).
 DEFAULT_LANDING_HOME_ALT_M = 100
 
-BATTERY_DRAIN_CAPACITY_AH = 0.3
-BATTERY_NORMAL_CAPACITY_AH = 10
+# FAULT_BATTERY_DRAIN: the battery percentage (SYS_STATUS.battery_remaining) is worked out by the battery
+# monitor as 100 * (1 - consumed mAh / BATT_CAPACITY), the consumed mAh integrating the measured current.
+# The drain multiplies the current sensor's scale (BATT_AMP_PERVLT, amps per volt of the current pin):
+# SITL feeds that pin with current / 17 whatever the parameter (SITL_State_common.cpp
+# set_voltage_current_pins), so the measured current, and with it the fall of the percentage, become
+# BATTERY_DRAIN_FACTOR times faster from where they are, without a jump; BATT_CAPACITY and the failsafe's
+# BATT_LOW_MAH / BATT_CRT_MAH stay as they are. Because SITL's pin is fixed, 17 is the only right scale:
+# the drain sets 17 x factor and FAULT_RESET sets 17, without reading or remembering anything, so a restart
+# of the adapter between the two cannot multiply an already multiplied value.
+# SIM_BATT_CAP_AH is SITL's simulated pack (SIM_Plane battery.setup): 0, the default, is unlimited; a small
+# value makes the simulated voltage collapse and the motor lose power in flight. FAULT_RESET puts 0 back.
+# Parameters set over MAVLink are saved to the EEPROM and survive a SITL restart, so the setup checks both
+# when an aircraft is first heard (setup_sim_battery_check) and logs a warning when they are off.
+PARAM_BATT_AMP_PERVLT = "BATT_AMP_PERVLT"
+BATTERY_DRAIN_FACTOR = 4
+SITL_AMP_PER_VOLT = 17.0
+SITL_BATT_CAP_AH_UNLIMITED = 0
 # MAV_CMD_BATTERY_RESET of FAULT_RESET: param1 = bitmask of the batteries, param2 = charge in %.
 BATTERY_RESET_ALL = 0xFF
 BATTERY_RESET_PERCENT = 100
@@ -173,7 +188,7 @@ def _utcnow():
 class CommandExecutor:
     def __init__(self, reader, reply_timeout_s=REPLY_TIMEOUT_S, max_age_s=MAX_COMMAND_AGE_S,
                  monotonic=time.monotonic, utcnow=_utcnow, setup_terrain=False, setup_battery=False,
-                 onboard_terrain=True, setup_rtl_autoland=False):
+                 onboard_terrain=True, setup_rtl_autoland=False, setup_sim_battery_check=False):
         self.reader = reader
         self.reply_timeout_s = reply_timeout_s
         self.max_age = timedelta(seconds=max_age_s)
@@ -187,12 +202,14 @@ class CommandExecutor:
         self._prearm = defaultdict(lambda: deque(maxlen=PREARM_MEMORY))  # drone_id -> (monotonic, text)
         # Adapter tasks run once on every aircraft when it is first heard, in this order:
         # setup_terrain: TERRAIN_ENABLE and TERRAIN_FOLLOW (1 with onboard_terrain, else 0);
-        # setup_rtl_autoland: RTL_AUTOLAND=3; setup_battery: the battery failsafe (BATT_FS_*).
+        # setup_rtl_autoland: RTL_AUTOLAND=3; setup_battery: the battery failsafe (BATT_FS_*);
+        # setup_sim_battery_check: a warning when SIM_BATT_CAP_AH / BATT_AMP_PERVLT were left by a drain.
         self._onboard_terrain = onboard_terrain
         self._setups = [(label, steps) for enabled, label, steps in (
             (setup_terrain, "Terrain setup", self._terrain_setup),
             (setup_rtl_autoland, "RTL autoland setup", self._rtl_autoland_setup),
             (setup_battery, "Battery failsafe setup", self._battery_setup),
+            (setup_sim_battery_check, "SITL battery check", self._sim_battery_check),
         ) if enabled]
         self._next_setup = defaultdict(int)  # drone_id -> index in _setups of its next setup
 
@@ -404,7 +421,7 @@ class CommandExecutor:
             yield from self._command_long(drone_id, mavlink.MAV_CMD_COMPONENT_ARM_DISARM, 0)
             return "disarmed"
         if kind is CommandType.FAULT_BATTERY_DRAIN:
-            return (yield from self._set_param(drone_id, PARAM_BATTERY_CAPACITY, BATTERY_DRAIN_CAPACITY_AH))
+            return (yield from self._battery_drain(drone_id))
         if kind is CommandType.FAULT_GPS_LOSS:
             return (yield from self._set_gps(drone_id, gps_on=not params["enabled"]))
         if kind is CommandType.FAULT_LOW_ALTITUDE:
@@ -417,11 +434,13 @@ class CommandExecutor:
             return f"telemetry of drone {drone_id} is not published for {params['seconds']:g} s"
         if kind is CommandType.FAULT_RESET:
             self._link_drop_until.pop(drone_id, None)
-            battery = yield from self._set_param(drone_id, PARAM_BATTERY_CAPACITY, BATTERY_NORMAL_CAPACITY_AH)
+            battery = yield from self._set_param(drone_id, PARAM_BATTERY_CAPACITY, SITL_BATT_CAP_AH_UNLIMITED)
+            # Not fatal: a firmware without an analog current sensor has no BATT_AMP_PERVLT to put back.
+            current = yield from self._try_set_param(drone_id, PARAM_BATT_AMP_PERVLT, SITL_AMP_PER_VOLT)
             gps = yield from self._set_gps(drone_id, gps_on=True)
             altitude = yield from self._set_param(drone_id, PARAM_RTL_ALTITUDE, NORMAL_RTL_ALTITUDE_CM)
             charge = yield from self._reset_battery(drone_id)
-            return f"faults reset: {battery}, {gps}, {altitude}, {charge}, link drop cancelled"
+            return f"faults reset: {battery}, {current}, {gps}, {altitude}, {charge}, link drop cancelled"
         raise _Outcome(CommandStatus.REJECTED, f"unsupported command type {kind.value}")
 
     def _connection(self, drone_id):
@@ -757,6 +776,32 @@ class CommandExecutor:
                     position.lat / 1e7, position.lon / 1e7, position.alt / 1000)
         lat, lon, _ = first_waypoint
         return (mavlink.MAV_CMD_NAV_WAYPOINT, mavlink.MAV_FRAME_GLOBAL, 0, 0, lat, lon, 0)
+
+    def _battery_drain(self, drone_id):
+        """BATT_AMP_PERVLT to SITL's 17 times BATTERY_DRAIN_FACTOR: always the same value, so a second drain,
+        also after a restart of the adapter, does not multiply it again."""
+        detail = yield from self._set_param(drone_id, PARAM_BATT_AMP_PERVLT, SITL_AMP_PER_VOLT * BATTERY_DRAIN_FACTOR)
+        return f"battery drain x{BATTERY_DRAIN_FACTOR}: {detail}"
+
+    def _sim_battery_check(self, drone_id):
+        """SIM_BATT_CAP_AH and BATT_AMP_PERVLT read when the aircraft is first heard; a value left over from a
+        FAULT_BATTERY_DRAIN (they are kept in the EEPROM across SITL restarts) ends the setup FAILED, which logs
+        it as a warning. Changes nothing. A parameter that does not answer (no SITL, no analog current sensor)
+        is not checked."""
+        problems = []
+        capacity = yield from self._try_read_param(drone_id, PARAM_BATTERY_CAPACITY)
+        if capacity is not None and not math.isclose(capacity, SITL_BATT_CAP_AH_UNLIMITED, abs_tol=1e-4):
+            problems.append(f"{PARAM_BATTERY_CAPACITY} is {capacity:g}, expected {SITL_BATT_CAP_AH_UNLIMITED:g} "
+                            "(unlimited); the simulated battery runs flat and the motor loses power")
+        scale = yield from self._try_read_param(drone_id, PARAM_BATT_AMP_PERVLT)
+        if scale is not None and not math.isclose(scale, SITL_AMP_PER_VOLT, rel_tol=1e-4):
+            problems.append(f"{PARAM_BATT_AMP_PERVLT} is {scale:g}, expected {SITL_AMP_PER_VOLT:g}; the battery "
+                            "percentage falls too fast")
+        if problems:
+            raise _Outcome(CommandStatus.FAILED, "; ".join(problems) + "; send FAULT_RESET to fix")
+        if capacity is None and scale is None:
+            return "SITL battery parameters not found, not checked"
+        return f"{PARAM_BATTERY_CAPACITY} and {PARAM_BATT_AMP_PERVLT} as expected"
 
     def _reset_battery(self, drone_id):
         """MAV_CMD_BATTERY_RESET to 100 %: the battery monitor forgets the consumed charge.
