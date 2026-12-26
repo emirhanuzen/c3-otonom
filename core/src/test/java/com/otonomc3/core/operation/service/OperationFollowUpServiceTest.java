@@ -294,7 +294,8 @@ class OperationFollowUpServiceTest {
 	}
 
 	private static Telemetry takingOff() {
-		return drone().mode("TAKEOFF").armed(true).altRel(60.0);
+		// Still climbing: below the default takeoff altitude (60 m) minus its margin.
+		return drone().mode("TAKEOFF").armed(true).altRel(30.0);
 	}
 
 	private void verifySent(CommandType type, int times) {

@@ -13,6 +13,7 @@ import com.otonomc3.core.command.persistence.CommandRepository;
 import com.otonomc3.core.command.service.CommandCompletedEvent;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
+import com.otonomc3.core.command.service.CommandValidator;
 import com.otonomc3.core.landing.service.LandingQueue;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import lombok.extern.slf4j.Slf4j;
@@ -26,7 +27,10 @@ import org.springframework.stereotype.Component;
  *
  * <ul>
  * <li>armed unknown: UNKNOWN; disarmed: GROUND_SAFE;</li>
- * <li>armed in mode TAKEOFF: TAKING_OFF;</li>
+ * <li>armed in mode TAKEOFF below its takeoff altitude: TAKING_OFF. ArduPlane stays in TAKEOFF and circles
+ * once it reaches the altitude, so from {@link #TAKEOFF_REACHED_MARGIN_M} below it (above home, altRel) on,
+ * the drone is AIRBORNE. The altitude is that of the drone's last accepted TAKEOFF, else
+ * {@link CommandValidator#TAKEOFF_DEFAULT_ALT} (the adapter's default too);</li>
  * <li>armed and landing: LANDING. Landing is a landing mode ({@link #LANDING_MODES}), or AUTO while the
  * drone flies a landing mission: its last accepted mission-changing command is a LAND, or a ROUTE /
  * MISSION_UPLOAD whose landing sequence ({@link LandingQueue}) the drone is in (status.missionSeq), e.g.
@@ -49,6 +53,8 @@ public class FlightPhaseResolver {
 	/** ...or at or above this airspeed (m/s). */
 	public static final double AIRBORNE_AIRSPEED_MS = 10;
 	public static final String TAKEOFF_MODE = "TAKEOFF";
+	/** In TAKEOFF, at or above the takeoff altitude minus this (m) the takeoff is done. */
+	public static final double TAKEOFF_REACHED_MARGIN_M = 5;
 	public static final String AUTO_MODE = "AUTO";
 	/** Modes in which the autopilot lands by itself (ArduPlane's quadplane modes; LAND for other firmware). */
 	public static final Set<String> LANDING_MODES = Set.of("LAND", "QLAND");
@@ -64,6 +70,8 @@ public class FlightPhaseResolver {
 	private final Set<Integer> landing = ConcurrentHashMap.newKeySet();
 	/** droneId -> the item at which the landing sequence of its mission on board starts. */
 	private final Map<Integer, Integer> landingQueues = new ConcurrentHashMap<>();
+	/** droneId -> the altitude (m above home) of its last accepted TAKEOFF. */
+	private final Map<Integer, Double> takeoffAltitudes = new ConcurrentHashMap<>();
 	/** Drones whose mission on board is known in this run (from a command result or read back once). */
 	private final Set<Integer> known = ConcurrentHashMap.newKeySet();
 
@@ -119,11 +127,20 @@ public class FlightPhaseResolver {
 			// Down and disarmed: the landing, if any, is over.
 			landing.remove(droneId);
 		}
-		return phase(message, landing.contains(droneId) || inLandingQueue(droneId, message));
+		return phase(message, landing.contains(droneId) || inLandingQueue(droneId, message),
+				takeoffAltitudes.get(droneId));
 	}
 
-	/** The phase from the telemetry alone; landingMission: the drone flies a landing mission (when in AUTO). */
+	/** The phase from the telemetry alone, with the default takeoff altitude. */
 	public static FlightPhase phase(TelemetryMessageDto message, boolean landingMission) {
+		return phase(message, landingMission, null);
+	}
+
+	/**
+	 * The phase from the telemetry alone; landingMission: the drone flies a landing mission (when in AUTO);
+	 * takeoffAlt: the altitude its takeoff climbs to (m above home), null when unknown (the default is used).
+	 */
+	public static FlightPhase phase(TelemetryMessageDto message, boolean landingMission, Double takeoffAlt) {
 		TelemetryMessageDto.Status status = message == null ? null : message.status();
 		Boolean armed = status == null ? null : status.armed();
 		if (armed == null) {
@@ -133,7 +150,7 @@ public class FlightPhaseResolver {
 			return FlightPhase.GROUND_SAFE;
 		}
 		String mode = status.mode();
-		if (TAKEOFF_MODE.equals(mode)) {
+		if (TAKEOFF_MODE.equals(mode) && !takeoffReached(message, takeoffAlt)) {
 			return FlightPhase.TAKING_OFF;
 		}
 		if (mode != null && (LANDING_MODES.contains(mode) || (landingMission && AUTO_MODE.equals(mode)))) {
@@ -182,6 +199,16 @@ public class FlightPhaseResolver {
 		return start != null && LandingQueue.contains(start, seq);
 	}
 
+	/**
+	 * In TAKEOFF: at or above the takeoff altitude (the default when unknown) minus the margin, above home
+	 * (altRel, which the autopilot's takeoff altitude refers to). An unknown altRel has not reached it.
+	 */
+	public static boolean takeoffReached(TelemetryMessageDto message, Double takeoffAlt) {
+		Double altRel = message.position() == null ? null : message.position().altRel();
+		double target = takeoffAlt == null ? CommandValidator.TAKEOFF_DEFAULT_ALT : takeoffAlt;
+		return altRel != null && altRel >= target - TAKEOFF_REACHED_MARGIN_M;
+	}
+
 	private static boolean hasHeightOrSpeed(TelemetryMessageDto message) {
 		return height(message) != null || (message.velocity() != null
 				&& (message.velocity().groundSpeed() != null || message.velocity().airSpeed() != null));
@@ -190,7 +217,7 @@ public class FlightPhaseResolver {
 	/**
 	 * Follows what the drones fly: an accepted LAND starts its landing, another accepted flight command ends
 	 * it; an accepted ROUTE / MISSION_UPLOAD sets where its landing sequence starts, LAND and TAKEOFF (which
-	 * replace or clear the mission) forget it. GOTO, RTL and LOITER leave the mission on board as it is.
+	 * replace or clear the mission) forget it; an accepted TAKEOFF keeps its altitude. GOTO, RTL and LOITER leave the mission on board as it is.
 	 */
 	@EventListener
 	public void onCommandCompleted(CommandCompletedEvent event) {
@@ -207,6 +234,11 @@ public class FlightPhaseResolver {
 			landing.add(droneId);
 		} else if (NOT_LANDING.contains(type)) {
 			landing.remove(droneId);
+		}
+		if (type == CommandType.TAKEOFF && params != null && params.get("alt") instanceof Number alt) {
+			takeoffAltitudes.put(droneId, alt.doubleValue());
+		} else if (MISSION_CHANGING.contains(type)) {
+			takeoffAltitudes.remove(droneId);
 		}
 		if (MISSION_CHANGING.contains(type)) {
 			OptionalInt start = LandingQueue.startSeq(type, params);

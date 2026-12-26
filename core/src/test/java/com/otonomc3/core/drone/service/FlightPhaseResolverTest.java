@@ -94,6 +94,70 @@ class FlightPhaseResolverTest {
 	}
 
 	@Test
+	void circlingInTakeoffModeAtItsAltitudeIsAirborne() {
+		// ArduPlane stays in TAKEOFF and circles at the altitude of the last accepted TAKEOFF (here 60 m).
+		resolver.onCommandCompleted(event(CommandType.TAKEOFF, CommandStatus.ACCEPTED, Map.of("alt", 60.0)));
+
+		assertThat(phase(drone().mode("TAKEOFF").armed(true).altRel(54.9).groundSpeed(20.0)))
+				.isEqualTo(FlightPhase.TAKING_OFF);
+		assertThat(phase(drone().mode("TAKEOFF").armed(true).altRel(55.0).groundSpeed(20.0)))
+				.isEqualTo(FlightPhase.AIRBORNE);
+		assertThat(phase(drone().mode("TAKEOFF").armed(true).altRel(60.0).groundSpeed(20.0)))
+				.isEqualTo(FlightPhase.AIRBORNE);
+		assertThat(phase(drone().mode("TAKEOFF").armed(true).altRel(66.0).groundSpeed(20.0)))
+				.isEqualTo(FlightPhase.AIRBORNE);
+	}
+
+	@Test
+	void theTakeoffAltitudeIsThatOfTheLastAcceptedTakeoff() {
+		resolver.onCommandCompleted(event(CommandType.TAKEOFF, CommandStatus.ACCEPTED, Map.of("alt", 120)));
+		resolver.onCommandCompleted(event(CommandType.TAKEOFF, CommandStatus.REJECTED, Map.of("alt", 30.0)));
+
+		// Still climbing to 120 m: 60 m is not the end of this takeoff.
+		assertThat(phase(drone().mode("TAKEOFF").armed(true).altRel(60.0))).isEqualTo(FlightPhase.TAKING_OFF);
+		assertThat(phase(drone().mode("TAKEOFF").armed(true).altRel(115.0))).isEqualTo(FlightPhase.AIRBORNE);
+
+		resolver.onCommandCompleted(event(CommandType.TAKEOFF, CommandStatus.ACCEPTED, Map.of("alt", 30.0)));
+		assertThat(phase(drone().mode("TAKEOFF").armed(true).altRel(25.0))).isEqualTo(FlightPhase.AIRBORNE);
+	}
+
+	@Test
+	void anUnknownTakeoffAltitudeFallsBackToTheDefault() {
+		// No TAKEOFF seen (core restarted, or a takeoff from another ground station): the default 60 m.
+		assertThat(phase(drone().mode("TAKEOFF").armed(true).altRel(54.0))).isEqualTo(FlightPhase.TAKING_OFF);
+		assertThat(phase(drone().mode("TAKEOFF").armed(true).altRel(55.0))).isEqualTo(FlightPhase.AIRBORNE);
+
+		// An upload after the takeoff forgets its altitude.
+		resolver.onCommandCompleted(event(CommandType.TAKEOFF, CommandStatus.ACCEPTED, Map.of("alt", 200.0)));
+		resolver.onCommandCompleted(event(CommandType.MISSION_UPLOAD, CommandStatus.ACCEPTED, upload(3, false, false)));
+		assertThat(phase(drone().mode("TAKEOFF").armed(true).altRel(55.0))).isEqualTo(FlightPhase.AIRBORNE);
+
+		// Without an altitude above home the takeoff has not reached anything.
+		assertThat(phase(drone().mode("TAKEOFF").armed(true).agl(100.0).groundSpeed(20.0)))
+				.isEqualTo(FlightPhase.TAKING_OFF);
+		assertThat(FlightPhaseResolver.phase(drone().mode("TAKEOFF").armed(true).altRel(58.0).message(), false))
+				.isEqualTo(FlightPhase.AIRBORNE);
+	}
+
+	@Test
+	void afterARestartTheTakeoffAltitudeIsReadBack() {
+		CommandRepository commands = mock(CommandRepository.class);
+		CommandEntity takeoff = new CommandEntity();
+		takeoff.setType(CommandType.TAKEOFF);
+		takeoff.setStatus(CommandStatus.ACCEPTED);
+		takeoff.setParams("{\"alt\": 150}");
+		when(commands.findFirstByDroneIdAndTypeInOrderByIssuedAtDescIdDesc(eq(1), any()))
+				.thenReturn(Optional.of(takeoff));
+		FlightPhaseResolver restarted = new FlightPhaseResolver(commands,
+				new CommandParamsCodec(JsonMapper.builder().build()));
+
+		assertThat(restarted.resolve(drone().mode("TAKEOFF").armed(true).altRel(60.0).state()))
+				.isEqualTo(FlightPhase.TAKING_OFF);
+		assertThat(restarted.resolve(drone().mode("TAKEOFF").armed(true).altRel(146.0).state()))
+				.isEqualTo(FlightPhase.AIRBORNE);
+	}
+
+	@Test
 	void landingModeIsLanding() {
 		assertThat(phase(drone().mode("QLAND").armed(true).altRel(30.0))).isEqualTo(FlightPhase.LANDING);
 		assertThat(phase(drone().mode("LAND").armed(true).altRel(30.0))).isEqualTo(FlightPhase.LANDING);
