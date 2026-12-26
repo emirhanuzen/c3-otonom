@@ -34,11 +34,14 @@ import org.springframework.stereotype.Component;
  * raise anything);</li>
  * <li>none or WARNING to CRITICAL: the critical condition once;</li>
  * <li>CRITICAL to WARNING: the critical condition, with the thresholds widened by release-factor, not seen for
- * otonom.conflict.clear-after;</li>
+ * otonom.conflict.critical-hold (10 s), so one approach is one alarm that stays CRITICAL through a short gap in
+ * the prediction (ISA-18.2: no flapping);</li>
  * <li>WARNING to cleared: the widened warn condition not seen for otonom.conflict.clear-after. The rule keeps
  * reporting WARNING for clear-after minus the engine's otonom.alarm.clear-after, and the engine clears after its
  * own delay, so the alarm goes after clear-after in all.</li>
  * </ul>
+ * The widened (release) conditions count when either the straight line or the turn prediction sees them
+ * ({@link ConflictAssessment#releaseLevel()}): an active alarm clears only when both say safe.
  * Which pairs have an alarm, and of which severity, the rule learns from the engine after every evaluation.
  *
  * <p>Old data raises nothing (decision 8): a drone that is not ONLINE is left out of the prediction. While a drone
@@ -155,7 +158,7 @@ public class CollisionRiskRule implements FleetAlarmRule {
 		}
 		if (alarm.severity() == AlarmSeverity.CRITICAL) {
 			if (state.lastCriticalSeen != null
-					&& Duration.between(state.lastCriticalSeen, now).compareTo(properties.clearAfter()) < 0) {
+					&& Duration.between(state.lastCriticalSeen, now).compareTo(properties.criticalHold()) < 0) {
 				return AlarmSeverity.CRITICAL;
 			}
 			// Down to WARNING first; the clearing then counts from here.

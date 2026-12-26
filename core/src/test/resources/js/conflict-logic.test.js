@@ -108,6 +108,33 @@ const tests = {
 		assertEqual(Logic.latchesOnClear(ALARM, true), false, 'still active');
 	},
 
+	'a confirmation lists the conflicts and offers to send higher'() {
+		const conflicts = [
+			{ droneId: 3, peerDroneId: 2, kind: 'CIRCLE', distanceM: 40, verticalM: 0, raiseM: 30, raisedClear: true,
+				message: "IHA-2'nin bekleme dairesine 40 m, aynı irtifa" },
+			{ droneId: 3, peerDroneId: 4, kind: 'TARGET', distanceM: 90, verticalM: 15, raiseM: 30, raisedClear: false,
+				message: "IHA-4'ün hedefine 90 m, irtifa farkı 15 m" },
+		];
+		assertEqual(Logic.commandWarnings(conflicts), ["Çakışma uyarısı: IHA-2'nin bekleme dairesine 40 m, aynı irtifa",
+			"Çakışma uyarısı: IHA-4'ün hedefine 90 m, irtifa farkı 15 m"], 'lines');
+		assertEqual(Logic.commandWarnings(conflicts.slice(0, 1), label),
+			["Çakışma uyarısı (IHA-3): IHA-2'nin bekleme dairesine 40 m, aynı irtifa"], 'with the drone');
+		assertEqual(Logic.raiseLabel(conflicts), '+30 m irtifayla gönder', 'label');
+		assertEqual(Logic.raiseNote(conflicts, label), '+30 m ile de IHA-4 aynı irtifa bandında kalır', 'note');
+		assertEqual(Logic.raiseNote(conflicts.slice(0, 1), label), null, 'all cleared');
+		assertEqual(Logic.raiseOffsets([...conflicts, { ...conflicts[0], droneId: 5 }]), { 3: 30, 5: 30 }, 'offsets');
+		assertEqual(Logic.raisedGoto({ lat: 38.6, lon: 39.3, alt: 100 }, conflicts, 500),
+			{ lat: 38.6, lon: 39.3, alt: 130 }, 'goto');
+		assertEqual(Logic.raisedGoto({ lat: 38.6, lon: 39.3, alt: 490 }, conflicts, 500).alt, 500, 'capped');
+	},
+
+	'without conflicts a confirmation stays as it was'() {
+		assertEqual(Logic.commandWarnings([]), [], 'no lines');
+		assertEqual(Logic.commandWarnings(undefined), [], 'an older core');
+		assertEqual(Logic.raiseLabel([]), null, 'no button');
+		assertEqual(Logic.raiseNote([], label), null, 'no note');
+	},
+
 	'on reload only a recent cleared critical alarm latches'() {
 		const cleared = { ...ALARM, active: false, clearedAt: '2026-12-26T09:30:00Z' };
 		assertEqual(Logic.latchesOnLoad(cleared, NOW), true, '30 min ago');

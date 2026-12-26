@@ -1,6 +1,6 @@
 # İHA'lar Arası Çarpışma Uyarısı — Tasarım Belgesi
 
-Durum: Kararlar verildi (bölüm 10), aşama 1–4 uygulandı; aşama 5 (SITL scripti) sırada
+Durum: Kararlar verildi (bölüm 10), aşama 1–4 uygulandı. 2026-12-26 SITL kaydının analizinden sonra (bölüm 11) RTL irtifası parametre adı düzeltildi, kapılı dönüş tahmini (3.6) ve komut öncesi çakışma kontrolü (3.7) eklendi; aşama 5 (SITL scripti) sırada
 Dal: `feat/carpisma-uyarisi`
 
 ## 1. Amaç
@@ -93,7 +93,7 @@ Yalnız CPA'ya bakmak yetmez. Yatayda en yakın an ile dikeyde en yakın an fark
 
 Bu hesap iki eşik çifti için ayrı ayrı yapılır (3.4). Alarm mesajında ve haritada gösterilen değerler `t_cpa`, `d_h`, `d_v` ve iki İHA'nın `t_cpa` anındaki tahmini konumlarıdır.
 
-**Sınır:** Sabit kanatlı bir uçak dönüşteyken doğrusal tahmin yanılır. Bekleme dairesi (loiter) yarıçapı 60–120 m olduğundan, dönen bir İHA için 30 sn sonrası anlamını yitirir. Bunun sonuçları yanlış alarm ya da kaçırılan risk olabilir. Histerezis (4.4) yanlış alarmların gidip gelmesini önler. Dönüş hızını hesaba katan, eğri yörüngeli bir tahmin açık soru olarak bırakıldı (10, soru 6).
+**Sınır:** Sabit kanatlı bir uçak dönüşteyken doğrusal tahmin yanılır. Bekleme dairesi (loiter) yarıçapı 60–120 m olduğundan, dönen bir İHA için 30 sn sonrası anlamını yitirir. Bunun sonuçları yanlış alarm ya da kaçırılan risk olabilir; 2026-12-26 kaydında ikisi de görüldü (bölüm 11). Histerezis (4.4) yanlış alarmların gidip gelmesini önler. Soru 6'nın cevabı olarak dönen İHA'lar artık kapılı bir dönüş hızı modeliyle, yay boyunca tahmin edilir (3.6); dönmeyen çiftlerde bu bölümdeki doğrusal hesap aynen geçerlidir.
 
 ### 3.4 Eşikler
 
@@ -131,9 +131,48 @@ otonom.conflict.release-factor=1.25
 # A WARNING is raised after this many evaluations in a row (CRITICAL immediately)
 otonom.conflict.raise-confirmations=2
 otonom.conflict.clear-after=5s
+# An alarm that went CRITICAL stays CRITICAL until its widened critical condition is gone this long (4.4)
+otonom.conflict.critical-hold=10s
+# Gated turn prediction (3.6); false: straight lines only, as before
+otonom.conflict.turn-prediction=true
+otonom.conflict.turn-rate-deg-s=5
+otonom.conflict.turn-confirmations=2
+otonom.conflict.turn-limit-deg=180
+# Check before a command (3.7)
+otonom.conflict.command-check-m=150
+otonom.conflict.loiter-radius-m=80
+otonom.conflict.command-check-raise-m=30
 ```
 
-Record'un kurucusu şunları doğrular: kritik eşikler uyarı eşiklerinden küçük olmalı, `critical-time` ≤ `lookahead` olmalı, `release-factor` ≥ 1 olmalı, süreler pozitif olmalı. Hatalı yapılandırmada uygulama, `AlarmProperties`'teki gibi açılışta durur.
+Record'un kurucusu şunları doğrular: kritik eşikler uyarı eşiklerinden küçük olmalı, `critical-time` ≤ `lookahead` olmalı, `release-factor` ≥ 1 olmalı, süreler pozitif olmalı; `turn-rate-deg-s` > 0, `turn-confirmations` ≥ 1, `turn-limit-deg` 0'dan büyük ve en çok 360, `command-check-m` ve `command-check-raise-m` > 0, `loiter-radius-m` ≥ 0 olmalı. Hatalı yapılandırmada uygulama, `AlarmProperties`'teki gibi açılışta durur.
+
+### 3.6 Kapılı dönüş hızı tahmini (soru 6'nın cevabı)
+
+`TurnRateEstimator` her değerlendirmede (saniyede bir) tahmine giren her İHA'nın yer hızı yönünü (`vn/ve`, yoksa `heading` + `groundSpeed`) alır:
+
+- **Ham dönüş hızı:** iki ardışık mesajın yön farkı (±180°'ye sarılmış) bölü mesaj zamanları arası süre. Aynı mesaj ikinci kez gelirse hiçbir şey değişmez.
+- **Yumuşatma:** ham hızların üstel ortalaması (yeni örneğin ağırlığı 0,5). Tek bir sıçrama (ör. 12°'lik tek örnek) eşiği bir kez aşar, ikinci örnekte düşer.
+- **Kapı:** yumuşatılmış hız **ardışık 2 örnekte** `turn-rate-deg-s` (5 °/s) üstünde ve aynı yönde olmalı; değilse dönüş hızı 0'dır ve İHA doğrusal tahmin edilir (yedek). Yön değişince sayım baştan başlar.
+- **Sıfırlama:** 3 m/s altı hız, mesajlar arası 3 sn'den uzun boşluk ya da tahmine girmeyen bir değerlendirme geçmişi siler.
+- **Yörünge:** dönen İHA sabit hızla, yönü dönüş hızıyla değişerek bir yay üstünde ilerler; yay en çok `turn-limit-deg` (180°) dönünce biter, sonrası düz çizgidir. 180° sınırı, bekleme dairesinin ötesini "sonsuza kadar dönüyor" diye varsaymaz: daireden çıkan İHA en geç yarım turda yeniden doğrusal tahmine döner. Yaş düzeltmesi de aynı yayla yapılır.
+- **Hesap:** çiftten biri dönüyorsa iki İHA ufuk boyunca 0,25 sn adımla örneklenir (`ConflictGeometry.path`): en yakın yaklaşma en küçük yatay mesafeli örnek, ayrılık kaybı her iki eşiğin birlikte sağlandığı ilk örnektir (44 m/s kapanma hızında adım 11 m; kritik yarıçap 50 m). Hiçbiri dönmüyorsa 3.3'teki kesin çözüm kullanılır, sonuç değişmez.
+- **Açma/kapama:** `otonom.conflict.turn-prediction=false` yalnız doğrusal tahmine döner (eski davranış).
+- **Kapanma:** çiftten biri dönerken etkin alarmı tutan çıkış seviyesi yayın ve doğrusal tahminin büyüğüdür; alarm ancak ikisi de güvenli derse kapanır (4.4).
+
+Doğrulama: 2026-12-26 kaydının yeniden oynatılması (`CollisionReplayTest`, bölüm 11.3).
+
+### 3.7 Komut öncesi çakışma kontrolü
+
+GOTO (haritadan "Noktaya git"; bölgeleri dolaşan ROUTE dahil), görev atama ve başlatma (`MISSION_UPLOAD`) ve operasyon başlatma gönderilmeden önce `CommandConflictChecker` hedefi havadaki diğer İHA'ların hedefleriyle karşılaştırır. **Komutu engellemez:** iki adımlı onayın metninde açık uyarı çıkar ve onay kutusu "+30 M İRTİFAYLA GÖNDER" seçeneği sunar.
+
+- **Gönderilen İHA'nın hedefi:** GOTO'da tıklanan nokta ve seçilen irtifa; görevde açık görevin son noktası. Döngülü görevin hedefi yoktur, uyarı çıkmaz (karar: "Hedef/daire yok, atla").
+- **Diğer İHA'ların hedefi** (havada, bağlantısı LOST olmayan): GUIDED'da en son görev değiştiren komut PENDING/ACCEPTED bir GOTO ya da ROUTE ise onun hedefi (ROUTE'ta son nokta), yoksa bulunduğu yer; AUTO'da yüklü ROUTE'un ya da açık `MISSION_UPLOAD`'un son noktası (döngü atlanır); RTL'de home, `simFaults.rtlAltitudeM` biliniyorsa home + RTL irtifasında, bilinmiyorsa şu anki irtifada; LOITER'de bulunduğu yer. Diğer modlar karşılaştırılmaz.
+- **İrtifa:** karşılaştırma deniz seviyesine göredir: eve göre irtifa + İHA'nın home irtifası (HOME_POSITION, yoksa `altMsl − altRel`). TERRAIN çerçeveli hedefler ve home irtifası bilinmeyenler uyarı üretmez (bilinmeyen değer alarm tetiklemez).
+- **Kural:** irtifa farkı UYARI dikey eşiğinin (`warn-vertical-m`, 20 m) altındaysa: hedefler arası mesafe `command-check-m`'den (150 m) azsa "IHA-2'nin hedefine 90 m, aynı irtifa"; değilse daire kenarları arası mesafe (`max(0, d − 2 × loiter-radius-m)`, yarıçap 80 m: SITL'in `WP_LOITER_RAD`'ı) 150 m'den azsa "IHA-2'nin bekleme dairesine 40 m, aynı irtifa". 5 m altı fark "aynı irtifa", üstü "irtifa farkı N m" yazılır. İyelik eki sayının okunuşuna göredir (IHA-1'in, IHA-2'nin, IHA-4'ün).
+- **+30 m:** her uyarı, hedef `command-check-raise-m` (30 m) yukarıda olsaydı çakışmanın kalkıp kalkmayacağını (`raisedClear`) söyler; kalkmayanlar onay kutusunda "+30 m ile de IHA-4 aynı irtifa bandında kalır" diye yazılır. Düğme GOTO'da hedef irtifasını 30 m artırır (en çok 500 m). Görev ve operasyonda (karar: "Tüm görev +30 m, tek sefer") uyarı alan İHA'nın görevindeki bütün noktalar bu gönderimde 30 m yükseltilir, kalkıştaki ilk irtifa dahil; kayıtlı görev değişmez, sonraki bir RESUME_MISSION yüklemesi kayıtlı irtifaları kullanır.
+- **Operasyon:** görevi olan bütün İHA'ların hedefleri hem havadaki diğer İHA'larla hem de listede kendinden önceki operasyon İHA'larıyla karşılaştırılır (uyarı sonrakine yazılır, +30 m onu yükseltir). Görevli İHA'lar havadaki İHA olarak karşılaştırılmaz (başlatma uçtuklarını değiştirir); yedek (görevsiz) İHA'lar karşılaştırılır.
+- **API (geriye uyumlu, hepsi isteğe bağlı):** `POST /api/drones/{id}/route/preview` cevabına `conflicts`; `POST /api/missions/{id}/validate?droneId=` ve `POST /api/missions/validate?droneId=` cevabına `conflicts`; `POST /api/missions/{id}/launch`, `/assign` ve `/reload` gövdesine `altOffsetM` (0–100); yeni `GET /api/operations/{id}/conflicts`; `POST /api/operations/{id}/start` için isteğe bağlı gövde `{"altOffsetsM": {"2": 30}}`. `CommandConflictDto`: `droneId`, `peerDroneId`, `kind` (TARGET / CIRCLE), `distanceM`, `verticalM`, `raiseM`, `raisedClear`, `message`. Komut mesajlarının biçimi değişmez (`docs/contracts/command-v1.md`).
+- **Arayüz:** uyarılar onay metninin hemen altında, her biri bir satır, `--warn-text` renginde ("Çakışma uyarısı: …"; operasyonda İHA adıyla). Eylemin birincil düğmesi yerinde kalır; "+30 M İRTİFAYLA GÖNDER" çerçeveli (ikincil) düğme olarak yanına gelir, VAZGEÇ hayalet kalır. Uyarı yoksa ne satır ne düğme görünür. Kontrol cevap vermezse onay uyarısız açık kalır; kontrol hiçbir zaman komutu bekletmez. Yerler: kartın onay kutusu (GOTO), görev düzenleyicinin ATA ve BAŞLAT onayı, listedeki BAŞLAT satırı, operasyonun BAŞLAT onayı.
 
 ## 4. Alarm
 
@@ -165,8 +204,10 @@ Saniye sayacı her saniye değişir. Bu yüzden kayıtlı mesajda tutulmaz, canl
 |---|---|
 | Yok → UYARI | UYARI koşulu `raise-confirmations` (2) değerlendirme üst üste görüldü. Tek bir gürültülü örnek alarm açmaz. 44 m/s kapanmada bunun bedeli 1 sn, yani 44 m |
 | Yok/UYARI → KRİTİK | KRİTİK koşulu **tek değerlendirmede** yeter. Kritikte gecikme kabul edilmez |
-| KRİTİK → UYARI | KRİTİK koşulu, `release-factor` ile genişletilmiş eşiklerle (62,5 m / 18,75 m / 18,75 sn) `clear-after` (5 sn) boyunca görülmedi |
+| KRİTİK → UYARI | KRİTİK koşulu, `release-factor` ile genişletilmiş eşiklerle (62,5 m / 18,75 m / 18,75 sn) `critical-hold` (10 sn; önceden `clear-after`, 5 sn) boyunca görülmedi. KRİTİK'e çıkmış alarm koşul geçtikten sonra en az bu kadar KRİTİK kalır |
 | UYARI → kapanma | UYARI koşulu, genişletilmiş eşiklerle (187,5 m / 25 m) `clear-after` boyunca görülmedi |
+
+Genişletilmiş (çıkış) koşulu, çiftten biri dönerken **iki tahminden biri** görüyorsa görülmüş sayılır (`ConflictAssessment.releaseLevel`, doğrusal ve yay tahmininin büyüğü): etkin bir alarm ancak ikisi aynı anda güvenli derse kapanır ya da düşer. Açılış ve KRİTİK'e çıkış yalnız seçili tahminle (dönen İHA'da yay) yapılır. Amaç ISA-18.2'deki titreşen (chattering) alarmı önlemek: tek bir yaklaşma tek alarmdır; tahmin modeli kısa bir an güvenli dediği için kapanıp yeniden açılmaz.
 
 Çıkış eşiklerinin girişten geniş olması, sınırda uçan bir çiftin (ör. 148–152 m arası salınan) alarmının kapanıp yeniden açılmasını önler. CPA geçildikten sonra `t_cpa = 0` olur ve İHA'lar uzaklaşmaya başlar. Mesafe 187,5 m'yi aşınca 5 sn sayılır, ardından alarm kapanır.
 
@@ -283,10 +324,18 @@ DESIGN.md bölüm 6'ya "Tahmini düşme noktası" maddesinin benzeri olarak bir 
 - (1,2) ve (2,1) aynı anahtar. Üç İHA'da üç ayrı çift.
 - UYARI iki değerlendirme ister, KRİTİK hemen gelir.
 - 148–152 m arası salınan çift tek alarmda kalır (genişletilmiş çıkış eşiği).
-- KRİTİK → UYARI düşüşü 5 sn bekler. Kapanma `clear-after` bekler.
+- KRİTİK → UYARI düşüşü `critical-hold` (10 sn) bekler; süre içinde dönen KRİTİK aynı alarmdır. Kapanma `clear-after` bekler.
 - En küçük mesafe alarm boyunca doğru tutulur.
 
-`ConflictPropertiesTest`: hatalı eşik sıralaması açılışta reddedilir.
+`ConflictPropertiesTest`: hatalı eşik sıralaması ve dönüş/komut öncesi kontrol ayarları açılışta reddedilir.
+
+`TurnRateEstimatorTest` (3.6): sürekli dönüş ikinci örnekten sonra kullanılır; sola dönüş negatif; 3 °/s doğrusal kalır; tek sıçrama yumuşatmayla elenir; yön değişince sayım baştan; kuzeyden geçişte sarma; yavaşlama, 3 sn'lik boşluk ve unutulan İHA sıfırlar; aynı mesaj bir şey değiştirmez.
+
+`ConflictGeometryTest` (eğri): yay üstünde çeyrek ve yarım tur, sınırdan sonra düz çizgi, parça parça ilerletmeyle aynı yer; yan yana dönen iki İHA teğetleri buluşsa da çakışmaz; doğrusal tahminin kaçırdığı, dönerek diğerinin yoluna giren İHA UYARI verir (≈71 m).
+
+`CommandConflictCheckerTest` (3.7): daire 40 m (CIRCLE), hedef 100 m (TARGET), bant dışı ve uzak daireler, +30 m'nin 15 m yukarıdaki İHA'yı kurtarmaması, AUTO'da açık görevin son noktası, döngü ve TERRAIN atlanır, RTL'de home + RTL irtifası, LOITER'de bulunduğu yer, yerdeki/LOST/başka moddaki İHA'lar, bilinmeyen home irtifası, birlikte gönderilen hedefler, kapalı ayar, iyelik eki.
+
+`CollisionReplayTest`: 2026-12-26 kaydının yeniden oynatılması (bölüm 11.3), "tek geçiş tek alarm" doğrulaması dahil.
 
 ### 8.2 Bileşen testleri
 
@@ -339,13 +388,17 @@ Her aşama tek başına çalışır durumda kalır. 1 ve 2 kullanıcıya bir şe
 | Soru | Karar | Uygulamadaki karşılığı |
 |---|---|---|
 | 1. Kaçınma | **A, yalnız uyarı.** B (operatör onaylı önerilen manevra) sonraki aşama | Core hiçbir komut göndermez (4.7). Aşama 6 ayrı tasarım eki olarak kalır |
-| 2. Toplu RTL | **Evet, RTL irtifaları kademeli** | Adaptör kurulumda her İHA'ya `ALT_HOLD_RTL = taban + adım × (droneId − 1)` yazar (taban 100 m, adım 30 m; `ADAPTER_RTL_ALT_BASE_M`, `ADAPTER_RTL_ALT_STEP_M`) ve `PARAM_VALUE` ile doğrular. `FAULT_LOW_ALTITUDE_OFF` ve `FAULT_RESET` bu kademeli değere döndürür. Ayrıntı: `docs/contracts/command-v1.md`, "Kademeli eve dönüş irtifası" |
+| 2. Toplu RTL | **Evet, RTL irtifaları kademeli** | Adaptör kurulumda her İHA'ya RTL irtifası = taban + adım × (droneId − 1) yazar (`RTL_ALTITUDE` m; ArduPlane 4.5 öncesinde `ALT_HOLD_RTL` cm; hangisi cevap verdiyse İHA başına hatırlanır, 11.2) (taban 100 m, adım 30 m; `ADAPTER_RTL_ALT_BASE_M`, `ADAPTER_RTL_ALT_STEP_M`) ve `PARAM_VALUE` ile doğrular. `FAULT_LOW_ALTITUDE_OFF` ve `FAULT_RESET` bu kademeli değere döndürür. Ayrıntı: `docs/contracts/command-v1.md`, "Kademeli eve dönüş irtifası" |
 | 3. Dikey UYARI eşiği | **20 m** | `otonom.conflict.warn-vertical-m=20`. Planlı 20 m ayrım (`ALT_STEP = 20`) UYARI üretmez; tam sınırdaki salınım histerezisle (25 m çıkış) tek alarmda kalır |
 | 4. Kapanmış ama onaylanmamış KRİTİK | **Evet, yalnız çarpışma alarmında** | Alarm boyunca bir kez KRİTİK olmuş, onaylanmadan kapanmış `COLLISION_RISK` alarmı yığında soluk ve `GEÇTİ` etiketiyle onaylanana kadar kalır (mandallı gösterim). Diğer türler değişmez. Sayfa yeniden yüklenince sunucudan son 1 saatte kapanmış ve son seviyesi KRİTİK olanlar geri alınır (KRİTİK→UYARI→kapandı zinciri yeniden yüklemede bilinemez) |
 | 5. Başlıktaki saniye | **`t_cpa`** | Kart başlığı ve haritadaki ◇ aynı saniyeyi gösterir |
-| 6. Dönüşteki İHA'lar | **İlk sürümde doğrusal tahmin** | Eğri yörünge, aşama 5'teki SITL ölçümünden sonra yeniden değerlendirilir |
+| 6. Dönüşteki İHA'lar | İlk sürümde doğrusal tahmindi. **2026-12-26 kaydından sonra: kapılı dönüş hızı tahmini** | Yumuşatılmış yön değişim hızı, ardışık 2 örnekte 5 °/s üstü, en çok 180° yay, sonra düz; kapı açılmazsa doğrusal tahmin yedektir; `otonom.conflict.turn-prediction` ile kapatılabilir (3.6, 11.3) |
 | 7. Kapsam dışı kalanlar | **Kapsam dışı** | Havadaki–yerdeki İHA ve insanlı trafik (ADS-B) yok |
 | 8. Bayat veriyle tahmin | **Hayır** | Bayat veriyle yeni alarm açılmaz; etkin alarm motorun dondurma kuralıyla tutulur (4.6) |
+
+| 9. Komut öncesi kontrol (B) | **Uyarı, engel yok; +30 m seçeneği** | Hedef ya da bekleme dairesi havadaki başka bir İHA'nınkine aynı irtifa bandında 150 m'den yakınsa onay metninde uyarı ve "+30 M İRTİFAYLA GÖNDER" (3.7) |
+| 10. +30 m görevde | **Tüm görev +30 m, tek sefer** | Görev, başlatma ve operasyon başlatmada uyarı alan İHA'nın görevindeki bütün noktalar yalnız bu gönderimde yükselir; kayıtlı görev değişmez (`altOffsetM`, `altOffsetsM`) |
+| 11. Döngülü görev | **Hedef/daire yok, atla** | Döngülü görev ne gönderilen ne de havadaki İHA olarak karşılaştırılır; yalnız bekleme dairesiyle biten hedefler (GOTO, ROUTE, açık görevin son noktası, RTL'de home, LOITER) |
 
 Bölüm 3.4 ve 3.5'teki dikey UYARI eşiği bu karar gereği 30 m değil 20 m'dir (çıkış eşiği 25 m).
 
@@ -373,3 +426,45 @@ Bölüm 3.4 ve 3.5'teki dikey UYARI eşiği bu karar gereği 30 m değil 20 m'di
 **7. Kapsam dışında kalanlar.** Havadaki İHA ile yerdeki İHA (iniş yaklaşması) ve İHA ile insanlı trafik (gerçek ADS-B) bu sürümde yok. İleride istenir mi?
 
 **8. Bayat veriyle tahmin.** STALE (3–10 sn) bir İHA'nın konumu son hızıyla ileri taşınarak (dead reckoning) **yeni** alarm açılabilsin mi? Şu anki proje kuralı (bayat veri kural motoruna girmez) bunu yasaklıyor. Değiştirmek bilinçli bir istisna olur.
+
+## 11. 2026-12-26 SITL kaydının analizi (22:47–22:51)
+
+Kaynak: o akşamki SITL uçuşunun telemetri ve alarm tabloları (yerel 22:46:30–22:51:30, UTC 19:46:30–19:51:30), üç İHA (IHA-1 yerde, MANUAL). Saatler UTC'dir (yerel = UTC + 3).
+
+### 11.1 Ne oldu
+
+| Alarm | Açılış | Mesaj | Gerçekte |
+|---|---|---|---|
+| 5902 | 19:46:45 | Kalkış, 67 m / 20 m | Kalkış sırasında yan yana; bu analizin konusu değil |
+| 5903 (UYARI) | 19:48:02.8 | kayıtlı son mesajı "Şu an 195 m yatay, 0 m dikey ayrımda; yaklaşmıyorlar" | IHA-3 GOTO hedefine dönüp bekleme dairesine girdi; kuzeye (6°) uçan IHA-2 dairenin içinden geçti. Gerçek en yakın geçiş **≈35 m, 19:48:08**. Uyarı geçişten yalnız ≈5,7 sn önce geldi: IHA-3 dönerken doğrusal tahmin onu yanlış yöne uzatıyordu |
+| 5904 (UYARI → KRİTİK) | 19:48:40.8 | "21 sn içinde 71 m yatay, 0 m dikey yaklaşacak (şu an 208 m / 0 m)" | İki İHA yan yana iki bekleme dairesinde (≈13,3 °/s, 23,4 m/s, etkin yarıçap ≈100 m) dönüyordu; gerçek mesafe hiç **159 m'nin altına inmedi**. Doğrusal tahmin teğetleri birbirine uzattı: **yanlış alarm** |
+| 5905 (UYARI) | 19:50:10.8 | "148 m … yaklaşmıyorlar" | İkisi de RTL'de, **aynı 100 m'de** evlerinin çevresinde: gerçek yakınlaşma 148 m |
+
+Diğer bulgular:
+- 19:48:50'den sonra iki İHA RTL'de `alt_rel` 100 m'deydi: kademeli RTL irtifası (karar 2) **hiç uygulanmamıştı**. Sebep 11.2.
+- 19:47:12'den önceki bütün telemetri geç (late) gelmişti (outbox birikmesi); canlı duruma girmedi, analiz 19:47:13.8'den başlar.
+- Rüzgâr yoktu: yer izi ile yaw arasındaki fark 1°'nin altında (ör. 185,72° / 186,45°).
+
+### 11.2 RTL irtifası parametresi
+
+`~/ardupilot`'taki SITL "ArduPlane V4.8.0-dev". ArduPlane 4.5'te `ALT_HOLD_RTL` (cm, tamsayı) `RTL_ALTITUDE` (m, ondalıklı) oldu (ArduPilot `Parameters.cpp`: "PARAMETER_CONVERSION - Added: Dec-2023 for ArduPlane-4.5"; değişiklik 2024-01-18). Eski ad okunduğunda otopilot cevap vermez; adaptör yalnız `ALT_HOLD_RTL`'yi denediği için kademeli kurulum, `FAULT_LOW_ALTITUDE` aç/kapat, `FAULT_RESET`, iniş dizisi ve `simFaults` 4.5 ve sonrasında çalışmıyordu. Artık her yer önce `RTL_ALTITUDE`'u, cevap yoksa `ALT_HOLD_RTL`'yi dener ve çalışanı İHA başına hatırlar (`docs/contracts/command-v1.md`, "RTL irtifası parametresi"). Bingo ve operasyon RTL'i irtifa taşımadığı için otopilotun kendi değerini, yani kademeli değeri kullanır.
+
+Adaptörün kullandığı diğer parametreler 4.8.0-dev'de aynı adla duruyor: `TKOFF_ALT`, `WP_RADIUS`, `NAVL1_PERIOD`, `TERRAIN_ENABLE`, `TERRAIN_FOLLOW`, `RTL_AUTOLAND`, kullandığı bütün `BATT_*` (`FS_LOW_ACT`, `FS_CRT_ACT`, `CAPACITY`, `LOW_MAH`, `CRT_MAH`, `LOW_VOLT`, `CRT_VOLT`, `AMP_PERVLT`, `LOW_TIMER`), `FENCE_ACTION/TYPE/ENABLE`, `SIM_BATT_CAP_AH`, `SIM_GPS1_ENABLE`. `WP_LOITER_RAD` da duruyor (varsayılan 60, SITL `plane.parm` 80; adaptör kullanmıyor, 3.7'deki yarıçap ayardan gelir). `SIM_GPS_DISABLE` artık yok; adaptör zaten `SIM_GPS1_ENABLE`'a düşüyordu. Aynı dönüşüm bloğundaki öbür yeniden adlandırmalar (ör. yunuslama trimi → `PTCH_TRIM_DEG`, seyir hızı, en küçük yer hızı, irtifa ve yatış sınırları) adaptörü etkilemiyor.
+
+### 11.3 Yeniden oynatma (`CollisionReplayTest`)
+
+Fikstür `core/src/test/resources/conflict/sitl-2026-12-26-2247.csv`: alarm motorunun o akşam gördüğü gibi, her değerlendirme anında (saniyede bir, alarmların açıldığı .823'te) her İHA'nın o ana kadar alınmış ve geç olmayan en yeni mesajı. Telemetri tablosunda `vn/ve/vd` sütunu olmadığından hızlar 10 Hz konumların ±0,1 sn merkezî farkıdır (rüzgârsız SITL'de yer hızıyla aynı). Gerçek alarm motoru ve `CollisionRiskRule` bu satırlarla sürülür.
+
+"O akşamki çekirdek" sütunu doğrusal tahmin ve 5 sn'lik KRİTİK→UYARI ile (o akşamki ayarlar) oynatılır; diğer ikisi bugünkü ayarlarla (`critical-hold` 10 sn, çıkışta iki tahminin büyüğü).
+
+| | O akşamki çekirdek | Doğrusal tahmin, bugünkü histerezis | Kapılı dönüş tahmini (varsayılan) |
+|---|---|---|---|
+| Geçiş (5903) | 19:48:02.8 UYARI (gerçekteki anla aynı), 19:48:04.8 KRİTİK; geçişten 5,7 sn önce | Aynı açılış; KRİTİK 19:48:20.8'e kadar, 19:48:30.8 kapandı | **19:47:43.8 KRİTİK** ("13 sn içinde 44 m"; geçişten 24,7 sn önce: IHA-3'ün hedefe dönüşü yay boyunca IHA-2'ye uzanıyor). 10 sn KRİTİK kaldı, 19:47:54.8 UYARI'ya indi, **aynı alarm** 19:47:59.8'de yeniden KRİTİK ("9 sn içinde 42 m"; IHA-3 daireye girdi), 19:48:27.8'de UYARI |
+| Yan yana daireler (5904) | 19:48:41.8 yeni UYARI ("20 sn içinde 67 m"), 19:48:43.8 KRİTİK ("19 sn içinde 34 m"): yanlış alarm | Aynı yanlış alarm (19:48:41.8 / 19:48:43.8), 19:48:58.8 kapandı | **Yeni alarm yok, KRİTİK yok.** Geçiş alarmı daireler 159–187 m aradayken (çıkış silindiri 150 × 1,25 = 187,5 m) UYARI olarak sürdü, 19:48:56.8'de kapandı (doğru davranış) |
+| RTL (5905) | Açılmadı: yeniden oynatmada en yakın 150,9 m (gerçekte 148 m) | Açılmadı | 19:50:01.8 UYARI ("11 sn içinde 76 m") |
+
+Sonuç: 5903'ün uyarısı belirgin biçimde erken gelir, 5904'ün ayrı yanlış alarmı çıkmaz ve **tek geçiş tek alarmdır** (`onePassIsOneAlarm`: geçiş boyunca bir açılış, bir kapanış, geçiş anında KRİTİK, hiçbir KRİTİK dönemi `critical-hold`'dan kısa değil). Önceki sürümde ilk KRİTİK 19:47:54.8'de kapanıp 19:47:59.8'de ikinci bir alarm olarak açılıyordu (titreşen alarm); artık kapanmıyor.
+
+Kalan nokta: aynı alarmın içinde seviye 19:47:54.8'de UYARI'ya inip 5 sn sonra yeniden KRİTİK'e çıkıyor. Bu, ilk tahmindeki 10 sn'lik KRİTİK'ten sonraki 5 sn'lik boşluk; `critical-hold` 15 sn yapılırsa kalkar.
+
+Toplu RTL'deki 5905 kök nedenle (aynı 100 m) ilgilidir; kademeli RTL irtifası artık 4.8'de de uygulandığı için SITL'de 100/130/160 m ile yeniden denenmeli (8.3, adım 4).

@@ -3,13 +3,16 @@ package com.otonomc3.core.operation.api;
 import java.net.URI;
 import java.util.List;
 
+import com.otonomc3.core.conflict.dto.CommandConflictDto;
 import com.otonomc3.core.operation.dto.OperationChangeDto;
 import com.otonomc3.core.operation.dto.OperationCompleteRequestDto;
 import com.otonomc3.core.operation.dto.OperationDroneRequestDto;
 import com.otonomc3.core.operation.dto.OperationDto;
 import com.otonomc3.core.operation.dto.OperationEventDto;
 import com.otonomc3.core.operation.dto.OperationRequestDto;
+import com.otonomc3.core.operation.dto.OperationStartRequestDto;
 import com.otonomc3.core.operation.service.OperationCommandService;
+import com.otonomc3.core.operation.service.OperationConflictService;
 import com.otonomc3.core.operation.service.OperationEventService;
 import com.otonomc3.core.operation.service.OperationService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -45,12 +48,14 @@ public class OperationController {
 	private final OperationService service;
 	private final OperationCommandService commandService;
 	private final OperationEventService eventService;
+	private final OperationConflictService conflictService;
 
 	public OperationController(OperationService service, OperationCommandService commandService,
-			OperationEventService eventService) {
+			OperationEventService eventService, OperationConflictService conflictService) {
 		this.service = service;
 		this.commandService = commandService;
 		this.eventService = eventService;
+		this.conflictService = conflictService;
 	}
 
 	@Operation(summary = "Operasyonlar", description = "Kimliğe göre sıralı; istenirse tek bir duruma göre süzülür.")
@@ -128,7 +133,21 @@ public class OperationController {
 		return ResponseEntity.noContent().build();
 	}
 
-	@Operation(summary = "Operasyonu başlat", description = "PLANNED -> ACTIVE. Görevi olan her İHA'nın görevi başlatılır.")
+	@Operation(summary = "Başlatma öncesi çakışma kontrolü",
+			description = "Görevi olan her İHA'nın hedefi (açık görevin son noktası; döngülü görevin hedefi yok) havadaki "
+					+ "diğer İHA'ların ve operasyonun önceki İHA'larının hedefine ya da bekleme dairesine aynı irtifa "
+					+ "bandında otonom.conflict.command-check-m'den yakın mı. Engellemez; onay kutusu gösterir.")
+	@ApiResponse(responseCode = "200", description = "Uyarılar (boş olabilir)",
+			content = @Content(array = @ArraySchema(schema = @Schema(implementation = CommandConflictDto.class))))
+	@ApiResponse(responseCode = "404", description = "Bu kimlikte operasyon yok",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@GetMapping("/api/operations/{id}/conflicts")
+	public List<CommandConflictDto> conflicts(@PathVariable long id) {
+		return conflictService.conflicts(id);
+	}
+
+	@Operation(summary = "Operasyonu başlat", description = "PLANNED -> ACTIVE. Görevi olan her İHA'nın görevi başlatılır. "
+			+ "İsteğe bağlı gövdedeki altOffsetsM ile verilen İHA'ların görevleri bu başlatmada yükseltilir.")
 	@ApiResponse(responseCode = "202", description = "Operasyonun yeni hali ve İHA'ların sonuçları",
 			content = @Content(schema = @Schema(implementation = OperationChangeDto.class)))
 	@ApiResponse(responseCode = "404", description = "Bu kimlikte operasyon yok",
@@ -137,8 +156,11 @@ public class OperationController {
 			+ "aktif veya duraklatılmış operasyonda",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/operations/{id}/start")
-	public ResponseEntity<OperationChangeDto> start(@PathVariable long id) {
-		return ResponseEntity.accepted().body(commandService.start(id));
+	public ResponseEntity<OperationChangeDto> start(@PathVariable long id,
+			@Valid @RequestBody(required = false) OperationStartRequestDto request) {
+		boolean raised = request != null && request.altOffsetsM() != null && !request.altOffsetsM().isEmpty();
+		return ResponseEntity.accepted().body(raised ? commandService.start(id, request.altOffsetsM())
+				: commandService.start(id));
 	}
 
 	@Operation(summary = "Operasyonu duraklat", description = "ACTIVE -> PAUSED. Süren görev başlatmaları iptal edilir, havadaki İHA'lara LOITER gider.")

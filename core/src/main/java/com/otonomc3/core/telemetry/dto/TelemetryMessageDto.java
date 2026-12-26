@@ -73,8 +73,8 @@ public record TelemetryMessageDto(
 	 * @param batteryCapacityLimited SIM_BATT_CAP_AH is not 0 (unlimited): the simulated pack runs flat
 	 * @param batteryCapacityAh      SIM_BATT_CAP_AH
 	 * @param gpsLoss                the simulated GPS is off (SIM_GPS1_ENABLE=0 or SIM_GPS_DISABLE=1)
-	 * @param lowRtlAltitude         ALT_HOLD_RTL is 20 m or lower (FAULT_LOW_ALTITUDE)
-	 * @param rtlAltitudeM           ALT_HOLD_RTL in metres
+	 * @param lowRtlAltitude         the RTL altitude (RTL_ALTITUDE, or ALT_HOLD_RTL before ArduPlane 4.5) is 20 m or lower (FAULT_LOW_ALTITUDE)
+	 * @param rtlAltitudeM           the RTL altitude in metres, whichever parameter it was read from
 	 */
 	@JsonIgnoreProperties(ignoreUnknown = true)
 	public record SimFaults(Boolean batteryDrain, Double batteryDrainFactor, Boolean batteryCapacityLimited,

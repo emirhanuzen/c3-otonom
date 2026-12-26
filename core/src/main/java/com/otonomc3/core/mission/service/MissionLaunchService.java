@@ -95,13 +95,23 @@ public class MissionLaunchService {
 	 *                                          MissionService.assign; the launch is then FAILED too
 	 */
 	public synchronized MissionLaunchDto launch(long missionId, int droneId) {
+		return launch(missionId, droneId, 0);
+	}
+
+	/**
+	 * As {@link #launch(long, int)}, with every waypoint altOffsetM higher in this launch only (the take-off
+	 * altitude too): the "+30 m" of the check before a command (MissionService#assign(long, int, double)).
+	 */
+	public synchronized MissionLaunchDto launch(long missionId, int droneId, double altOffsetM) {
 		Launch previous = launches.get(droneId);
 		if (previous != null && previous.status.isActive()) {
 			throw new MissionLaunchInProgressException(droneId);
 		}
-		MissionDto mission = missionService.find(missionId);
+		MissionDto found = missionService.find(missionId);
+		MissionDto mission = new MissionDto(found.id(), found.name(),
+				MissionService.raised(found.waypoints(), altOffsetM), found.loop(), found.createdAt(), found.updatedAt());
 		DroneLiveState drone = liveStateService.find(droneId).orElseThrow(() -> new DroneNotFoundException(droneId));
-		Launch launch = new Launch(droneId, mission, now());
+		Launch launch = new Launch(droneId, mission, now(), altOffsetM);
 		launches.put(droneId, launch);
 		broadcast(launch);
 		try {
@@ -219,7 +229,8 @@ public class MissionLaunchService {
 	}
 
 	private void upload(Launch launch) {
-		CommandDto command = missionService.assign(launch.missionId, launch.droneId);
+		CommandDto command = launch.altOffsetM == 0 ? missionService.assign(launch.missionId, launch.droneId)
+				: missionService.assign(launch.missionId, launch.droneId, launch.altOffsetM);
 		launch.commandId = command.id();
 		set(launch, MissionLaunchStatus.UPLOADING);
 		if (command.status() == CommandStatus.ACCEPTED) {
@@ -278,6 +289,8 @@ public class MissionLaunchService {
 		final long missionId;
 		final String missionName;
 		final MissionWaypointDto firstWaypoint;
+		/** Every waypoint this much higher in this launch (0: as stored). */
+		final double altOffsetM;
 		final Instant startedAt;
 		MissionLaunchStatus status = MissionLaunchStatus.VALIDATING;
 		String reason;
@@ -286,7 +299,8 @@ public class MissionLaunchService {
 		UUID commandId;
 		Instant updatedAt;
 
-		Launch(int droneId, MissionDto mission, Instant now) {
+		Launch(int droneId, MissionDto mission, Instant now, double altOffsetM) {
+			this.altOffsetM = altOffsetM;
 			this.droneId = droneId;
 			this.missionId = mission.id();
 			this.missionName = mission.name();

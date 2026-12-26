@@ -154,6 +154,7 @@ Sağ alt, 4 sn, tek satır, `--bg-1` zemin + `--line` kenarlık. Komut sonuçlar
 
 ### Onay kutusu
 Panel içinde, eylemin hemen altında açılır (modal ve `window.confirm` yok). `--bg-2` zemin, 8 px köşe. Metin eylemi ve hedefi söyler; butonlar: eylemin adı (birincil, `--crit` kenarlıklı) + VAZGEÇ (hayalet). Esc vazgeçer.
+- **Komut öncesi çakışma uyarısı** (GOTO, görev ata/başlat, operasyon başlat; `docs/design/carpisma-uyarisi.md` 3.7): hedef havadaki başka bir İHA'nın hedefine ya da bekleme dairesine yakınsa onay metninin altında her uyarı bir satır, `--warn-text` (`Çakışma uyarısı: IHA-2'nin bekleme dairesine 40 m, aynı irtifa`). Komutu engellemez: eylemin düğmesi yerinde ve birincil kalır; yanına çerçeveli `+30 M İRTİFAYLA GÖNDER` gelir. +30 m de yetmeyen İHA'lar ayrı satırda söylenir. Uyarı yoksa satır ve düğme yer kaplamaz.
 
 ### Giriş kutuları
 `--bg-0` zemin, 1 px `--line` kenarlık, 6 px köşe, 13 px metin, iç boşluk 6px 10px. Odakta 2 px `--accent` halka.

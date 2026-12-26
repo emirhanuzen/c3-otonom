@@ -2,6 +2,7 @@ package com.otonomc3.core.mission.dto;
 
 import java.util.List;
 
+import com.otonomc3.core.conflict.dto.CommandConflictDto;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /** How a mission relates to the effective no-fly zones, and the warnings that do not block it. */
@@ -18,7 +19,20 @@ public record MissionValidationDto(
 		@Schema(description = "Engellemeyen uyarılar: otonom.mission.sharp-turn-deg'den keskin dönüşler")
 		List<MissionWarningDto> warnings,
 		@Schema(description = "Görev + dönüşün batarya menziline sığıp sığmadığı; engellemez (ok'u etkilemez). "
-				+ "Sonradan eklendi; null olabilir") MissionRangeDto range) {
+				+ "Sonradan eklendi; null olabilir") MissionRangeDto range,
+		@Schema(description = "Komut öncesi çakışma uyarıları (İHA verildiyse; açık görevin son noktası havadaki başka "
+				+ "bir İHA'nın hedefine/dairesine yakın); engellemez. Sonradan eklendi; boş olabilir")
+		List<CommandConflictDto> conflicts) {
+
+	/** Without the conflict check. */
+	public MissionValidationDto(boolean ok, List<MissionLegDto> legs, List<Integer> waypointsInZone,
+			List<MissionWaypointZoneDto> waypointZones, List<MissionWarningDto> warnings, MissionRangeDto range) {
+		this(ok, legs, waypointsInZone, waypointZones, warnings, range, List.of());
+	}
+
+	public MissionValidationDto withConflicts(List<CommandConflictDto> found) {
+		return new MissionValidationDto(ok, legs, waypointsInZone, waypointZones, warnings, range, List.copyOf(found));
+	}
 
 	/** Without the zones of the waypoints and the warnings. */
 	public MissionValidationDto(boolean ok, List<MissionLegDto> legs, List<Integer> waypointsInZone) {

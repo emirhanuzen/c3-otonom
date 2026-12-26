@@ -18,7 +18,8 @@ import com.otonomc3.core.conflict.dto.ConflictPointDto;
  * @param tLosWarningS   seconds until the warn cylinder is entered, null when it is not within the lookahead
  * @param tLosCriticalS  seconds until the critical cylinder is entered, null when it is not within the lookahead
  * @param level          by the thresholds
- * @param releaseLevel   by the thresholds widened by the release factor: an active alarm is kept while this holds
+ * @param releaseLevel   by the thresholds widened by the release factor: an active alarm is kept while this holds;
+ *                       while a drone of the pair turns, the higher of the arc's and the straight line's
  * @param predicted      false: a velocity was unknown, only the distance now was checked
  */
 public record ConflictAssessment(

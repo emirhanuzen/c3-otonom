@@ -204,6 +204,25 @@ class MissionLaunchServiceTest {
 	}
 
 	@Test
+	void aRaisedLaunchTakesOffAndUploadsThirtyMetresHigher() {
+		drone(false, 0.0);
+		when(commandService.issue(eq(DRONE), eq(CommandType.TAKEOFF), any()))
+				.thenReturn(command(CommandType.TAKEOFF, CommandStatus.PENDING));
+
+		assertThat(service.launch(MISSION, DRONE, 30).takeoffAlt()).isEqualTo(130.0);
+		verify(checker).validate(eq(List.of(new MissionWaypointDto(38.61, 39.28, 130.0),
+				new MissionWaypointDto(38.62, 39.29, 150.0))), eq(false), any());
+
+		when(missionService.assign(MISSION, DRONE, 30)).thenReturn(command(CommandType.MISSION_UPLOAD,
+				CommandStatus.PENDING));
+		drone(true, 125.0);
+		service.tick();
+
+		verify(missionService).assign(MISSION, DRONE, 30);
+		verify(missionService, never()).assign(MISSION, DRONE);
+	}
+
+	@Test
 	void takeoffNotDoneWithin120SecondsFails() {
 		drone(false, 0.0);
 		when(commandService.issue(eq(DRONE), eq(CommandType.TAKEOFF), any()))

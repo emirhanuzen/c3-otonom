@@ -105,7 +105,7 @@ const tests = {
 			{ type: 'FAULT_GPS_LOSS', params: { enabled: true } }, 'gps on');
 		assertEqual(Logic.toggleView(gps, { ...NONE, gpsLoss: true }, { link: 'ONLINE' }).action,
 			{ type: 'FAULT_GPS_LOSS', params: { enabled: false } }, 'gps off');
-		// Low RTL altitude: on is ALT_HOLD_RTL 20 m + RTL, off is the drone's own staggered altitude without RTL.
+		// Low RTL altitude: on is an RTL altitude of 20 m + RTL, off is the drone's own staggered altitude without RTL.
 		assertEqual(Logic.toggleView(low, NONE, { link: 'ONLINE' }).action, { type: 'FAULT_LOW_ALTITUDE' }, 'low on');
 		assertEqual(Logic.toggleView(low, { ...NONE, lowRtlAltitude: true }, { link: 'ONLINE' }).action,
 			{ type: 'FAULT_LOW_ALTITUDE_OFF' }, 'low off');

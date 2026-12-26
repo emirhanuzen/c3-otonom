@@ -277,6 +277,31 @@ class MissionServiceTest {
 	}
 
 	@Test
+	void aRaisedAssignmentUploadsEveryWaypointHigherButKeepsTheStoredMission() {
+		MissionDto created = service.create(new MissionRequestDto("Artı", ARTI, true));
+		DroneLiveState drone = drone(1);
+		when(liveStateService.find(1)).thenReturn(Optional.of(drone));
+		when(checker.validate(any(), eq(true), eq(drone))).thenReturn(new MissionValidationDto(true, List.of(), List.of()));
+		when(commandService.issue(eq(1), eq(CommandType.MISSION_UPLOAD), any())).thenReturn(command(CommandStatus.PENDING));
+
+		service.assign(created.id(), 1, 30);
+
+		@SuppressWarnings("unchecked")
+		ArgumentCaptor<Map<String, Object>> params = ArgumentCaptor.forClass(Map.class);
+		verify(commandService).issue(eq(1), eq(CommandType.MISSION_UPLOAD), params.capture());
+		assertThat(params.getValue().get("waypoints")).isEqualTo(
+				List.of(List.of(38.61, 39.28, 130.0), List.of(38.62, 39.29, 150.0), List.of(38.63, 39.30, 130.0)));
+		assertThat(service.find(created.id()).waypoints()).isEqualTo(ARTI);
+	}
+
+	@Test
+	void raisedWaypointsStopAtTheHighestAltitude() {
+		assertThat(MissionService.raised(List.of(new MissionWaypointDto(38.6, 39.3, 480.0)), 30))
+				.containsExactly(new MissionWaypointDto(38.6, 39.3, 500.0));
+		assertThat(MissionService.raised(ARTI, 0)).isSameAs(ARTI);
+	}
+
+	@Test
 	void missionIsNotAssignedWhenTheUploadCouldNotBeSent() {
 		MissionDto created = service.create(new MissionRequestDto("Artı", ARTI, false));
 		DroneLiveState drone = drone(1);

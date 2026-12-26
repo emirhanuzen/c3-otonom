@@ -130,7 +130,10 @@ public final class CommandDetailTranslator {
 			rule("faults reset: .*", m -> "Arızalar sıfırlandı"),
 			// The single fault offs (FAULT_*_OFF).
 			rule("battery drain off: .*", m -> "Batarya boşaltma durduruldu (batarya doldurulmadı)"),
-			// The adapter puts back the drone's staggered RTL altitude (centimetres): 100 m + 30 m x (droneId - 1) by default.
+			// The adapter puts back the drone's staggered RTL altitude: 100 m + 30 m x (droneId - 1) by default, as
+			// RTL_ALTITUDE (metres, ArduPlane 4.5 and later) or ALT_HOLD_RTL (centimetres, older firmware).
+			rule("low RTL altitude off: RTL_ALTITUDE=([\\d.]+)",
+					m -> "Eve dönüş irtifası " + m.group(1) + " m'ye döndürüldü"),
 			rule("low RTL altitude off: ALT_HOLD_RTL=(\\d+)",
 					m -> "Eve dönüş irtifası " + Long.parseLong(m.group(1)) / 100 + " m'ye döndürüldü"),
 			rule("low RTL altitude off: .*", m -> "Eve dönüş irtifası normal değerine döndürüldü"),
@@ -140,8 +143,10 @@ public final class CommandDetailTranslator {
 			rule("SIM_BATT_CAP_AH=([\\d.]+)", m -> "Simülasyon batarya kapasitesi " + m.group(1) + " Ah yapıldı"),
 			rule("SIM_GPS1_ENABLE=0|SIM_GPS_DISABLE=1", m -> "Simülasyonda GPS kapatıldı"),
 			rule("SIM_GPS1_ENABLE=1|SIM_GPS_DISABLE=0", m -> "Simülasyonda GPS açıldı"),
-			rule("ALT_HOLD_RTL=(\\d+), MAV_CMD_NAV_RETURN_TO_LAUNCH accepted",
+			rule("(?:ALT_HOLD_RTL|RTL_ALTITUDE)=([\\d.]+), MAV_CMD_NAV_RETURN_TO_LAUNCH accepted",
 					m -> "RTL irtifası düşürüldü, eve dönülüyor"),
+			rule("RTL altitude parameter not found .*",
+					m -> "Eve dönüş irtifası parametresi bulunamadı (otopilot RTL_ALTITUDE'a da ALT_HOLD_RTL'ye de cevap vermedi)"),
 			rule(Pattern.quote(PREARM_PREFIX) + "\\s*(.*)", m -> prearm(m.group(1))));
 
 	/** Common ArduPilot pre-arm failures (the text after "PreArm: "), tried in order; case is ignored. */

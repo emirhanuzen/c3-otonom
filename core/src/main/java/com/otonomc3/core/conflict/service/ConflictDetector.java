@@ -3,6 +3,7 @@ package com.otonomc3.core.conflict.service;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +39,13 @@ import org.springframework.stereotype.Component;
  * (velocity.vn / ve) when known, else ground speed along the heading (which misses the wind's crab angle);
  * below {@link #MIN_PREDICTION_SPEED} it counts as 0. The vertical one is -velocity.vd, else climbRate, else 0.
  * When either drone of a pair has no horizontal velocity at all, only the distance now is checked.
+ *
+ * <p>Turns (section 3.6, otonom.conflict.turn-prediction): every evaluation feeds each predicted drone's course to a
+ * {@link TurnRateEstimator}. A drone whose gated turn rate is not 0 is predicted along an arc for at most
+ * turn-limit-deg, then straight on, and its pairs are sampled ({@link ConflictGeometry#path}) instead of solved in
+ * straight lines; when no drone of a pair turns, nothing changes. The release level (which keeps an active alarm) is
+ * then the higher of the arc's and the straight line's: an alarm clears only when both predictions say safe. The estimator is updated only by {@link #tracks},
+ * which the alarm evaluation calls once a second.
  */
 @Slf4j
 @Component
@@ -49,14 +57,20 @@ public class ConflictDetector {
 	private final ConflictProperties properties;
 	/** Drones logged as airborne without altMsl, until they have one again. */
 	private final Set<Integer> unknownAltitude = ConcurrentHashMap.newKeySet();
+	private final TurnRateEstimator turns;
 
 	public ConflictDetector(ConflictProperties properties) {
 		this.properties = properties;
+		this.turns = new TurnRateEstimator(properties.turnRateDegS(), properties.turnConfirmations());
 	}
 
-	/** The tracks of the drones that can be checked, by drone id; the others are left out. */
+	/**
+	 * The tracks of the drones that can be checked, by drone id; the others are left out. With the turn prediction on,
+	 * each one's course goes to the turn rate estimator first (call once per evaluation).
+	 */
 	public Map<Integer, Track> tracks(List<DroneLiveState> states) {
 		Map<Integer, Track> tracks = new LinkedHashMap<>();
+		Set<Integer> turnSampled = new HashSet<>();
 		for (DroneLiveState state : states) {
 			if (state.linkStatus() != LinkStatus.ONLINE || !FlightPhaseResolver.isAirborne(state.message())) {
 				continue;
@@ -73,13 +87,31 @@ public class ConflictDetector {
 				continue;
 			}
 			unknownAltitude.remove(state.droneId());
-			tracks.put(state.droneId(), track(state));
+			Track track = atMessage(state);
+			if (properties.turnPrediction() && track.velocityKnown()) {
+				turnSampled.add(state.droneId());
+				double rate = turns.update(state.droneId(), state.message().timestamp(), track.vn(), track.ve());
+				if (rate != 0) {
+					track = track.turning(rate, Math.toRadians(properties.turnLimitDeg()));
+				}
+			}
+			tracks.put(state.droneId(), track.after(ageS(state)));
 		}
+		turns.retain(turnSampled);
 		return tracks;
 	}
 
-	/** The drone's track at the evaluation time; position and altMsl must be known. */
+	/** The drone's straight track at the evaluation time; position and altMsl must be known. */
 	public static Track track(DroneLiveState state) {
+		return atMessage(state).after(ageS(state));
+	}
+
+	private static double ageS(DroneLiveState state) {
+		return state.age() == null || state.age().isNegative() ? 0 : state.age().toMillis() / 1000.0;
+	}
+
+	/** The drone's straight track at its message's time. */
+	private static Track atMessage(DroneLiveState state) {
 		TelemetryMessageDto message = state.message();
 		TelemetryMessageDto.Position position = message.position();
 		TelemetryMessageDto.Velocity velocity = message.velocity();
@@ -106,8 +138,7 @@ public class ConflictDetector {
 		} else if (velocity != null && velocity.climbRate() != null) {
 			up = velocity.climbRate();
 		}
-		double ageS = state.age() == null || state.age().isNegative() ? 0 : state.age().toMillis() / 1000.0;
-		return new Track(position.lat(), position.lon(), position.altMsl(), north, east, up, known).after(ageS);
+		return new Track(position.lat(), position.lon(), position.altMsl(), north, east, up, known);
 	}
 
 	/** Every pair of these tracks that is near enough to matter, the smaller id first. */
@@ -141,23 +172,44 @@ public class ConflictDetector {
 		if (relative.horizontalDistance() > reach) {
 			return Optional.empty();
 		}
-		ClosestApproach cpa = ConflictGeometry.closestApproach(relative, horizon);
-		Levels levels = levels(relative, 1);
-		Levels release = levels(relative, properties.releaseFactor());
+		ClosestApproach cpa;
+		Levels levels;
+		Relative straight = relative;
+		Separation straightLine = (radius, halfHeight) -> ConflictGeometry.lossOfSeparation(straight, radius, halfHeight,
+				horizon);
+		ConflictLevel release = levels(straightLine, properties.releaseFactor()).level();
+		if (predicted && (low.isTurning() || high.isTurning())) {
+			ConflictGeometry.Path path = ConflictGeometry.path(low, high, horizon);
+			Separation arc = (radius, halfHeight) -> ConflictGeometry.lossOfSeparation(path, radius, halfHeight);
+			cpa = ConflictGeometry.closestApproach(path);
+			levels = levels(arc, 1);
+			// An active alarm is kept while either prediction still sees the risk: it clears only when both say safe.
+			ConflictLevel arcRelease = levels(arc, properties.releaseFactor()).level();
+			release = arcRelease.atLeast(release) ? arcRelease : release;
+		} else {
+			cpa = ConflictGeometry.closestApproach(straight, horizon);
+			levels = levels(straightLine, 1);
+		}
 		double t = predicted ? cpa.tCpaS() : 0;
 		return Optional.of(new ConflictAssessment(pair, now, relative.horizontalDistance(),
 				relative.verticalDistance(), t, cpa.horizontalM(), cpa.verticalM(), point(low.after(t)),
 				point(high.after(t)), boxed(levels.warning()), boxed(levels.critical()), levels.level(),
-				release.level(), predicted));
+				release, predicted));
+	}
+
+	/** The first time a cylinder (horizontal radius, vertical half height) is entered within the lookahead. */
+	@FunctionalInterface
+	private interface Separation {
+		OptionalDouble lost(double radiusM, double halfHeightM);
 	}
 
 	/** The level by the thresholds times factor (1, or the release factor); the critical time is capped at the lookahead. */
-	private Levels levels(Relative relative, double factor) {
+	private Levels levels(Separation separation, double factor) {
 		double horizon = properties.lookaheadS();
-		OptionalDouble warning = ConflictGeometry.lossOfSeparation(relative, properties.warnHorizontalM() * factor,
-				properties.warnVerticalM() * factor, horizon);
-		OptionalDouble critical = ConflictGeometry.lossOfSeparation(relative,
-				properties.criticalHorizontalM() * factor, properties.criticalVerticalM() * factor, horizon);
+		OptionalDouble warning = separation.lost(properties.warnHorizontalM() * factor,
+				properties.warnVerticalM() * factor);
+		OptionalDouble critical = separation.lost(properties.criticalHorizontalM() * factor,
+				properties.criticalVerticalM() * factor);
 		double criticalTime = Math.min(properties.criticalTimeS() * factor, horizon);
 		ConflictLevel level = critical.isPresent() && critical.getAsDouble() <= criticalTime ? ConflictLevel.CRITICAL
 				: warning.isPresent() ? ConflictLevel.WARNING : ConflictLevel.NONE;

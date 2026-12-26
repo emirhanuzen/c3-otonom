@@ -25,8 +25,22 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param releaseFactor       hysteresis: an active alarm is kept until the pair is outside its cylinder (and
  *                            critical time) widened by this factor; at least 1
  * @param raiseConfirmations  a WARNING is raised only after this many evaluations in a row show it (CRITICAL at once)
- * @param clearAfter          an alarm goes down (CRITICAL to WARNING, WARNING to cleared) once its widened condition
- *                            has not been seen for this long
+ * @param clearAfter          an alarm clears once its widened warn condition has not been seen for this long
+ *                            (CRITICAL first goes down to WARNING, after criticalHold)
+ * @param turnPrediction      true: a drone that is turning is predicted along an arc at its turn rate (section 3.6);
+ *                            false: every drone flies straight on, as before
+ * @param turnRateDegS        the turn prediction starts when the smoothed turn rate (from the course of vn/ve) is
+ *                            above this in turnConfirmations samples in a row, all to the same side
+ * @param turnConfirmations   how many samples in a row; at least 1
+ * @param turnLimitDeg        the predicted turn stops after this much (180: half a loiter circle), then the drone
+ *                            flies straight on
+ * @param commandCheckM       the check before a command (section 11): a warning when the new target's loiter circle
+ *                            comes nearer than this to another airborne drone's target or circle in the same band
+ *                            (warnVerticalM); the command is never blocked
+ * @param loiterRadiusM       the loiter circle around a target, as the fleet's WP_LOITER_RAD (SITL plane.parm: 80 m)
+ * @param commandCheckRaiseM  the altitude the warning offers to add ("+30 m irtifayla gönder")
+ * @param criticalHold        an alarm that went CRITICAL stays CRITICAL until its widened critical condition has not
+ *                            been seen for this long (ISA-18.2: one approach, one alarm, no flapping between levels)
  */
 @ConfigurationProperties("otonom.conflict")
 public record ConflictProperties(
@@ -39,11 +53,20 @@ public record ConflictProperties(
 		@DefaultValue("15s") Duration criticalTime,
 		@DefaultValue("1.25") double releaseFactor,
 		@DefaultValue("2") int raiseConfirmations,
-		@DefaultValue("5s") Duration clearAfter) {
+		@DefaultValue("5s") Duration clearAfter,
+		@DefaultValue("true") boolean turnPrediction,
+		@DefaultValue("5") double turnRateDegS,
+		@DefaultValue("2") int turnConfirmations,
+		@DefaultValue("180") double turnLimitDeg,
+		@DefaultValue("150") double commandCheckM,
+		@DefaultValue("80") double loiterRadiusM,
+		@DefaultValue("30") double commandCheckRaiseM,
+		@DefaultValue("10s") Duration criticalHold) {
 
 	public ConflictProperties {
-		if (!positive(lookahead) || !positive(criticalTime) || !positive(clearAfter)) {
-			throw new IllegalArgumentException("otonom.conflict.lookahead, critical-time and clear-after must be positive");
+		if (!positive(lookahead) || !positive(criticalTime) || !positive(clearAfter) || !positive(criticalHold)) {
+			throw new IllegalArgumentException(
+					"otonom.conflict.lookahead, critical-time, clear-after and critical-hold must be positive");
 		}
 		if (!(criticalHorizontalM > 0) || !(criticalVerticalM > 0)) {
 			throw new IllegalArgumentException("otonom.conflict.critical-horizontal-m and critical-vertical-m must be positive");
@@ -64,6 +87,35 @@ public record ConflictProperties(
 			throw new IllegalArgumentException(
 					"otonom.conflict.raise-confirmations must be at least 1, was " + raiseConfirmations);
 		}
+		if (!(turnRateDegS > 0) || turnConfirmations < 1 || !(turnLimitDeg > 0 && turnLimitDeg <= 360)) {
+			throw new IllegalArgumentException("otonom.conflict.turn-rate-deg-s must be positive, turn-confirmations at "
+					+ "least 1 and turn-limit-deg within (0, 360]; were " + turnRateDegS + ", " + turnConfirmations
+					+ ", " + turnLimitDeg);
+		}
+		if (!(commandCheckM > 0) || !(loiterRadiusM >= 0) || !(commandCheckRaiseM > 0)) {
+			throw new IllegalArgumentException("otonom.conflict.command-check-m and command-check-raise-m must be "
+					+ "positive and loiter-radius-m not negative");
+		}
+	}
+
+	/** The defaults, as application.properties has them; for tests and callers without Spring. */
+	public static ConflictProperties defaults() {
+		return new ConflictProperties(true, Duration.ofSeconds(30), 150, 20, 50, 15, Duration.ofSeconds(15), 1.25, 2,
+				Duration.ofSeconds(5), true, 5, 2, 180, 150, 80, 30, Duration.ofSeconds(10));
+	}
+
+	/** These settings with the turn prediction switched on or off. */
+	public ConflictProperties withTurnPrediction(boolean on) {
+		return new ConflictProperties(enabled, lookahead, warnHorizontalM, warnVerticalM, criticalHorizontalM,
+				criticalVerticalM, criticalTime, releaseFactor, raiseConfirmations, clearAfter, on, turnRateDegS,
+				turnConfirmations, turnLimitDeg, commandCheckM, loiterRadiusM, commandCheckRaiseM, criticalHold);
+	}
+
+	/** These settings with another critical hold. */
+	public ConflictProperties withCriticalHold(Duration hold) {
+		return new ConflictProperties(enabled, lookahead, warnHorizontalM, warnVerticalM, criticalHorizontalM,
+				criticalVerticalM, criticalTime, releaseFactor, raiseConfirmations, clearAfter, turnPrediction,
+				turnRateDegS, turnConfirmations, turnLimitDeg, commandCheckM, loiterRadiusM, commandCheckRaiseM, hold);
 	}
 
 	private static boolean positive(Duration duration) {

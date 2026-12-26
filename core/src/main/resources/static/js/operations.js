@@ -95,6 +95,7 @@ window.OtonomOperations = (() => {
 			</div>
 			<div class="operation-confirm" hidden>
 				<div class="text"></div>
+				<div class="conflict-warnings" hidden></div>
 				<label class="control-row switch operation-return">
 					<span>Tüm İHA'ları eve döndür</span>
 					<input type="checkbox" role="switch">
@@ -102,6 +103,7 @@ window.OtonomOperations = (() => {
 				</label>
 				<div class="confirm-actions">
 					<button type="button" class="confirm-yes primary"></button>
+					<button type="button" class="confirm-raise" hidden></button>
 					<button type="button" class="confirm-no ghost">VAZGEÇ</button>
 				</div>
 			</div>
@@ -174,6 +176,8 @@ window.OtonomOperations = (() => {
 		const confirmEl = detailEl.querySelector('.operation-confirm');
 		const confirmYesEl = confirmEl.querySelector('.confirm-yes');
 		const confirmNoEl = confirmEl.querySelector('.confirm-no');
+		const confirmWarningsEl = confirmEl.querySelector('.conflict-warnings');
+		const confirmRaiseEl = confirmEl.querySelector('.confirm-raise');
 		const returnRowEl = $('.operation-return');
 		const returnEl = returnRowEl.querySelector('input');
 		const errorEl = $('.operation-error');
@@ -199,7 +203,8 @@ window.OtonomOperations = (() => {
 		newEl.addEventListener('click', () => leaveForm(() => openForm(null)));
 		editEl.addEventListener('click', () => openForm(operations.get(selectedId)));
 		actionButtons.forEach((button) => button.addEventListener('click', () => ask(button.dataset.action)));
-		confirmYesEl.addEventListener('click', carryOut);
+		confirmYesEl.addEventListener('click', () => carryOut(false));
+		confirmRaiseEl.addEventListener('click', () => carryOut(true));
 		confirmNoEl.addEventListener('click', cancelConfirm);
 		formEl.addEventListener('submit', (event) => {
 			event.preventDefault();
@@ -417,8 +422,22 @@ window.OtonomOperations = (() => {
 			if (confirm) {
 				confirmEl.querySelector('.text').textContent = Logic.confirmText(confirm.action, operation);
 				confirmYesEl.textContent = Ui.upper(Logic.ACTIONS[confirm.action].confirm);
-				[confirmYesEl, confirmNoEl, returnEl].forEach((control) => setBlocked(control, busy ? BUSY : null));
+				[confirmYesEl, confirmNoEl, confirmRaiseEl, returnEl]
+					.forEach((control) => setBlocked(control, busy ? BUSY : null));
 				returnRowEl.hidden = confirm.action !== 'COMPLETE';
+			}
+			// The check before the start (carpisma-uyarisi.md 3.7): warnings and the raise, never blocking.
+			const Conflict = window.OtonomConflict;
+			const conflicts = confirm?.conflicts ?? [];
+			const lines = Conflict.commandWarnings(conflicts, (droneId) => `IHA-${droneId}`);
+			const note = Conflict.raiseNote(conflicts, (droneId) => `IHA-${droneId}`);
+			confirmWarningsEl.replaceChildren(...[...lines, ...(note ? [note] : [])].map((line) => element('div', '', line)));
+			confirmWarningsEl.hidden = lines.length === 0;
+			const raise = Conflict.raiseLabel(conflicts);
+			confirmRaiseEl.hidden = raise === null;
+			confirmRaiseEl.textContent = raise === null ? '' : Ui.upper(raise);
+			if (raise !== null && !busy) {
+				confirmRaiseEl.title = 'Uyarıdaki İHA\'ların görevleri bu başlatmada yükseltilir; kayıtlı görevler değişmez';
 			}
 			errorEl.textContent = error ?? '';
 			errorEl.hidden = !error;
@@ -492,12 +511,22 @@ window.OtonomOperations = (() => {
 		// --- Life cycle ------------------------------------------------------------------------
 
 		function ask(action) {
-			confirm = { id: selectedId, action };
+			const asked = { id: selectedId, action, conflicts: [] };
+			confirm = asked;
 			error = null;
 			returnEl.checked = false;
 			renderDetail();
 			confirmEl.scrollIntoView({ block: 'nearest' });
 			confirmYesEl.focus();
+			if (action === 'START') {
+				// A failed check never holds the start up: no warnings then.
+				request(`/api/operations/${asked.id}/conflicts`).then((conflicts) => {
+					if (confirm === asked && conflicts?.length) {
+						asked.conflicts = conflicts;
+						renderDetail();
+					}
+				}).catch(() => {});
+			}
 		}
 
 		function cancelConfirm() {
@@ -510,17 +539,23 @@ window.OtonomOperations = (() => {
 			actionButtons.find((button) => button.dataset.action === action).focus();
 		}
 
-		async function carryOut() {
+		/** @param raised true: the start's "+30 m irtifayla gönder" (every warned drone's mission raised once) */
+		async function carryOut(raised) {
 			if (busy) {
 				return;
 			}
-			const { id, action } = confirm;
+			const { id, action, conflicts } = confirm;
 			const { path, done } = Logic.ACTIONS[action];
 			busy = true;
 			renderDetail();
+			let body;
+			if (action === 'COMPLETE') {
+				body = { returnHome: returnEl.checked };
+			} else if (raised && action === 'START' && conflicts?.length) {
+				body = { altOffsetsM: window.OtonomConflict.raiseOffsets(conflicts) };
+			}
 			try {
-				const change = await request(`/api/operations/${id}/${path}`, 'POST',
-					action === 'COMPLETE' ? { returnHome: returnEl.checked } : undefined);
+				const change = await request(`/api/operations/${id}/${path}`, 'POST', body);
 				store(change.operation);
 				hooks.onResult({
 					operationId: id,

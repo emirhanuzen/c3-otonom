@@ -1,5 +1,9 @@
 package com.otonomc3.core.route.api;
 
+import com.otonomc3.core.conflict.dto.CommandConflictDto;
+import com.otonomc3.core.conflict.service.CommandConflictChecker;
+import static org.mockito.ArgumentMatchers.anyDouble;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -37,6 +41,9 @@ class RouteControllerTest {
 	@MockitoBean
 	private RouteService service;
 
+	@MockitoBean
+	private CommandConflictChecker conflictChecker;
+
 	@Test
 	void previewOfARouteAroundZones() throws Exception {
 		when(service.preview(1, 38.6063, 39.2914)).thenReturn(new RoutePreviewDto(false,
@@ -63,6 +70,21 @@ class RouteControllerTest {
 				.andExpect(status().isOk())
 				.andExpect(jsonPath("$.direct").value(true))
 				.andExpect(jsonPath("$.avoidedZones.length()").value(0));
+	}
+
+	@Test
+	void previewCarriesTheConflictsOfTheTargetAtItsAltitude() throws Exception {
+		when(service.preview(1, 38.6063, 39.2914)).thenReturn(new RoutePreviewDto(true,
+				List.of(List.of(38.6063, 39.2914)), 1800, 82, List.of()));
+		when(conflictChecker.check(eq(1), eq(38.6063), eq(39.2914), anyDouble())).thenReturn(List.of(
+				new CommandConflictDto(1, 2, CommandConflictDto.CIRCLE, 40, 0, 30, true,
+						"IHA-2'nin bekleme dairesine 40 m, aynı irtifa")));
+
+		mvc.perform(post("/api/drones/1/route/preview").contentType(MediaType.APPLICATION_JSON).content(TARGET))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.conflicts[0].kind").value("CIRCLE"))
+				.andExpect(jsonPath("$.conflicts[0].distanceM").value(40.0))
+				.andExpect(jsonPath("$.conflicts[0].message").value("IHA-2'nin bekleme dairesine 40 m, aynı irtifa"));
 	}
 
 	@ParameterizedTest

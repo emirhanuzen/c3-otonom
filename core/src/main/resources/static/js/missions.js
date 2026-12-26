@@ -101,6 +101,43 @@ window.OtonomMissions = (() => {
 		});
 	}
 
+	/** The collision warning's texts (conflict-logic.js, loaded after this file: looked up when used). */
+	function Conflict() {
+		return window.OtonomConflict;
+	}
+
+	/** The body with altOffsetM when there is one (an older core ignores an unknown field anyway). */
+	function withOffset(body, altOffsetM) {
+		return altOffsetM ? { ...body, altOffsetM } : body;
+	}
+
+	/**
+	 * The check before a command for this stored mission flown by this drone (POST /api/missions/{id}/validate with
+	 * droneId): its CommandConflictDto list; [] when it cannot be had, so a failed check never holds a command up.
+	 */
+	async function missionConflicts(missionId, droneId) {
+		if (missionId == null || droneId == null) {
+			return [];
+		}
+		try {
+			const validation = await request(`/api/missions/${missionId}/validate?droneId=${droneId}`, { method: 'POST' });
+			return validation?.conflicts ?? [];
+		} catch {
+			return [];
+		}
+	}
+
+	/** One line per conflict, then the note when the raise does not clear all of them. */
+	function conflictLines(conflicts) {
+		const lines = Conflict().commandWarnings(conflicts);
+		const note = Conflict().raiseNote(conflicts, (droneId) => `IHA-${droneId}`);
+		return [...lines, ...(note ? [note] : [])].map((line) => {
+			const div = document.createElement('div');
+			div.textContent = line;
+			return div;
+		});
+	}
+
 	function round7(value) {
 		return Math.round(value * 1e7) / 1e7;
 	}
@@ -220,8 +257,10 @@ window.OtonomMissions = (() => {
 				<div class="mission-reason mission-assign-reason" hidden></div>
 				<div class="mission-confirm" hidden>
 					<div class="text"></div>
+					<div class="conflict-warnings" hidden></div>
 					<div class="confirm-actions">
 						<button type="button" class="confirm-yes"></button>
+						<button type="button" class="confirm-raise" hidden></button>
 						<button type="button" class="confirm-no ghost">VAZGEÇ</button>
 					</div>
 				</div>
@@ -265,6 +304,8 @@ window.OtonomMissions = (() => {
 		const confirmEl = sectionEl.querySelector('.mission-confirm');
 		const confirmTextEl = confirmEl.querySelector('.text');
 		const confirmYesEl = confirmEl.querySelector('.confirm-yes');
+		const confirmWarningsEl = confirmEl.querySelector('.conflict-warnings');
+		const confirmRaiseEl = confirmEl.querySelector('.confirm-raise');
 		const errorEl = sectionEl.querySelector('.mission-error');
 		const infoEl = sectionEl.querySelector('.mission-info');
 
@@ -292,6 +333,7 @@ window.OtonomMissions = (() => {
 		assignEl.addEventListener('click', askAssign);
 		launchEl.addEventListener('click', askLaunch);
 		confirmYesEl.addEventListener('click', () => editor?.confirm?.onYes());
+		confirmRaiseEl.addEventListener('click', () => editor?.confirm?.onRaise?.());
 		const confirmNoEl = confirmEl.querySelector('.confirm-no');
 		confirmNoEl.addEventListener('click', cancelConfirm);
 
@@ -498,18 +540,41 @@ window.OtonomMissions = (() => {
 				: (isLaunching(state.droneId) ? 'Bu İHA için başlatma sürüyor' : null);
 			if (state.confirming) {
 				text.textContent = launchQuestion(mission, state.droneId);
-				actions.append(
-					smallButton('Başlat', 'confirm-yes', () => launchFromList(mission, state), state.busy),
-					smallButton('Vazgeç', 'ghost', () => {
-						state.confirming = false;
-						renderList();
-					}, state.busy));
-				row.append(text, actions);
+				const conflicts = state.conflicts ?? [];
+				actions.append(smallButton('Başlat', 'confirm-yes', () => launchFromList(mission, state), state.busy));
+				const raise = Conflict().raiseLabel(conflicts);
+				if (raise !== null) {
+					const button = smallButton(raise, 'confirm-raise',
+						() => launchFromList(mission, state, Conflict().raiseM(conflicts)), state.busy);
+					button.title = state.busy ? 'İşlem sürüyor' : 'Görevin bütün noktaları bu başlatmada yükseltilir; '
+						+ 'kayıtlı görev değişmez';
+					actions.append(button);
+				}
+				actions.append(smallButton('Vazgeç', 'ghost', () => {
+					state.confirming = false;
+					renderList();
+				}, state.busy));
+				row.append(text);
+				if (conflicts.length > 0) {
+					const warnings = document.createElement('div');
+					warnings.className = 'conflict-warnings';
+					warnings.append(...conflictLines(conflicts));
+					row.append(warnings);
+				}
+				row.append(actions);
 			} else {
 				const start = smallButton('Başlat', 'launch-start', () => {
 					state.confirming = true;
+					state.conflicts = [];
 					state.error = null;
 					renderList();
+					const droneId = state.droneId;
+					missionConflicts(mission.id, droneId).then((conflicts) => {
+						if (listLaunch === state && state.confirming && state.droneId === droneId && conflicts.length) {
+							state.conflicts = conflicts;
+							renderList();
+						}
+					});
 				}, blockReason !== null);
 				start.title = blockReason ?? '';
 				actions.append(select, start, smallButton('Vazgeç', 'ghost', () => {
@@ -537,11 +602,11 @@ window.OtonomMissions = (() => {
 			return row;
 		}
 
-		async function launchFromList(mission, state) {
+		async function launchFromList(mission, state, altOffsetM = 0) {
 			state.busy = true;
 			renderList();
 			try {
-				await startLaunch(mission.id, state.droneId);
+				await startLaunch(mission.id, state.droneId, altOffsetM);
 				if (listLaunch === state) {
 					listLaunch = null;
 				}
@@ -586,8 +651,8 @@ window.OtonomMissions = (() => {
 		// --- Launch ------------------------------------------------------------------------------
 
 		/** POST /api/missions/{id}/launch; resolves with the MissionLaunchDto, rejects with the 409's problem. */
-		async function startLaunch(missionId, droneId) {
-			const launch = await postJson(`/api/missions/${missionId}/launch`, { droneId });
+		async function startLaunch(missionId, droneId, altOffsetM = 0) {
+			const launch = await postJson(`/api/missions/${missionId}/launch`, withOffset({ droneId }, altOffsetM));
 			handleLaunch(launch);
 			return launch;
 		}
@@ -1288,6 +1353,15 @@ window.OtonomMissions = (() => {
 				confirmYesEl.title = editor.busy ? 'İşlem sürüyor' : '';
 				confirmNoEl.textContent = Ui.upper(editor.confirm.noLabel ?? 'Vazgeç');
 			}
+			const conflicts = editor.confirm?.conflicts ?? [];
+			confirmWarningsEl.replaceChildren(...conflictLines(conflicts));
+			confirmWarningsEl.hidden = conflicts.length === 0;
+			const raise = Conflict().raiseLabel(conflicts);
+			confirmRaiseEl.hidden = raise === null;
+			confirmRaiseEl.textContent = raise === null ? '' : Ui.upper(raise);
+			confirmRaiseEl.disabled = editor.busy;
+			confirmRaiseEl.title = editor.busy ? 'İşlem sürüyor' : 'Görevin bütün noktaları bu gönderimde yükseltilir; '
+				+ 'kayıtlı görev değişmez';
 			errorEl.hidden = !editor.error;
 			errorEl.textContent = editor.error ?? '';
 			infoEl.hidden = !editor.info;
@@ -1517,14 +1591,32 @@ window.OtonomMissions = (() => {
 			const label = hooks.droneLabel(droneId);
 			askConfirm(`"${editor.name}" görevi ${label}'ye atansın mı? ${label} görevi ilk noktadan başlayarak AUTO `
 				+ 'modda uçacak.', 'Ata', () => assign(droneId));
+			checkConflicts(droneId, (offset) => assign(droneId, offset));
 		}
 
-		function assign(droneId) {
+		/**
+		 * The check before a command for the open confirmation: its warnings and its raise button appear when the
+		 * core finds conflicts (never blocking), for as long as that confirmation stays open.
+		 */
+		function checkConflicts(droneId, onRaise) {
+			const confirm = editor.confirm;
+			missionConflicts(editor.id, droneId).then((conflicts) => {
+				if (editor?.confirm !== confirm || conflicts.length === 0) {
+					return;
+				}
+				confirm.conflicts = conflicts;
+				confirm.onRaise = () => onRaise(Conflict().raiseM(conflicts));
+				renderPanel();
+			});
+		}
+
+		/** @param altOffsetM every waypoint this much higher in this upload only (the "+30 m" of the check) */
+		function assign(droneId, altOffsetM = 0) {
 			editor.confirm = null;
 			const id = editor.id;
 			run(async () => {
 				try {
-					const command = await postJson(`/api/missions/${id}/assign`, { droneId });
+					const command = await postJson(`/api/missions/${id}/assign`, withOffset({ droneId }, altOffsetM));
 					hooks.onCommand(command);
 					editor.info = `${hooks.droneLabel(droneId)}'ye gönderildi`;
 					load();
@@ -1556,14 +1648,15 @@ window.OtonomMissions = (() => {
 			}
 			const mission = { name: editor.name, waypoints: editor.waypoints };
 			askConfirm(launchQuestion(mission, droneId), 'Başlat', () => launchFromEditor(droneId));
+			checkConflicts(droneId, (offset) => launchFromEditor(droneId, offset));
 		}
 
-		function launchFromEditor(droneId) {
+		function launchFromEditor(droneId, altOffsetM = 0) {
 			editor.confirm = null;
 			const id = editor.id;
 			run(async () => {
 				try {
-					await startLaunch(id, droneId);
+					await startLaunch(id, droneId, altOffsetM);
 					editor.info = `${hooks.droneLabel(droneId)} için başlatma gönderildi`;
 				} catch (error) {
 					if (error.problem?.legs) {

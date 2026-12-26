@@ -9,8 +9,12 @@
  * (src/test/resources/js/conflict-logic.test.js, run by ConflictLogicJsTest). Exposed as window.OtonomConflict
  * (globalThis.OtonomConflict outside a browser).
  *
- * It only warns; nothing is sent to a drone. The closest approach is a straight-line estimate: its texts say
- * "Tahmini".
+ * It only warns; nothing is sent to a drone. The closest approach is predicted (in straight lines, along an arc
+ * while a drone turns): its texts say "Tahmini".
+ *
+ * Also the check before a command (section 3.7): the warning lines and the "+30 m irtifayla gönder" choice of the
+ * GOTO, mission and operation confirmations, from the core's CommandConflictDto list (droneId, peerDroneId, kind,
+ * distanceM, verticalM, raiseM, raisedClear, message). It never blocks a command.
  */
 (function (root) {
 	const TYPE = 'COLLISION_RISK';
@@ -152,6 +156,49 @@
 			&& nowMs - Date.parse(alarm.clearedAt) <= LATCH_RELOAD_WINDOW_MS;
 	}
 
+	// --- Check before a command (CommandConflictDto) ------------------------------------------
+
+	/** The warning lines of a confirmation, one per conflict; none when there are none. */
+	function commandWarnings(conflicts, label) {
+		return (conflicts ?? []).map((conflict) => (label
+			? `Çakışma uyarısı (${label(conflict.droneId)}): ${conflict.message}`
+			: `Çakışma uyarısı: ${conflict.message}`));
+	}
+
+	/** How much higher the confirmation offers to send (the core's command-check-raise-m), or null without conflicts. */
+	function raiseM(conflicts) {
+		return conflicts?.length ? conflicts[0].raiseM : null;
+	}
+
+	/** The label of the raise button: "+30 m irtifayla gönder" (upper-cased by the page). */
+	function raiseLabel(conflicts) {
+		const metres = raiseM(conflicts);
+		return metres == null ? null : `+${Math.round(metres)} m irtifayla gönder`;
+	}
+
+	/** Said under the warnings when the raise does not clear every one: which drones stay in the band. */
+	function raiseNote(conflicts, label) {
+		const left = [...new Set((conflicts ?? []).filter((c) => !c.raisedClear).map((c) => c.peerDroneId))];
+		if (left.length === 0) {
+			return null;
+		}
+		return `+${Math.round(raiseM(conflicts))} m ile de ${left.map(label).join(', ')} aynı irtifa bandında kalır`;
+	}
+
+	/** The altOffsetsM of an operation start: every warned drone raised. */
+	function raiseOffsets(conflicts) {
+		const offsets = {};
+		(conflicts ?? []).forEach((conflict) => {
+			offsets[conflict.droneId] = conflict.raiseM;
+		});
+		return offsets;
+	}
+
+	/** A GOTO's params raised, at most maxAlt. */
+	function raisedGoto(params, conflicts, maxAlt) {
+		return { ...params, alt: Math.min(maxAlt, params.alt + raiseM(conflicts)) };
+	}
+
 	root.OtonomConflict = {
 		TYPE,
 		TYPE_LABEL,
@@ -170,5 +217,11 @@
 		byAlarm,
 		latchesOnClear,
 		latchesOnLoad,
+		commandWarnings,
+		raiseM,
+		raiseLabel,
+		raiseNote,
+		raiseOffsets,
+		raisedGoto,
 	};
 })(typeof window !== 'undefined' ? window : globalThis);

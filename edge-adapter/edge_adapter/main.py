@@ -15,7 +15,7 @@ What it does, in a single loop (no threads):
      no snapshots for the requested time.
   7. Once per aircraft: sets TERRAIN_ENABLE / TERRAIN_FOLLOW (1, or 0 with
      ADAPTER_ONBOARD_TERRAIN=false), RTL_AUTOLAND=3 (go-around only), the staggered RTL altitude
-     (ALT_HOLD_RTL = ADAPTER_RTL_ALT_BASE_M + ADAPTER_RTL_ALT_STEP_M x (droneId - 1)) and the battery failsafe, and logs
+     (RTL_ALTITUDE, or ALT_HOLD_RTL before ArduPlane 4.5, = ADAPTER_RTL_ALT_BASE_M + ADAPTER_RTL_ALT_STEP_M x (droneId - 1)) and the battery failsafe, and logs
      when its terrain data is missing or still loading (terrain_watch.py).
   8. On every (re)connect of an aircraft and after every FAULT_* command: reads the SITL
      fault parameters and publishes them as the snapshot's simFaults.
@@ -86,7 +86,7 @@ def run():
     # When an aircraft is first heard: setup_terrain sets TERRAIN_ENABLE / TERRAIN_FOLLOW (1 with
     # onboard terrain, else 0); setup_rtl_autoland sets RTL_AUTOLAND=3 (go-around only: passes the
     # DO_LAND_START arming check without changing RTL) so the landing mission LAND
-    # leaves behind does not block the next arming; setup_rtl_altitude staggers ALT_HOLD_RTL by drone id, so
+    # leaves behind does not block the next arming; setup_rtl_altitude staggers the RTL altitude by drone id, so
     # a fleet sent home together does not circle at one altitude; setup_battery makes its battery failsafe
     # return home (BATT_FS_*_ACT, BATT_*_VOLT, BATT_*_MAH); setup_sim_battery_check warns when SIM_BATT_CAP_AH or
     # BATT_AMP_PERVLT were left off by a FAULT_BATTERY_DRAIN (kept in the EEPROM across SITL restarts).

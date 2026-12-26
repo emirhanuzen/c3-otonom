@@ -1675,6 +1675,12 @@ body.drawer-open .leaflet-top.leaflet-left {
 	font-size: 12px;
 }
 
+/* The check before a command (carpisma-uyarisi.md 3.7): one line per conflict, under the confirm text. */
+.conflict-warnings {
+	margin-top: 4px;
+	color: var(--warn-text);
+}
+
 .confirm-actions {
 	display: flex;
 	flex-wrap: wrap;

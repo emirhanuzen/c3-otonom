@@ -1,5 +1,8 @@
 package com.otonomc3.core.operation.api;
 
+import com.otonomc3.core.conflict.dto.CommandConflictDto;
+import com.otonomc3.core.conflict.service.CommandConflictChecker;
+import com.otonomc3.core.operation.service.OperationConflictService;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.Mockito.doThrow;
@@ -17,6 +20,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -63,6 +67,12 @@ class OperationControllerTest {
 
 	@MockitoBean
 	private OperationService service;
+
+	@MockitoBean
+	private CommandConflictChecker conflictChecker;
+
+	@MockitoBean
+	private OperationConflictService conflictService;
 
 	@MockitoBean
 	private OperationCommandService commandService;
@@ -242,6 +252,28 @@ class OperationControllerTest {
 				.andExpect(jsonPath("$.title").value("Drone in another operation"))
 				.andExpect(jsonPath("$.detail").value(containsString("IHA-1 (\"Alaca\")")))
 				.andExpect(jsonPath("$.droneIds[0]").value(1));
+	}
+
+	@Test
+	void conflictsBeforeTheStart() throws Exception {
+		when(conflictService.conflicts(3)).thenReturn(List.of(new CommandConflictDto(1, 2, CommandConflictDto.TARGET,
+				90, 0, 30, true, "IHA-2'nin hedefine 90 m, aynı irtifa")));
+
+		mvc.perform(get("/api/operations/3/conflicts"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$[0].droneId").value(1))
+				.andExpect(jsonPath("$[0].message").value("IHA-2'nin hedefine 90 m, aynı irtifa"));
+	}
+
+	@Test
+	void startWithAltitudeOffsetsRaisesThoseDrones() throws Exception {
+		when(commandService.start(3, Map.of(1, 30.0))).thenReturn(new OperationChangeDto(
+				operation(OperationStatus.ACTIVE), List.of()));
+
+		mvc.perform(post("/api/operations/3/start").contentType(MediaType.APPLICATION_JSON)
+						.content("{\"altOffsetsM\":{\"1\":30}}"))
+				.andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.operation.status").value("ACTIVE"));
 	}
 
 	@Test

@@ -47,10 +47,24 @@ class CommandDetailTranslatorTest {
 		// Staggered RTL altitudes: drone 3 goes back to 160 m.
 		assertThat(CommandDetailTranslator.translate("low RTL altitude off: ALT_HOLD_RTL=16000"))
 				.startsWith("Eve dönüş irtifası 160 m'ye döndürüldü (");
+		// ArduPlane 4.5 and later: RTL_ALTITUDE, in metres.
+		assertThat(CommandDetailTranslator.translate("low RTL altitude off: RTL_ALTITUDE=160"))
+				.startsWith("Eve dönüş irtifası 160 m'ye döndürüldü (");
 		assertThat(CommandDetailTranslator.translate("battery capacity unlimited: SIM_BATT_CAP_AH=0"))
 				.startsWith("Simülasyon batarya kapasitesi sınırsıza döndürüldü (");
 		assertThat(CommandDetailTranslator.translate("telemetry of drone 2 is published again"))
 				.startsWith("İHA 2 telemetrisi yeniden yayınlanıyor (");
+	}
+
+	@Test
+	void translatesTheLowRtlAltitudeUnderEitherParameterName() {
+		assertThat(CommandDetailTranslator.translate("ALT_HOLD_RTL=2000, MAV_CMD_NAV_RETURN_TO_LAUNCH accepted"))
+				.startsWith("RTL irtifası düşürüldü, eve dönülüyor (");
+		assertThat(CommandDetailTranslator.translate("RTL_ALTITUDE=20, MAV_CMD_NAV_RETURN_TO_LAUNCH accepted"))
+				.startsWith("RTL irtifası düşürüldü, eve dönülüyor (");
+		assertThat(CommandDetailTranslator.translate(
+				"RTL altitude parameter not found (no answer for RTL_ALTITUDE or ALT_HOLD_RTL)"))
+				.startsWith("Eve dönüş irtifası parametresi bulunamadı");
 	}
 
 	@Test

@@ -3,10 +3,11 @@ package com.otonomc3.core.conflict.service;
 import java.util.OptionalDouble;
 
 /**
- * The geometry of the collision warning (docs/design/carpisma-uyarisi.md, sections 3.2 and 3.3): two drones
- * moving in straight lines at constant velocities, compared in a local flat plane at their mid latitude
- * (equirectangular: x east, y north, z up). Below 10 km the error against the geodesic is under 0.1 %.
- * Pure computation, no Spring.
+ * The geometry of the collision warning (docs/design/carpisma-uyarisi.md, sections 3.2, 3.3 and 3.6): two drones
+ * moving at constant speeds, compared in a local flat plane at their mid latitude (equirectangular: x east,
+ * y north, z up). Below 10 km the error against the geodesic is under 0.1 %. In straight lines the closest approach
+ * and the loss of separation are solved exactly; when a drone is turning (a {@link Track} with a turn rate) its arc is
+ * sampled every {@link #SAMPLE_STEP_S} instead ({@link #path}). Pure computation, no Spring.
  */
 public final class ConflictGeometry {
 
@@ -15,6 +16,8 @@ public final class ConflictGeometry {
 	private static final double MIN_RELATIVE_SPEED_SQ = 1e-6;
 	/** A relative vertical speed below this (m/s) counts as none. */
 	private static final double MIN_RELATIVE_VERTICAL_SPEED = 1e-3;
+	/** The time step of a sampled path (s): at 44 m/s closing speed 11 m, well inside the 50 m critical radius. */
+	public static final double SAMPLE_STEP_S = 0.25;
 
 	private ConflictGeometry() {
 	}
@@ -29,17 +32,57 @@ public final class ConflictGeometry {
 	 * @param ve            ground velocity towards east, m/s
 	 * @param vUp           vertical velocity, m/s, positive when climbing
 	 * @param velocityKnown false: no velocity was known, the drone only has a position (vn, ve, vUp are 0)
+	 * @param turnRateRadS  the turn rate it is predicted with, rad/s, positive to the right; 0 flies straight on
+	 * @param turnLeftRad   how much more it turns (the turn limit, less what it has turned since); then straight on
 	 */
 	public record Track(double lat, double lon, double altMsl, double vn, double ve, double vUp,
-			boolean velocityKnown) {
+			boolean velocityKnown, double turnRateRadS, double turnLeftRad) {
 
-		/** Where the drone is after this many seconds at its velocity. */
+		/** A drone flying straight on. */
+		public Track(double lat, double lon, double altMsl, double vn, double ve, double vUp, boolean velocityKnown) {
+			this(lat, lon, altMsl, vn, ve, vUp, velocityKnown, 0, 0);
+		}
+
+		/** The same drone turning at this rate (rad/s, positive to the right) for at most limitRad. */
+		public Track turning(double rateRadS, double limitRad) {
+			return new Track(lat, lon, altMsl, vn, ve, vUp, velocityKnown, rateRadS, limitRad);
+		}
+
+		/** True while the drone is predicted along an arc. */
+		public boolean isTurning() {
+			return turnRateRadS != 0 && turnLeftRad > 0 && horizontalSpeed() > 0;
+		}
+
+		/**
+		 * Where the drone is after this many seconds: along its arc (constant speed, the course changing at the
+		 * turn rate) until the turn limit is used up, then straight on; in a straight line when it does not turn.
+		 */
 		public Track after(double seconds) {
-			double north = vn * seconds;
-			double east = ve * seconds;
+			double north = 0;
+			double east = 0;
+			double newVn = vn;
+			double newVe = ve;
+			double left = turnLeftRad;
+			double straight = seconds;
+			if (isTurning() && seconds > 0) {
+				double turnTime = Math.min(seconds, turnLeftRad / Math.abs(turnRateRadS));
+				double speed = horizontalSpeed();
+				double from = Math.atan2(ve, vn);
+				double to = from + turnRateRadS * turnTime;
+				north = speed / turnRateRadS * (Math.sin(to) - Math.sin(from));
+				east = speed / turnRateRadS * (Math.cos(from) - Math.cos(to));
+				newVn = speed * Math.cos(to);
+				newVe = speed * Math.sin(to);
+				left = turnLeftRad - Math.abs(turnRateRadS) * turnTime;
+				straight = seconds - turnTime;
+			}
+			north += newVn * straight;
+			east += newVe * straight;
 			double newLat = lat + Math.toDegrees(north / EARTH_RADIUS_M);
 			double newLon = lon + Math.toDegrees(east / (EARTH_RADIUS_M * Math.cos(Math.toRadians(lat))));
-			return new Track(newLat, newLon, altMsl + vUp * seconds, vn, ve, vUp, velocityKnown);
+			boolean stillTurning = left > 1e-9;
+			return new Track(newLat, newLon, altMsl + vUp * seconds, newVn, newVe, vUp, velocityKnown,
+					stillTurning ? turnRateRadS : 0, stillTurning ? left : 0);
 		}
 
 		public double horizontalSpeed() {
@@ -135,6 +178,49 @@ public final class ConflictGeometry {
 			to = Math.min(to, Math.max(t1, t2));
 		}
 		return from < to ? OptionalDouble.of(from) : OptionalDouble.empty();
+	}
+
+	/**
+	 * The pair sampled along its tracks (arcs included) at t = 0, {@link #SAMPLE_STEP_S}, ..., horizon: b relative
+	 * to a, horizontal distance and signed vertical distance (b - a) at each t.
+	 */
+	public record Path(double[] times, double[] horizontalM, double[] verticalM) {
+	}
+
+	public static Path path(Track a, Track b, double horizonS) {
+		int steps = (int) Math.ceil(horizonS / SAMPLE_STEP_S - 1e-9);
+		double[] times = new double[steps + 1];
+		double[] horizontal = new double[steps + 1];
+		double[] vertical = new double[steps + 1];
+		for (int i = 0; i <= steps; i++) {
+			double t = Math.min(i * SAMPLE_STEP_S, horizonS);
+			Relative r = relative(a.after(t), b.after(t));
+			times[i] = t;
+			horizontal[i] = r.horizontalDistance();
+			vertical[i] = r.z();
+		}
+		return new Path(times, horizontal, vertical);
+	}
+
+	/** The sampled closest approach: the first sample with the smallest horizontal distance (t 0: not approaching). */
+	public static ClosestApproach closestApproach(Path path) {
+		int best = 0;
+		for (int i = 1; i < path.times().length; i++) {
+			if (path.horizontalM()[i] < path.horizontalM()[best] - 1e-9) {
+				best = i;
+			}
+		}
+		return new ClosestApproach(path.times()[best], path.horizontalM()[best], Math.abs(path.verticalM()[best]));
+	}
+
+	/** The first sample inside the cylinder (both distances below their limits), or empty. */
+	public static OptionalDouble lossOfSeparation(Path path, double radiusM, double halfHeightM) {
+		for (int i = 0; i < path.times().length; i++) {
+			if (path.horizontalM()[i] < radiusM && Math.abs(path.verticalM()[i]) < halfHeightM) {
+				return OptionalDouble.of(path.times()[i]);
+			}
+		}
+		return OptionalDouble.empty();
 	}
 
 	private static double clamp(double value, double min, double max) {

@@ -54,7 +54,8 @@ class Config:
     battery_low_volt: float = 10.5
     battery_critical_volt: float = 10.0
 
-    # Staggered RTL altitudes (metres above home): every aircraft gets ALT_HOLD_RTL = base + step x (droneId - 1),
+    # Staggered RTL altitudes (metres above home): every aircraft gets the RTL altitude
+    # (RTL_ALTITUDE, or ALT_HOLD_RTL before ArduPlane 4.5) = base + step x (droneId - 1),
     # so a fleet sent home together (an operation aborted or completed) does not circle its homes, 30 m apart in
     # SITL, at one altitude. The base must stay above the low RTL altitude of FAULT_LOW_ALTITUDE (20 m).
     rtl_altitude_base_m: float = 100.0
@@ -95,7 +96,7 @@ def _battery_voltages(low, critical):
     return low, critical
 
 
-# FAULT_LOW_ALTITUDE's RTL altitude (command_executor.LOW_RTL_ALTITUDE_CM, metres): a staggered base at or below
+# FAULT_LOW_ALTITUDE's RTL altitude (command_executor.LOW_RTL_ALTITUDE_M, metres): a staggered base at or below
 # it would read as that fault (simFaults.lowRtlAltitude).
 LOW_RTL_ALTITUDE_M = 20
 

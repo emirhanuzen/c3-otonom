@@ -191,8 +191,16 @@ public class MissionService {
 	 * @see CommandService#issue for the drone checks (online, airborne)
 	 */
 	public CommandDto assign(long id, int droneId) {
+		return assign(id, droneId, 0);
+	}
+
+	/**
+	 * As {@link #assign(long, int)}, with every waypoint altOffsetM higher in this upload only (at most
+	 * CommandValidator.GOTO_MAX_ALT); the stored mission does not change, nor does a later RESUME_MISSION upload.
+	 */
+	public CommandDto assign(long id, int droneId, double altOffsetM) {
 		MissionEntity entity = entity(id);
-		List<MissionWaypointDto> waypoints = codec.read(entity.getWaypoints());
+		List<MissionWaypointDto> waypoints = raised(codec.read(entity.getWaypoints()), altOffsetM);
 		DroneLiveState drone = drone(droneId);
 		MissionValidationDto validation = checker.validate(waypoints, entity.isLoop(), drone);
 		if (!validation.ok()) {
@@ -217,11 +225,16 @@ public class MissionService {
 	 * @throws MissionBlockedException  when the current version does not pass the check against the zones
 	 */
 	public CommandDto reload(long id, int droneId) {
+		return reload(id, droneId, 0);
+	}
+
+	/** As {@link #reload(long, int)}, with every waypoint altOffsetM higher in this upload only. */
+	public CommandDto reload(long id, int droneId, double altOffsetM) {
 		MissionEntity entity = entity(id);
 		DroneMissionEntity assignment = droneMissions.find(droneId)
 				.filter(a -> a.getMissionId() == id)
 				.orElseThrow(() -> new InvalidMissionException("Görev bu İHA'ya atanmamış"));
-		List<MissionWaypointDto> waypoints = codec.read(entity.getWaypoints());
+		List<MissionWaypointDto> waypoints = raised(codec.read(entity.getWaypoints()), altOffsetM);
 		MissionValidationDto validation = checker.validate(waypoints, entity.isLoop(), null);
 		if (!validation.ok()) {
 			throw new MissionBlockedException(validation);
@@ -235,6 +248,17 @@ public class MissionService {
 			broadcast();
 		}
 		return command;
+	}
+
+	/** The waypoints altOffsetM higher, at most CommandValidator.GOTO_MAX_ALT; the same list for 0. */
+	public static List<MissionWaypointDto> raised(List<MissionWaypointDto> waypoints, double altOffsetM) {
+		if (altOffsetM == 0) {
+			return waypoints;
+		}
+		return waypoints.stream()
+				.map(waypoint -> new MissionWaypointDto(waypoint.lat(), waypoint.lon(), waypoint.alt() == null ? null
+						: Math.min(CommandValidator.GOTO_MAX_ALT, waypoint.alt() + altOffsetM)))
+				.toList();
 	}
 
 	public List<MissionAssignmentDto> assignments() {

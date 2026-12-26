@@ -4,6 +4,7 @@ import java.net.URI;
 import java.util.List;
 
 import com.otonomc3.core.command.dto.CommandDto;
+import com.otonomc3.core.conflict.service.CommandConflictChecker;
 import com.otonomc3.core.mission.dto.MissionAssignRequestDto;
 import com.otonomc3.core.mission.dto.MissionAssignmentDto;
 import com.otonomc3.core.config.MissionProperties;
@@ -49,11 +50,14 @@ public class MissionController {
 	private final MissionService service;
 	private final MissionProperties properties;
 	private final MissionLaunchService launchService;
+	private final CommandConflictChecker conflictChecker;
 
-	public MissionController(MissionService service, MissionLaunchService launchService, MissionProperties properties) {
+	public MissionController(MissionService service, MissionLaunchService launchService, MissionProperties properties,
+			CommandConflictChecker conflictChecker) {
 		this.service = service;
 		this.launchService = launchService;
 		this.properties = properties;
+		this.conflictChecker = conflictChecker;
 	}
 
 	@Operation(summary = "Görevler", description = "Kayıtlı görevler, kimliğe göre sıralı.")
@@ -155,7 +159,12 @@ public class MissionController {
 	public MissionValidationDto validate(@PathVariable long id,
 			@Parameter(description = "Verilirse İHA'nın konumundan ilk noktaya giden bacak da denetlenir", example = "1")
 			@RequestParam(required = false) Integer droneId) {
-		return service.validate(id, droneId);
+		MissionValidationDto validation = service.validate(id, droneId);
+		if (droneId == null) {
+			return validation;
+		}
+		MissionDto mission = service.find(id);
+		return validation.withConflicts(conflictChecker.checkMission(droneId, mission.waypoints(), mission.loop()));
 	}
 
 	@Operation(summary = "Kaydedilmemiş görevi doğrula", description = "Kayıtlı görevin doğrulaması gibi; ad gerekmez.")
@@ -166,7 +175,9 @@ public class MissionController {
 	@PostMapping("/api/missions/validate")
 	public MissionValidationDto validateDraft(@RequestBody MissionRequestDto draft,
 			@RequestParam(required = false) Integer droneId) {
-		return service.validateDraft(draft, droneId);
+		MissionValidationDto validation = service.validateDraft(draft, droneId);
+		return droneId == null ? validation : validation.withConflicts(
+				conflictChecker.checkMission(droneId, draft.waypoints(), Boolean.TRUE.equals(draft.loop())));
 	}
 
 	@Operation(summary = "Kayıtlı görevi otomatik düzelt",
@@ -225,7 +236,8 @@ public class MissionController {
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/missions/{id}/assign")
 	public ResponseEntity<CommandDto> assign(@PathVariable long id, @Valid @RequestBody MissionAssignRequestDto request) {
-		CommandDto command = service.assign(id, request.droneId());
+		CommandDto command = request.offsetM() == 0 ? service.assign(id, request.droneId())
+				: service.assign(id, request.droneId(), request.offsetM());
 		return ResponseEntity.accepted().location(URI.create("/api/commands/" + command.id())).body(command);
 	}
 
@@ -244,7 +256,8 @@ public class MissionController {
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/missions/{id}/reload")
 	public ResponseEntity<CommandDto> reload(@PathVariable long id, @Valid @RequestBody MissionAssignRequestDto request) {
-		CommandDto command = service.reload(id, request.droneId());
+		CommandDto command = request.offsetM() == 0 ? service.reload(id, request.droneId())
+				: service.reload(id, request.droneId(), request.offsetM());
 		return ResponseEntity.accepted().location(URI.create("/api/commands/" + command.id())).body(command);
 	}
 
@@ -264,7 +277,8 @@ public class MissionController {
 	@PostMapping("/api/missions/{id}/launch")
 	public ResponseEntity<MissionLaunchDto> launch(@PathVariable long id,
 			@Valid @RequestBody MissionLaunchRequestDto request) {
-		return ResponseEntity.accepted().body(launchService.launch(id, request.droneId()));
+		return ResponseEntity.accepted().body(request.offsetM() == 0 ? launchService.launch(id, request.droneId())
+				: launchService.launch(id, request.droneId(), request.offsetM()));
 	}
 
 }

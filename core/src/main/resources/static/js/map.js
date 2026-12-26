@@ -291,6 +291,8 @@
 
 	const Commands = window.OtonomCommands;
 	const GOTO_DEFAULT_ALT_M = 100;
+	/** GOTO altitude limit of the core (CommandValidator.GOTO_MAX_ALT): a raised GOTO stops there. */
+	const GOTO_MAX_ALT_M = 500;
 	const TOAST_ACCEPTED_MS = 5000;
 	const TOAST_FAILED_MS = 10000;
 	/** DESIGN.md 5; an operation change with a refused drone stays as long as a refused command. */
@@ -329,6 +331,9 @@
 	let confirmEl;
 	let confirmTextEl;
 	let confirmYesEl;
+	/** The check before a command: warning lines and "+30 m irtifayla gönder" (carpisma-uyarisi.md 3.7). */
+	let confirmWarningsEl;
+	let confirmRaiseEl;
 
 	// --- Page layout (layout.js): drawers, layers, selected drone card ----------------------
 
@@ -540,8 +545,10 @@
 				<div class="command-hint" hidden>Hedef için haritaya tıklayın · Esc: iptal</div>
 				<div class="command-confirm" hidden>
 					<div class="text"></div>
+					<div class="conflict-warnings" hidden></div>
 					<div class="confirm-actions">
 						<button type="button" class="confirm-yes primary">GÖNDER</button>
+						<button type="button" class="confirm-raise" hidden></button>
 						<button type="button" class="confirm-no ghost">VAZGEÇ</button>
 					</div>
 				</div>
@@ -1403,6 +1410,9 @@
 		confirmEl = container.querySelector('.command-confirm');
 		confirmTextEl = confirmEl.querySelector('.text');
 		confirmYesEl = confirmEl.querySelector('.confirm-yes');
+		confirmWarningsEl = confirmEl.querySelector('.conflict-warnings');
+		confirmRaiseEl = confirmEl.querySelector('.confirm-raise');
+		confirmRaiseEl.addEventListener('click', () => confirmPendingCommand(true));
 		commandButtons.forEach((button) => {
 			button.addEventListener('click', () => onCommandButton(button.dataset.command));
 		});
@@ -1488,6 +1498,9 @@
 		confirmYesEl.disabled = !(pendingCommand && isOnline(pendingCommand.droneId)) || pendingBlocked || routeNotReady;
 		confirmYesEl.title = confirmYesEl.disabled
 			? (routeNotReady ? 'Rota hazır değil' : 'Komut şu an gönderilemez') : '';
+		confirmRaiseEl.disabled = confirmYesEl.disabled;
+		confirmRaiseEl.title = confirmYesEl.disabled ? confirmYesEl.title
+			: 'Hedef irtifası bu kadar yükseltilerek gönderilir';
 		// A drone that drops offline, or whose state no longer allows the command (it
 		// landed during a GOTO, took off during a TAKEOFF), cannot take it.
 		if ((pickingTarget && !online) || pendingBlocked) {
@@ -1605,6 +1618,8 @@
 		command.route = route;
 		command.previewLayer = drawRoute(droneId, route.waypoints, true);
 		confirmTextEl.textContent = routeSummary(route);
+		command.conflicts = route.conflicts ?? [];
+		showConflicts(command.conflicts);
 		updateCommandControls();
 		confirmYesEl.focus();
 	}
@@ -1646,8 +1661,28 @@
 		}
 	});
 
+	/**
+	 * The warnings of the check before a command under the confirm text, and the raise button beside the action's;
+	 * nothing without conflicts. They never block: the action's button stays as it is.
+	 */
+	function showConflicts(conflicts) {
+		const Conflict = window.OtonomConflict;
+		const lines = Conflict.commandWarnings(conflicts);
+		const note = Conflict.raiseNote(conflicts, label);
+		confirmWarningsEl.replaceChildren(...[...lines, ...(note ? [note] : [])].map((line) => {
+			const div = document.createElement('div');
+			div.textContent = line;
+			return div;
+		}));
+		confirmWarningsEl.hidden = lines.length === 0;
+		const raise = Conflict.raiseLabel(conflicts);
+		confirmRaiseEl.hidden = raise === null;
+		confirmRaiseEl.textContent = raise === null ? '' : Ui.upper(raise);
+	}
+
 	function askConfirm(command, text, yesLabel = 'Gönder') {
 		pendingCommand = command;
+		showConflicts([]);
 		confirmTextEl.textContent = text;
 		confirmYesEl.textContent = Ui.upper(yesLabel);
 		confirmEl.hidden = false;
@@ -1655,7 +1690,8 @@
 		confirmYesEl.focus();
 	}
 
-	function confirmPendingCommand() {
+	/** @param raised true: the "+30 m irtifayla gönder" of the check before a command (a GOTO only) */
+	function confirmPendingCommand(raised = false) {
 		const command = pendingCommand;
 		if (!command || !isOnline(command.droneId) || blockReason(command.droneId, command.type) !== null) {
 			return;
@@ -1664,7 +1700,9 @@
 		confirmEl.hidden = true;
 		command.previewLayer?.remove();
 		updateCommandControls();
-		sendCommand(command.droneId, command.type, command.params, command.marker);
+		const params = raised && command.conflicts?.length
+			? window.OtonomConflict.raisedGoto(command.params, command.conflicts, GOTO_MAX_ALT_M) : command.params;
+		sendCommand(command.droneId, command.type, params, command.marker);
 	}
 
 	function cancelPendingCommand() {

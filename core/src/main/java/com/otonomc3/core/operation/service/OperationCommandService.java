@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -101,8 +102,16 @@ public class OperationCommandService {
 	}
 
 	public synchronized OperationChangeDto start(long id) {
+		return start(id, Map.of());
+	}
+
+	/**
+	 * As {@link #start(long)}, each drone's mission altOffsetsM.get(droneId) higher in this launch only (the "+30 m" of
+	 * the check before a command).
+	 */
+	public synchronized OperationChangeDto start(long id, Map<Integer, Double> altOffsetsM) {
 		OperationDto operation = operationService.transition(id, OperationAction.START);
-		return forEachDrone(operation, this::launch);
+		return forEachDrone(operation, drone -> launch(drone, altOffsetsM.getOrDefault(drone.droneId(), 0.0)));
 	}
 
 	public synchronized OperationChangeDto pause(long id) {
@@ -162,11 +171,16 @@ public class OperationCommandService {
 	// --- One drone -----------------------------------------------------------------------
 
 	private OperationDroneResultDto launch(OperationDroneDto drone) {
+		return launch(drone, 0);
+	}
+
+	private OperationDroneResultDto launch(OperationDroneDto drone, double altOffsetM) {
 		int droneId = drone.droneId();
 		if (drone.missionId() == null) {
 			return OperationDroneResultDto.skipped(droneId, NO_MISSION);
 		}
-		MissionLaunchDto launch = launchService.launch(drone.missionId(), droneId);
+		MissionLaunchDto launch = altOffsetM == 0 ? launchService.launch(drone.missionId(), droneId)
+				: launchService.launch(drone.missionId(), droneId, altOffsetM);
 		CommandType command = launch.takeoffAlt() != null ? CommandType.TAKEOFF : CommandType.MISSION_UPLOAD;
 		return launch.status() == MissionLaunchStatus.FAILED
 				? OperationDroneResultDto.rejected(droneId, command, launch.reason())

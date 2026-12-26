@@ -81,7 +81,7 @@ public enum CommandType {
 	/** BATT_AMP_PERVLT back to SITL's 17; the battery is not refilled. */
 	FAULT_BATTERY_DRAIN_OFF(true),
 
-	/** ALT_HOLD_RTL back to the drone's staggered RTL altitude (100 m + 30 m x (droneId - 1) by default), without an RTL. */
+	/** The RTL altitude (RTL_ALTITUDE, or ALT_HOLD_RTL before ArduPlane 4.5) back to the drone's staggered one (100 m + 30 m x (droneId - 1) by default), without an RTL. */
 	FAULT_LOW_ALTITUDE_OFF(true),
 
 	/** Ends a FAULT_LINK_DROP early; also taken while the drone's link is not ONLINE (the drop makes it so). */

@@ -91,8 +91,7 @@ class CollisionRiskRuleTest {
 	}
 
 	static ConflictProperties defaults() {
-		return new ConflictProperties(true, Duration.ofSeconds(30), 150, 20, 50, 15, Duration.ofSeconds(15), 1.25, 2,
-				Duration.ofSeconds(5));
+		return ConflictProperties.defaults();
 	}
 
 	@Test
@@ -170,26 +169,55 @@ class CollisionRiskRuleTest {
 	}
 
 	@Test
-	void criticalWaitsFiveSecondsBeforeFallingToWarningAndWarningFiveMoreToClear() {
+	void criticalStaysCriticalForTheCriticalHoldThenWarningFiveSecondsMoreToClear() {
 		evaluateAt(0, fly(1, 0, 0, 0), fly(2, 30, 0, 0)); // CRITICAL, alarm 1
-		// 100 m: a WARNING, outside even the widened critical cylinder (62.5 m).
-		for (int second = 1; second <= 4; second++) {
+		// 100 m: a WARNING, outside even the widened critical cylinder (62.5 m): CRITICAL for critical-hold (10 s).
+		for (int second = 1; second <= 9; second++) {
 			evaluateAt(second, fly(1, 0, 0, 0), fly(2, 100, 0, 0));
 		}
 		verify(alarmService, never()).updateSeverity(anyLong(), any(), any());
 
-		evaluateAt(5, fly(1, 0, 0, 0), fly(2, 100, 0, 0));
+		evaluateAt(10, fly(1, 0, 0, 0), fly(2, 100, 0, 0));
 		verify(alarmService).updateSeverity(eq(1L), argThat(c -> c.severity() == AlarmSeverity.WARNING),
-				eq(T0.plusSeconds(5)));
+				eq(T0.plusSeconds(10)));
 
-		// 300 m: outside the widened warn cylinder (187.5 m) from second 6; last seen at 5.
-		for (int second = 6; second <= 9; second++) {
+		// 300 m: outside the widened warn cylinder (187.5 m) from second 11; last seen at 10.
+		for (int second = 11; second <= 14; second++) {
 			evaluateAt(second, fly(1, 0, 0, 0), fly(2, 300, 0, 0));
 		}
 		verify(alarmService, never()).clear(anyLong(), any());
 
-		evaluateAt(10, fly(1, 0, 0, 0), fly(2, 300, 0, 0));
-		verify(alarmService).clear(1L, T0.plusSeconds(10));
+		evaluateAt(15, fly(1, 0, 0, 0), fly(2, 300, 0, 0));
+		verify(alarmService).clear(1L, T0.plusSeconds(15));
+	}
+
+	@Test
+	void aCriticalAlarmBackWithinTheHoldIsTheSameAlarmStillCritical() {
+		evaluateAt(0, fly(1, 0, 0, 0), fly(2, 30, 0, 0)); // CRITICAL, alarm 1
+		for (int second = 1; second <= 8; second++) {
+			evaluateAt(second, fly(1, 0, 0, 0), fly(2, 300, 0, 0)); // apart: nothing seen at all
+		}
+		evaluateAt(9, fly(1, 0, 0, 0), fly(2, 30, 0, 0)); // close again
+
+		verify(alarmService, times(1)).raise(anyInt(), any(), any(), any());
+		verify(alarmService, never()).updateSeverity(anyLong(), any(), any());
+		verify(alarmService, never()).clear(anyLong(), any());
+	}
+
+	@Test
+	void theCriticalHoldIsASetting() {
+		ConflictProperties shorter = defaults().withCriticalHold(Duration.ofSeconds(3));
+		CollisionRiskRule shortRule = new CollisionRiskRule(shorter, properties(), new ConflictDetector(shorter),
+				conflicts, clock);
+		engine = new AlarmEngine(liveStateService, geofenceChecker, List.of(), List.of(shortRule), alarmService, clock,
+				properties());
+		evaluateAt(0, fly(1, 0, 0, 0), fly(2, 30, 0, 0));
+		evaluateAt(1, fly(1, 0, 0, 0), fly(2, 100, 0, 0));
+		evaluateAt(2, fly(1, 0, 0, 0), fly(2, 100, 0, 0));
+		verify(alarmService, never()).updateSeverity(anyLong(), any(), any());
+		evaluateAt(3, fly(1, 0, 0, 0), fly(2, 100, 0, 0));
+		verify(alarmService).updateSeverity(eq(1L), argThat(c -> c.severity() == AlarmSeverity.WARNING),
+				eq(T0.plusSeconds(3)));
 	}
 
 	@Test
@@ -215,7 +243,7 @@ class CollisionRiskRuleTest {
 		assertThat(conflict.horizontalM()).isCloseTo(30, within(0.2));
 		assertThat(conflict.stale()).isFalse();
 
-		for (int second = 1; second <= 12; second++) {
+		for (int second = 1; second <= 17; second++) {
 			evaluateAt(second, fly(1, 0, 0, 0), fly(2, 2000, 0, 0));
 		}
 		assertThat(conflicts.current()).isEmpty();
@@ -247,25 +275,26 @@ class CollisionRiskRuleTest {
 		verify(alarmService, never()).updateSeverity(eq(1L), any(), any());
 		assertThat(conflicts.current().get(0).stale()).isTrue();
 
-		// Link back at 21, the pair far apart: 5 s to WARNING, 5 more to clear.
-		for (int second = 21; second <= 25; second++) {
+		// Link back at 21, the pair far apart: the 10 s critical hold to WARNING, 5 more to clear.
+		for (int second = 21; second <= 30; second++) {
 			evaluateAt(second, fly(1, 0, 0, 0), fly(2, 2000, 0, 0));
 		}
 		verify(alarmService, never()).updateSeverity(eq(1L), any(), any());
-		evaluateAt(26, fly(1, 0, 0, 0), fly(2, 2000, 0, 0));
+		evaluateAt(31, fly(1, 0, 0, 0), fly(2, 2000, 0, 0));
 		verify(alarmService).updateSeverity(eq(1L), argThat(c -> c.severity() == AlarmSeverity.WARNING), any());
-		for (int second = 27; second <= 30; second++) {
+		for (int second = 32; second <= 35; second++) {
 			evaluateAt(second, fly(1, 0, 0, 0), fly(2, 2000, 0, 0));
 		}
 		verify(alarmService, never()).clear(eq(1L), any());
-		evaluateAt(31, fly(1, 0, 0, 0), fly(2, 2000, 0, 0));
-		verify(alarmService).clear(1L, T0.plusSeconds(31));
+		evaluateAt(36, fly(1, 0, 0, 0), fly(2, 2000, 0, 0));
+		verify(alarmService).clear(1L, T0.plusSeconds(36));
 	}
 
 	@Test
 	void switchedOffRaisesNothing() {
-		ConflictProperties off = new ConflictProperties(false, Duration.ofSeconds(30), 150, 20, 50, 15,
-				Duration.ofSeconds(15), 1.25, 2, Duration.ofSeconds(5));
+		ConflictProperties on = ConflictProperties.defaults();
+		ConflictProperties off = new ConflictProperties(false, on.lookahead(), 150, 20, 50, 15, on.criticalTime(),
+				1.25, 2, on.clearAfter(), true, 5, 2, 180, 150, 80, 30, Duration.ofSeconds(10));
 		CollisionRiskRule disabled = new CollisionRiskRule(off, properties(), new ConflictDetector(off), conflicts,
 				clock);
 		assertThat(disabled.evaluate(List.of(fly(1, 0, 0, 0), fly(2, 30, 0, 0)))).isEmpty();

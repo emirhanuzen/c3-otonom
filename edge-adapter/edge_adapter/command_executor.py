@@ -116,14 +116,24 @@ MISSION_TYPE_MISSION = mavlink.MAV_MISSION_TYPE_MISSION
 
 # SITL parameters used by the fault commands.
 PARAM_BATTERY_CAPACITY = "SIM_BATT_CAP_AH"   # amp-hours
-PARAM_RTL_ALTITUDE = "ALT_HOLD_RTL"          # centimetres
+# The RTL altitude (above home) has two names: ArduPlane 4.5 renamed ALT_HOLD_RTL (centimetres) to RTL_ALTITUDE
+# (metres) and converts the stored value (Parameters.cpp, "PARAMETER_CONVERSION - Added: Dec-2023"); the SITL
+# built from ~/ardupilot (4.8.0-dev) only has RTL_ALTITUDE. A firmware has one or the other, so the adapter asks
+# for RTL_ALTITUDE first, falls back to ALT_HOLD_RTL when that does not answer, and remembers per aircraft which
+# one answered (until its link is opened again). Altitudes are metres inside the adapter; the factor converts
+# them to the parameter's unit.
+PARAM_RTL_ALTITUDE = "RTL_ALTITUDE"          # metres (ArduPlane 4.5 and later)
+PARAM_RTL_ALTITUDE_OLD = "ALT_HOLD_RTL"      # centimetres (before 4.5)
+RTL_ALTITUDE_PARAMS = ((PARAM_RTL_ALTITUDE, 1), (PARAM_RTL_ALTITUDE_OLD, 100))  # (name, units per metre), in order
+RTL_ALTITUDE_NOT_FOUND = (f"RTL altitude parameter not found (no answer for {PARAM_RTL_ALTITUDE} "
+                          f"or {PARAM_RTL_ALTITUDE_OLD})")
 # ArduPilot 4.6 replaced SIM_GPS_DISABLE (1 = off) with SIM_GPS1_ENABLE (1 = on);
 # a firmware has one or the other, so the adapter asks which one exists.
 PARAM_GPS_ENABLE = "SIM_GPS1_ENABLE"
 PARAM_GPS_DISABLE = "SIM_GPS_DISABLE"
 
-# The landing sequence of ROUTE / MISSION_UPLOAD flies over home at the RTL altitude (ALT_HOLD_RTL,
-# read before each such upload); this when it cannot be read or is negative (-1 = keep the altitude).
+# The landing sequence of ROUTE / MISSION_UPLOAD flies over home at the RTL altitude (RTL_ALTITUDE or
+# ALT_HOLD_RTL, read before each such upload); this when it cannot be read or is negative (-1 = keep the altitude).
 DEFAULT_LANDING_HOME_ALT_M = 100
 
 # FAULT_BATTERY_DRAIN: the battery percentage (SYS_STATUS.battery_remaining) is worked out by the battery
@@ -158,13 +168,13 @@ TERRAIN_FRAMES = frozenset({mavlink.MAV_FRAME_GLOBAL_TERRAIN_ALT, mavlink.MAV_FR
 MISSION_KIND_LANDING = "landing"
 MISSION_KIND_TERRAIN = "terrain"
 MISSION_CLEARED = "{kind} mission cleared"
-LOW_RTL_ALTITUDE_CM = 2000
+LOW_RTL_ALTITUDE_M = 20
 # Staggered RTL altitudes (setup_rtl_altitude, FAULT_LOW_ALTITUDE_OFF, FAULT_RESET): drone n gets
-# ALT_HOLD_RTL = base + step x (n - 1) metres, so a fleet sent home together does not circle at one altitude
+# the RTL altitude base + step x (n - 1) metres, so a fleet sent home together does not circle at one altitude
 # (docs/design/carpisma-uyarisi.md, decision 2). The defaults give drone 1 the former fixed 100 m.
 RTL_ALTITUDE_BASE_M = 100
 RTL_ALTITUDE_STEP_M = 30
-# Fault state (read_sim_faults): SIM_BATT_CAP_AH, BATT_AMP_PERVLT, the GPS switch and ALT_HOLD_RTL are read when
+# Fault state (read_sim_faults): SIM_BATT_CAP_AH, BATT_AMP_PERVLT, the GPS switch and the RTL altitude are read when
 # an aircraft answers on a newly opened link (also after a SITL restart) and after every FAULT_* command, and
 # published as the telemetry's simFaults (sim_faults_from_params). A fault stays until FAULT_RESET.
 SIM_FAULT_READ = "Sim fault read"
@@ -218,11 +228,12 @@ class CommandExecutor:
         self._running = {}                 # drone_id -> _Run
         self._results = []                 # finished, not yet taken by the main loop
         self._gps_param = {}               # drone_id -> PARAM_GPS_ENABLE or PARAM_GPS_DISABLE
+        self._rtl_param = {}               # drone_id -> (name, units per metre) of RTL_ALTITUDE_PARAMS that answered
         self._link_drop_until = {}         # drone_id -> monotonic time the telemetry drop ends
         self._prearm = defaultdict(lambda: deque(maxlen=PREARM_MEMORY))  # drone_id -> (monotonic, text)
         # Adapter tasks run once on every aircraft when it is first heard, in this order:
         # setup_terrain: TERRAIN_ENABLE and TERRAIN_FOLLOW (1 with onboard_terrain, else 0);
-        # setup_rtl_autoland: RTL_AUTOLAND=3; setup_rtl_altitude: the staggered ALT_HOLD_RTL (rtl_altitude_cm);
+        # setup_rtl_autoland: RTL_AUTOLAND=3; setup_rtl_altitude: the staggered RTL altitude (rtl_altitude_m);
         # setup_battery: the battery failsafe (BATT_FS_*);
         # setup_sim_battery_check: a warning when SIM_BATT_CAP_AH / BATT_AMP_PERVLT were left by a drain.
         self._onboard_terrain = onboard_terrain
@@ -296,7 +307,9 @@ class CommandExecutor:
         return results
 
     def on_connect(self, drone_id):
-        """An autopilot answered on a newly opened link (MavlinkReader.add_connect_listener): read its faults."""
+        """An autopilot answered on a newly opened link (MavlinkReader.add_connect_listener): read its faults.
+        The RTL altitude parameter is looked up again: the aircraft behind the new link may run another firmware."""
+        self._rtl_param.pop(drone_id, None)
         if self._read_sim_faults:
             self._fault_reads.add(drone_id)
 
@@ -304,9 +317,15 @@ class CommandExecutor:
         """The SimFaults last read from this aircraft, or None (not read yet, or no parameter answered)."""
         return self._sim_faults.get(drone_id)
 
-    def rtl_altitude_cm(self, drone_id):
-        """The staggered RTL altitude of this aircraft (ALT_HOLD_RTL, cm): base + step x (drone_id - 1) metres."""
-        return round((self._rtl_altitude_base_m + self._rtl_altitude_step_m * (drone_id - 1)) * 100)
+    def rtl_altitude_m(self, drone_id):
+        """The staggered RTL altitude of this aircraft in metres: base + step x (drone_id - 1)."""
+        return self._rtl_altitude_base_m + self._rtl_altitude_step_m * (drone_id - 1)
+
+    def rtl_altitude_param(self, drone_id):
+        """The name of the RTL altitude parameter this aircraft answered to (RTL_ALTITUDE or ALT_HOLD_RTL), or None
+        when it has not been looked up yet or neither answered."""
+        found = self._rtl_param.get(drone_id)
+        return found[0] if found is not None else None
 
     def is_link_dropped(self, drone_id):
         """True while a FAULT_LINK_DROP of this aircraft is in effect: its telemetry must not be published."""
@@ -400,15 +419,17 @@ class CommandExecutor:
         return detail
 
     def _rtl_altitude_setup(self, drone_id):
-        """The staggered ALT_HOLD_RTL (rtl_altitude_cm), checked with its PARAM_VALUE. A FAULT_LOW_ALTITUDE kept in
-        the EEPROM (0..LOW_RTL_ALTITUDE_CM) is left alone: a fault stays until it is turned off. Read the fault state
+        """The staggered RTL altitude (rtl_altitude_m), checked with its PARAM_VALUE. A FAULT_LOW_ALTITUDE kept in
+        the EEPROM (0..LOW_RTL_ALTITUDE_M) is left alone: a fault stays until it is turned off. Read the fault state
         again afterwards, so the telemetry's simFaults.rtlAltitudeM shows the new value."""
         if self._read_sim_faults:
             self._fault_reads.add(drone_id)
-        current = yield from self._try_read_param(drone_id, PARAM_RTL_ALTITUDE)
-        if current is not None and 0 <= current <= LOW_RTL_ALTITUDE_CM:
-            return f"{PARAM_RTL_ALTITUDE}={current:g} kept (low RTL altitude fault on)"
-        detail = yield from self._try_set_param(drone_id, PARAM_RTL_ALTITUDE, self.rtl_altitude_cm(drone_id))
+        name, factor, current = yield from self._read_rtl_altitude(drone_id)
+        if name is None:
+            raise _Outcome(CommandStatus.FAILED, f"{RTL_ALTITUDE_NOT_FOUND}; the RTL altitude is not staggered")
+        if 0 <= current <= LOW_RTL_ALTITUDE_M:
+            return f"{name}={current * factor:g} kept (low RTL altitude fault on)"
+        detail = yield from self._try_set_param(drone_id, name, self.rtl_altitude_m(drone_id) * factor)
         if "skipped" in detail:
             # Logged as a warning: aircraft sent home together may circle at one altitude.
             raise _Outcome(CommandStatus.FAILED, f"{detail}; the RTL altitude is not staggered")
@@ -450,15 +471,40 @@ class CommandExecutor:
             self._advance(run, None)
 
     def _fault_read(self, drone_id):
-        """SIM_BATT_CAP_AH, BATT_AMP_PERVLT, the GPS switch and ALT_HOLD_RTL, each optional; the result is kept for
+        """SIM_BATT_CAP_AH, BATT_AMP_PERVLT, the GPS switch and the RTL altitude, each optional; the result is kept for
         sim_faults(). Changes nothing on the aircraft."""
         capacity = yield from self._try_read_param(drone_id, PARAM_BATTERY_CAPACITY)
         scale = yield from self._try_read_param(drone_id, PARAM_BATT_AMP_PERVLT)
         gps_name, gps_value = yield from self._try_read_gps(drone_id)
-        rtl = yield from self._try_read_param(drone_id, PARAM_RTL_ALTITUDE)
+        _, _, rtl = yield from self._read_rtl_altitude(drone_id)
         faults = sim_faults_from_params(capacity, scale, gps_name, gps_value, rtl)
         self._sim_faults[drone_id] = faults
         return f"faults: {_fault_summary(faults)}"
+
+    def _read_rtl_altitude(self, drone_id):
+        """(name, units per metre, value in metres) of this aircraft's RTL altitude parameter; (None, None, None)
+        when neither RTL_ALTITUDE nor ALT_HOLD_RTL answers. The name that answered is remembered, so later reads
+        and writes go straight to it; until then RTL_ALTITUDE is tried first, then ALT_HOLD_RTL."""
+        known = self._rtl_param.get(drone_id)
+        candidates = (known,) if known is not None else RTL_ALTITUDE_PARAMS
+        for name, factor in candidates:
+            value = yield from self._try_read_param(drone_id, name)
+            if value is not None:
+                self._rtl_param[drone_id] = (name, factor)
+                return name, factor, value / factor
+        return None, None, None
+
+    def _set_rtl_altitude(self, drone_id, metres):
+        """The RTL altitude set to metres in whichever parameter this firmware has (looked up first when not known
+        yet), checked with its PARAM_VALUE; the command ends FAILED when neither parameter answers."""
+        known = self._rtl_param.get(drone_id)
+        if known is None:
+            name, _, _ = yield from self._read_rtl_altitude(drone_id)
+            if name is None:
+                raise _Outcome(CommandStatus.FAILED, RTL_ALTITUDE_NOT_FOUND)
+            known = self._rtl_param[drone_id]
+        name, factor = known
+        return (yield from self._set_param(drone_id, name, metres * factor))
 
     def _try_read_gps(self, drone_id):
         """(name, value) of the GPS switch parameter this firmware has, or (None, None) when neither answers."""
@@ -533,7 +579,7 @@ class CommandExecutor:
         if kind is CommandType.FAULT_GPS_LOSS:
             return (yield from self._set_gps(drone_id, gps_on=not params["enabled"]))
         if kind is CommandType.FAULT_LOW_ALTITUDE:
-            altitude = yield from self._set_param(drone_id, PARAM_RTL_ALTITUDE, LOW_RTL_ALTITUDE_CM)
+            altitude = yield from self._set_rtl_altitude(drone_id, LOW_RTL_ALTITUDE_M)
             rtl = yield from self._command_long(drone_id, mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH)
             return f"{altitude}, {rtl}"
         if kind is CommandType.FAULT_LINK_DROP:
@@ -546,7 +592,7 @@ class CommandExecutor:
             return f"battery drain off: {detail}"
         if kind is CommandType.FAULT_LOW_ALTITUDE_OFF:
             # No RTL: the aircraft keeps doing what it does; only its next RTL climbs to its staggered altitude.
-            detail = yield from self._set_param(drone_id, PARAM_RTL_ALTITUDE, self.rtl_altitude_cm(drone_id))
+            detail = yield from self._set_rtl_altitude(drone_id, self.rtl_altitude_m(drone_id))
             return f"low RTL altitude off: {detail}"
         if kind is CommandType.FAULT_LINK_DROP_OFF:
             # Nothing is sent to the aircraft; the adapter publishes it again (also when no drop was on).
@@ -561,7 +607,7 @@ class CommandExecutor:
             # Not fatal: a firmware without an analog current sensor has no BATT_AMP_PERVLT to put back.
             current = yield from self._try_set_param(drone_id, PARAM_BATT_AMP_PERVLT, SITL_AMP_PER_VOLT)
             gps = yield from self._set_gps(drone_id, gps_on=True)
-            altitude = yield from self._set_param(drone_id, PARAM_RTL_ALTITUDE, self.rtl_altitude_cm(drone_id))
+            altitude = yield from self._set_rtl_altitude(drone_id, self.rtl_altitude_m(drone_id))
             charge = yield from self._reset_battery(drone_id)
             return f"faults reset: {battery}, {current}, {gps}, {altitude}, {charge}, link drop cancelled"
         raise _Outcome(CommandStatus.REJECTED, f"unsupported command type {kind.value}")
@@ -837,11 +883,12 @@ class CommandExecutor:
         return f", landing sequence at items {start}-{len(items) - 1} (home at {home_alt:g} m)"
 
     def _landing_home_alt(self, drone_id):
-        """The RTL altitude in metres: ALT_HOLD_RTL (cm), or DEFAULT_LANDING_HOME_ALT_M when unknown or negative."""
-        centimetres = yield from self._try_read_param(drone_id, PARAM_RTL_ALTITUDE)
-        if centimetres is None or centimetres < 0:
+        """The RTL altitude in metres (RTL_ALTITUDE, or ALT_HOLD_RTL in cm), or DEFAULT_LANDING_HOME_ALT_M when
+        unknown or negative."""
+        _, _, metres = yield from self._read_rtl_altitude(drone_id)
+        if metres is None or metres < 0:
             return DEFAULT_LANDING_HOME_ALT_M
-        return round(centimetres / 100, 1)
+        return round(metres, 1)
 
     def _land(self, drone_id, approach, land, alt_frame="RELATIVE"):
         """Upload a landing: [home, DO_LAND_START, approach waypoint, NAV_LAND], start at DO_LAND_START, AUTO.
@@ -1035,16 +1082,17 @@ class CommandExecutor:
         return f"{_command_name(command)} accepted"
 
 
-def sim_faults_from_params(capacity_ah, amp_per_volt, gps_param, gps_value, rtl_cm):
+def sim_faults_from_params(capacity_ah, amp_per_volt, gps_param, gps_value, rtl_m):
     """The SimFaults these SITL parameter values mean; None when none of them is known.
 
     - battery drain: BATT_AMP_PERVLT is not SITL's 17 (FAULT_BATTERY_DRAIN sets 17 x BATTERY_DRAIN_FACTOR);
     - battery capacity limited: SIM_BATT_CAP_AH is not 0 (unlimited), so the simulated pack runs flat;
     - GPS loss: SIM_GPS1_ENABLE is 0, or SIM_GPS_DISABLE is 1 (older firmware);
-    - low RTL altitude: ALT_HOLD_RTL between 0 and LOW_RTL_ALTITUDE_CM (FAULT_LOW_ALTITUDE); -1 keeps the altitude.
+    - low RTL altitude: the RTL altitude (metres, from RTL_ALTITUDE or ALT_HOLD_RTL) between 0 and
+      LOW_RTL_ALTITUDE_M (FAULT_LOW_ALTITUDE); -1 keeps the altitude.
     Each is None when its parameter is unknown.
     """
-    if capacity_ah is None and amp_per_volt is None and gps_value is None and rtl_cm is None:
+    if capacity_ah is None and amp_per_volt is None and gps_value is None and rtl_m is None:
         return None
     drain = None if amp_per_volt is None else not math.isclose(amp_per_volt, SITL_AMP_PER_VOLT, rel_tol=1e-4)
     limited = None if capacity_ah is None else not math.isclose(capacity_ah, SITL_BATT_CAP_AH_UNLIMITED,
@@ -1061,8 +1109,8 @@ def sim_faults_from_params(capacity_ah, amp_per_volt, gps_param, gps_value, rtl_
         battery_capacity_limited=limited,
         battery_capacity_ah=capacity_ah,
         gps_loss=gps_loss,
-        low_rtl_altitude=None if rtl_cm is None else 0 <= rtl_cm <= LOW_RTL_ALTITUDE_CM,
-        rtl_altitude_m=None if rtl_cm is None else rtl_cm / 100,
+        low_rtl_altitude=None if rtl_m is None else 0 <= rtl_m <= LOW_RTL_ALTITUDE_M,
+        rtl_altitude_m=rtl_m,
     )
 
 

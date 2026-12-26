@@ -105,6 +105,36 @@ def sent_param_sets(reader, drone=DRONE):
     return [(args[2].decode(), args[3]) for name, args in reader.sent(drone) if name == "param_set"]
 
 
+# The RTL altitude has two names: ArduPlane 4.5 and later have RTL_ALTITUDE (metres), older firmware ALT_HOLD_RTL
+# (centimetres). The fake autopilot of each firmware answers only its own name.
+NEW_FIRMWARE = ("RTL_ALTITUDE", 1)
+OLD_FIRMWARE = ("ALT_HOLD_RTL", 100)
+
+
+@pytest.fixture(params=[NEW_FIRMWARE, OLD_FIRMWARE], ids=["RTL_ALTITUDE", "ALT_HOLD_RTL"])
+def firmware(request):
+    return request.param
+
+
+def rtl_value(firmware, metres):
+    """The PARAM_VALUE this firmware sends for an RTL altitude of metres."""
+    name, factor = firmware
+    return param_value(name, metres * factor)
+
+
+def skip_new_name(executor, clock, firmware):
+    """An older firmware does not answer RTL_ALTITUDE: 2 s later the adapter asks for ALT_HOLD_RTL instead."""
+    if firmware == OLD_FIRMWARE:
+        clock.advance(2)
+        executor.tick()
+
+
+def answer_rtl_lookup(executor, clock, firmware, metres, drone=DRONE):
+    """Answer the adapter's first RTL altitude read the way this firmware does."""
+    skip_new_name(executor, clock, firmware)
+    executor.on_mavlink(drone, rtl_value(firmware, metres))
+
+
 # --- Flight commands -------------------------------------------------------------
 
 def test_rtl_is_accepted_on_ack(executor, reader):
@@ -245,7 +275,7 @@ def test_message_without_drone_id_produces_no_result(executor):
 def test_lost_link_while_sending_is_failed(executor, reader):
     executor.handle_message(command("FAULT_LOW_ALTITUDE"))
     del reader.connections[DRONE]   # the link drops after the first step was sent
-    executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 2000))
+    executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
 
     result = single_result(executor)
     assert result.status is CommandStatus.FAILED
@@ -372,18 +402,66 @@ def test_gps_parameter_not_found_is_timeout(executor, clock):
     assert "SIM_GPS1_ENABLE or SIM_GPS_DISABLE" in result.detail
 
 
-def test_low_altitude_sets_rtl_altitude_then_rtl(executor, reader):
+def test_low_altitude_sets_rtl_altitude_then_rtl(executor, reader, clock, firmware):
+    name, factor = firmware
     executor.handle_message(command("FAULT_LOW_ALTITUDE"))
-    assert sent_param_sets(reader) == [("ALT_HOLD_RTL", 2000.0)]
-    assert len(reader.sent()) == 1
+    # The parameter's name is looked up first: RTL_ALTITUDE, then ALT_HOLD_RTL when that does not answer.
+    assert sent_param_reads(reader) == ["RTL_ALTITUDE"]
+    answer_rtl_lookup(executor, clock, firmware, 160)
+    assert sent_param_reads(reader) == (["RTL_ALTITUDE"] if firmware == NEW_FIRMWARE
+                                        else ["RTL_ALTITUDE", "ALT_HOLD_RTL"])
+    assert sent_param_sets(reader) == [(name, 20.0 * factor)]
 
-    executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 2000))
-    assert reader.sent()[1][0] == "command_long"
-    assert reader.sent()[1][1][2] == mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH
+    executor.on_mavlink(DRONE, rtl_value(firmware, 20))
+    assert reader.sent()[-1][0] == "command_long"
+    assert reader.sent()[-1][1][2] == mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH
     assert executor.take_results() == []
 
     executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH))
-    assert single_result(executor).status is CommandStatus.ACCEPTED
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert result.detail == f"{name}={20 * factor:g}, MAV_CMD_NAV_RETURN_TO_LAUNCH accepted"
+
+
+def test_the_rtl_altitude_name_that_answered_is_remembered_per_drone(executor, reader, clock):
+    # Drone 3 runs ArduPlane 4.5+, drone 4 an older firmware; each keeps its own name and is not asked again.
+    executor.handle_message(command("FAULT_LOW_ALTITUDE"))
+    executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
+    executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 20))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH))
+    executor.handle_message(command("FAULT_LOW_ALTITUDE", drone=4))
+    answer_rtl_lookup(executor, clock, OLD_FIRMWARE, 190, drone=4)
+    executor.on_mavlink(4, param_value("ALT_HOLD_RTL", 2000))
+    executor.on_mavlink(4, ack(mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH))
+    assert [result.status for result in executor.take_results()] == [CommandStatus.ACCEPTED] * 2
+    assert (executor.rtl_altitude_param(DRONE), executor.rtl_altitude_param(4)) == ("RTL_ALTITUDE", "ALT_HOLD_RTL")
+    reader.sent(DRONE).clear()
+    reader.sent(4).clear()
+
+    executor.handle_message(command("FAULT_LOW_ALTITUDE_OFF"))
+    executor.handle_message(command("FAULT_LOW_ALTITUDE_OFF", drone=4))
+    assert reader.sent(DRONE)[0][0] == "param_set"                       # no lookup the second time
+    assert sent_param_sets(reader, DRONE) == [("RTL_ALTITUDE", 160.0)]
+    assert sent_param_sets(reader, 4) == [("ALT_HOLD_RTL", 19000.0)]
+
+    # A newly opened link (e.g. SITL restarted with another build) looks the name up again.
+    executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
+    executor.on_connect(DRONE)
+    assert executor.rtl_altitude_param(DRONE) is None
+    assert executor.rtl_altitude_param(4) == "ALT_HOLD_RTL"
+
+
+def test_low_altitude_without_either_rtl_parameter_is_failed(executor, reader, clock):
+    executor.handle_message(command("FAULT_LOW_ALTITUDE"))
+    clock.advance(2)
+    executor.tick()
+    clock.advance(2)
+    executor.tick()
+    result = single_result(executor)
+    assert result.status is CommandStatus.FAILED
+    assert result.detail == "RTL altitude parameter not found (no answer for RTL_ALTITUDE or ALT_HOLD_RTL)"
+    assert sent_param_reads(reader) == ["RTL_ALTITUDE", "ALT_HOLD_RTL"]
+    assert sent_param_sets(reader) == []
 
 
 def test_link_drop_hides_telemetry_for_the_requested_time(executor, reader, clock):
@@ -415,16 +493,18 @@ def test_drain_off_puts_17_back_and_does_not_refill_the_battery(executor, reader
     assert [name for name, _ in reader.sent()] == ["param_set"]
 
 
-def test_low_altitude_off_puts_the_staggered_altitude_back_without_rtl(executor, reader):
+def test_low_altitude_off_puts_the_staggered_altitude_back_without_rtl(executor, reader, clock, firmware):
     # Drone 3: 100 m + 30 m x 2 = 160 m.
+    name, factor = firmware
     executor.handle_message(command("FAULT_LOW_ALTITUDE_OFF"))
-    assert sent_param_sets(reader) == [("ALT_HOLD_RTL", 16000.0)]
+    answer_rtl_lookup(executor, clock, firmware, 20)
+    assert sent_param_sets(reader) == [(name, 160.0 * factor)]
 
-    executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 16000))
+    executor.on_mavlink(DRONE, rtl_value(firmware, 160))
     result = single_result(executor)
     assert result.status is CommandStatus.ACCEPTED
-    assert result.detail == "low RTL altitude off: ALT_HOLD_RTL=16000"
-    assert [name for name, _ in reader.sent()] == ["param_set"]   # no RTL
+    assert result.detail == f"low RTL altitude off: {name}={160 * factor:g}"
+    assert "command_long" not in [kind for kind, _ in reader.sent()]   # no RTL
 
 
 def test_link_drop_off_ends_the_drop_early(executor, reader, clock):
@@ -458,7 +538,7 @@ def test_battery_capacity_off_makes_the_simulated_pack_unlimited(executor, reade
     assert [name for name, _ in reader.sent()] == ["param_set"]
 
 
-def test_reset_restores_everything_and_cancels_link_drop(executor, reader):
+def test_reset_restores_everything_and_cancels_link_drop(executor, reader, clock, firmware):
     executor.handle_message(command("FAULT_LINK_DROP", {"seconds": 60}))
     executor.take_results()
 
@@ -469,15 +549,16 @@ def test_reset_restores_everything_and_cancels_link_drop(executor, reader):
     executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))
     executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 0))   # answer to the lookup
     executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))   # answer to the PARAM_SET
-    executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 16000))
+    answer_rtl_lookup(executor, clock, firmware, 20)                # the RTL altitude's name
+    executor.on_mavlink(DRONE, rtl_value(firmware, 160))
     # The battery monitor's consumed charge is reset to a full battery.
     assert reader.sent()[-1] == ("command_long", (DRONE, 1, mavlink.MAV_CMD_BATTERY_RESET, 0,
                                                   0xFF, 100, 0.0, 0.0, 0.0, 0.0, 0.0))
     executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET))
 
-    # SITL defaults: the unlimited simulated pack (0) and the fixed 17 A/V current scale.
+    # SITL defaults: the unlimited simulated pack (0) and the fixed 17 A/V current scale; the staggered RTL altitude.
     assert sent_param_sets(reader) == [("SIM_BATT_CAP_AH", 0.0), ("BATT_AMP_PERVLT", 17.0),
-                                       ("SIM_GPS1_ENABLE", 1.0), ("ALT_HOLD_RTL", 16000.0)]
+                                       ("SIM_GPS1_ENABLE", 1.0), (firmware[0], 160.0 * firmware[1])]
     result = single_result(executor)
     assert result.status is CommandStatus.ACCEPTED
     assert "battery reset to 100 %" in result.detail
@@ -493,7 +574,8 @@ def test_reset_after_an_adapter_restart_still_puts_17_back(reader, clock):
     restarted.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))
     restarted.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 0))
     restarted.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
-    restarted.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 16000))
+    restarted.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
+    restarted.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
     restarted.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET))
     assert single_result(restarted).status is CommandStatus.ACCEPTED
 
@@ -505,7 +587,8 @@ def test_reset_without_a_current_scale_still_succeeds(executor, reader, clock):
     executor.tick()                                  # no BATT_AMP_PERVLT on this firmware: skipped
     executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 0))
     executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
-    executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 16000))
+    executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
+    executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
     executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET))
 
     result = single_result(executor)
@@ -519,7 +602,8 @@ def test_reset_without_battery_reset_still_succeeds_and_says_so(executor, reader
     executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))
     executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 0))
     executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
-    executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 16000))
+    executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
+    executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
     executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET, mavlink.MAV_RESULT_UNSUPPORTED))
 
     result = single_result(executor)
@@ -1405,8 +1489,8 @@ LANDING_COMMANDS = [mavlink.MAV_CMD_DO_LAND_START, mavlink.MAV_CMD_NAV_WAYPOINT,
                     mavlink.MAV_CMD_NAV_LAND]
 
 
-def answer_rtl_altitude(executor, centimetres):
-    executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", centimetres))
+def answer_rtl_altitude(executor, metres):
+    executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", metres))
 
 
 def finish_upload(executor, start_seq=1):
@@ -1416,12 +1500,12 @@ def finish_upload(executor, start_seq=1):
     return single_result(executor)
 
 
-def test_route_with_landing_appends_the_landing_sequence_after_the_loiter(executor, reader):
+def test_route_with_landing_appends_the_landing_sequence_after_the_loiter(executor, reader, clock, firmware):
     executor.handle_message(command("ROUTE", {"waypoints": ROUTE_POINTS, "landing": QUEUE}))
-    # The RTL altitude is read before the upload starts.
+    # The RTL altitude is read before the upload starts: RTL_ALTITUDE, or ALT_HOLD_RTL (cm) on older firmware.
     assert sent_names(reader) == ["param_request_read"]
-    assert sent_param_reads(reader) == ["ALT_HOLD_RTL"]
-    answer_rtl_altitude(executor, 10000)
+    assert sent_param_reads(reader) == ["RTL_ALTITUDE"]
+    answer_rtl_lookup(executor, clock, firmware, 100)
     assert reader.sent()[-1] == ("mission_count", (DRONE, 1, 8, MISSION))
 
     request_route_items(executor, 8)
@@ -1445,7 +1529,7 @@ def test_route_with_landing_appends_the_landing_sequence_after_the_loiter(execut
 def test_looped_mission_with_landing_puts_the_sequence_after_the_do_jump(executor, reader):
     executor.handle_message(command("MISSION_UPLOAD", {"waypoints": MISSION_POINTS, "loop": True, "startSeq": 2,
                                                        "landing": QUEUE}))
-    answer_rtl_altitude(executor, 8000)
+    answer_rtl_altitude(executor, 80)
     assert reader.sent()[-1] == ("mission_count", (DRONE, 1, 9, MISSION))
     request_route_items(executor, 9)
     items = uploaded_items(reader)
@@ -1462,7 +1546,7 @@ def test_looped_mission_with_landing_puts_the_sequence_after_the_do_jump(executo
 def test_open_mission_with_landing_and_terrain_frame_puts_only_the_approach_above_the_ground(executor, reader):
     executor.handle_message(command("MISSION_UPLOAD", {"waypoints": MISSION_POINTS, "loop": False,
                                                        "altFrame": "TERRAIN", "landing": QUEUE}))
-    answer_rtl_altitude(executor, 10000)
+    answer_rtl_altitude(executor, 100)
     request_route_items(executor, 8)
     items = uploaded_items(reader)
     assert [item[4] for item in items[4:]] == LANDING_COMMANDS
@@ -1476,8 +1560,9 @@ def test_open_mission_with_landing_and_terrain_frame_puts_only_the_approach_abov
 def test_unknown_rtl_altitude_puts_home_at_the_default_altitude(executor, reader, clock, answer):
     executor.handle_message(command("ROUTE", {"waypoints": ROUTE_POINTS, "landing": QUEUE}))
     if answer is None:
-        clock.advance(2)
-        executor.tick()                                         # ALT_HOLD_RTL never answered
+        for _ in range(2):                                      # neither RTL_ALTITUDE nor ALT_HOLD_RTL answers
+            clock.advance(2)
+            executor.tick()
     else:
         answer_rtl_altitude(executor, answer)                   # -1: RTL keeps the current altitude
     request_route_items(executor, 8)
@@ -1486,7 +1571,7 @@ def test_unknown_rtl_altitude_puts_home_at_the_default_altitude(executor, reader
 
 
 def test_upload_without_landing_has_no_landing_sequence(executor, reader):
-    # An older core sends no landing: the mission is uploaded as before, without reading ALT_HOLD_RTL.
+    # An older core sends no landing: the mission is uploaded as before, without reading the RTL altitude.
     executor.handle_message(mission_command(loop=False))
     assert reader.sent() == [("mission_count", (DRONE, 1, 4, MISSION))]
     request_route_items(executor, 4)
@@ -1928,21 +2013,25 @@ def rtl_altitude_executor(reader, clock):
                            setup_rtl_altitude=True)
 
 
-def test_rtl_altitude_setup_staggers_alt_hold_rtl_by_drone_id_once(rtl_altitude_executor, reader, caplog):
+def test_rtl_altitude_setup_staggers_the_rtl_altitude_by_drone_id_once(rtl_altitude_executor, reader, clock,
+                                                                        caplog, firmware):
     # base 100 m + step 30 m x (id - 1): drone 3 160 m, drone 4 190 m; a fleet sent home does not circle at one altitude.
+    name, factor = firmware
     caplog.set_level("INFO")
     rtl_altitude_executor.tick()
-    assert sent_param_reads(reader) == ["ALT_HOLD_RTL"]       # read first: a low altitude fault is kept
-    rtl_altitude_executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 10000))
-    rtl_altitude_executor.on_mavlink(4, param_value("ALT_HOLD_RTL", 10000))
-    assert sent_param_sets(reader, DRONE) == [("ALT_HOLD_RTL", 16000.0)]
-    assert sent_param_sets(reader, 4) == [("ALT_HOLD_RTL", 19000.0)]
-    rtl_altitude_executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 16000))
-    rtl_altitude_executor.on_mavlink(4, param_value("ALT_HOLD_RTL", 19000))
+    assert sent_param_reads(reader) == ["RTL_ALTITUDE"]       # read first: a low altitude fault is kept
+    skip_new_name(rtl_altitude_executor, clock, firmware)
+    rtl_altitude_executor.on_mavlink(DRONE, rtl_value(firmware, 100))
+    rtl_altitude_executor.on_mavlink(4, rtl_value(firmware, 100))
+    assert sent_param_sets(reader, DRONE) == [(name, 160.0 * factor)]
+    assert sent_param_sets(reader, 4) == [(name, 190.0 * factor)]
+    rtl_altitude_executor.on_mavlink(DRONE, rtl_value(firmware, 160))
+    rtl_altitude_executor.on_mavlink(4, rtl_value(firmware, 190))
 
     assert rtl_altitude_executor.take_results() == []
-    assert "RTL altitude setup of drone 3: ALT_HOLD_RTL=16000 (ACCEPTED)" in caplog.text
-    assert "RTL altitude setup of drone 4: ALT_HOLD_RTL=19000 (ACCEPTED)" in caplog.text
+    assert f"RTL altitude setup of drone 3: {name}={160 * factor:g} (ACCEPTED)" in caplog.text
+    assert f"RTL altitude setup of drone 4: {name}={190 * factor:g} (ACCEPTED)" in caplog.text
+    assert rtl_altitude_executor.rtl_altitude_param(DRONE) == name
     rtl_altitude_executor.tick()
     assert len(sent_param_sets(reader, DRONE)) == 1                    # only once per aircraft
 
@@ -1951,34 +2040,49 @@ def test_rtl_altitude_setup_uses_the_configured_base_and_step(reader, clock):
     reader.fleet = {DRONE: object()}
     custom = CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc,
                              setup_rtl_altitude=True, rtl_altitude_base_m=80, rtl_altitude_step_m=25)
-    assert custom.rtl_altitude_cm(1) == 8000
+    assert custom.rtl_altitude_m(1) == 80
     custom.tick()
-    custom.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 10000))
-    assert sent_param_sets(reader) == [("ALT_HOLD_RTL", 13000.0)]     # 80 + 25 x 2
+    custom.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 100))
+    assert sent_param_sets(reader) == [("RTL_ALTITUDE", 130.0)]     # 80 + 25 x 2
 
 
-def test_rtl_altitude_setup_keeps_a_low_altitude_fault(rtl_altitude_executor, reader, caplog):
+def test_rtl_altitude_setup_keeps_a_low_altitude_fault(rtl_altitude_executor, reader, clock, caplog, firmware):
     # FAULT_LOW_ALTITUDE stays until FAULT_LOW_ALTITUDE_OFF / FAULT_RESET, also across an adapter restart.
+    name, factor = firmware
     caplog.set_level("INFO")
     rtl_altitude_executor.tick()
-    rtl_altitude_executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 2000))
+    answer_rtl_lookup(rtl_altitude_executor, clock, firmware, 20)
     assert sent_param_sets(reader, DRONE) == []
-    assert "RTL altitude setup of drone 3: ALT_HOLD_RTL=2000 kept (low RTL altitude fault on) (ACCEPTED)" in caplog.text
+    assert (f"RTL altitude setup of drone 3: {name}={20 * factor:g} kept (low RTL altitude fault on) (ACCEPTED)"
+            in caplog.text)
 
 
-@pytest.mark.parametrize("answer, skipped", [(None, "no answer"), (10000, "is 10000")])
+@pytest.mark.parametrize("answer, skipped", [(None, "no answer"), (100, "is 100")])
 def test_rtl_altitude_not_set_is_warned(rtl_altitude_executor, clock, caplog, answer, skipped):
     rtl_altitude_executor.tick()
-    rtl_altitude_executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 10000))     # the read
+    rtl_altitude_executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 100))     # the read
     if answer is None:
         clock.advance(2)
         rtl_altitude_executor.tick()
     else:
-        rtl_altitude_executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", answer))
+        rtl_altitude_executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", answer))
     warnings = [r.getMessage() for r in caplog.records
                 if r.levelname == "WARNING" and "RTL altitude setup of drone 3" in r.getMessage()]
-    assert warnings == [f"RTL altitude setup of drone 3: ALT_HOLD_RTL skipped ({skipped}); "
+    assert warnings == [f"RTL altitude setup of drone 3: RTL_ALTITUDE skipped ({skipped}); "
                         f"the RTL altitude is not staggered (FAILED)"]
+
+
+def test_rtl_altitude_setup_without_either_parameter_is_warned(rtl_altitude_executor, reader, clock, caplog):
+    rtl_altitude_executor.tick()
+    for _ in range(2):
+        clock.advance(2)
+        rtl_altitude_executor.tick()
+    assert sent_param_reads(reader) == ["RTL_ALTITUDE", "ALT_HOLD_RTL"]
+    assert sent_param_sets(reader) == []
+    warnings = [r.getMessage() for r in caplog.records
+                if r.levelname == "WARNING" and "RTL altitude setup of drone 3" in r.getMessage()]
+    assert warnings == ["RTL altitude setup of drone 3: RTL altitude parameter not found (no answer for "
+                        "RTL_ALTITUDE or ALT_HOLD_RTL); the RTL altitude is not staggered (FAILED)"]
 
 
 def test_rtl_altitude_setup_reads_the_fault_state_again(reader, clock):
@@ -1986,12 +2090,12 @@ def test_rtl_altitude_setup_reads_the_fault_state_again(reader, clock):
     both = CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc,
                            setup_rtl_altitude=True, read_sim_faults=True)
     both.tick()
-    both.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 10000))
-    both.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 16000))
+    both.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 100))
+    both.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
     both.tick()
     # simFaults.rtlAltitudeM follows the new value.
     assert sent_param_reads(reader)[-1] == "SIM_BATT_CAP_AH"
-    answer_fault_read(both, rtl=16000)
+    answer_fault_read(both, rtl=160)
     assert both.sim_faults(DRONE).rtl_altitude_m == 160.0
     assert both.sim_faults(DRONE).low_rtl_altitude is False
 
@@ -2003,39 +2107,44 @@ def test_setups_run_rtl_autoland_then_rtl_altitude_then_battery(reader, clock):
     every.tick()
     every.on_mavlink(DRONE, param_value("RTL_AUTOLAND", 3))
     every.tick()
-    assert sent_param_reads(reader) == ["ALT_HOLD_RTL"]
-    every.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 10000))
-    every.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 16000))
+    assert sent_param_reads(reader) == ["RTL_ALTITUDE"]
+    every.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 100))
+    every.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
     every.tick()
     assert sent_param_sets(reader)[-1] == ("BATT_FS_LOW_ACT", 1.0)
 
 
-def test_low_altitude_off_and_reset_put_back_each_drones_own_altitude(executor, reader):
+def test_low_altitude_off_and_reset_put_back_each_drones_own_altitude(executor, reader, clock, firmware):
+    name, factor = firmware
     executor.handle_message(command("FAULT_LOW_ALTITUDE_OFF", drone=4))
-    assert sent_param_sets(reader, 4) == [("ALT_HOLD_RTL", 19000.0)]
-    executor.on_mavlink(4, param_value("ALT_HOLD_RTL", 19000))
-    assert single_result(executor).detail == "low RTL altitude off: ALT_HOLD_RTL=19000"
+    answer_rtl_lookup(executor, clock, firmware, 20, drone=4)
+    assert sent_param_sets(reader, 4) == [(name, 190.0 * factor)]
+    executor.on_mavlink(4, rtl_value(firmware, 190))
+    assert single_result(executor).detail == f"low RTL altitude off: {name}={190 * factor:g}"
     # The value is checked: an autopilot that kept the former fixed 100 m fails the command.
     executor.handle_message(command("FAULT_LOW_ALTITUDE_OFF"))
-    executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 10000))
+    answer_rtl_lookup(executor, clock, firmware, 20)
+    executor.on_mavlink(DRONE, rtl_value(firmware, 100))
     failed = single_result(executor)
     assert failed.status is CommandStatus.FAILED
-    assert failed.detail == "ALT_HOLD_RTL is 10000, expected 16000"
+    assert failed.detail == f"{name} is {100 * factor:g}, expected {160 * factor:g}"
 
 
-def test_landing_sequence_flies_home_at_the_staggered_altitude(reader, clock):
-    # The landing sequence reads ALT_HOLD_RTL from the autopilot before every upload, so it follows the setup.
+def test_landing_sequence_flies_home_at_the_staggered_altitude(reader, clock, firmware):
+    # The landing sequence reads the RTL altitude from the autopilot before every upload, so it follows the setup;
+    # the name found by the setup is asked straight away.
+    name, _ = firmware
     reader.fleet = {DRONE: object()}
     staggered = CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc,
                                 setup_rtl_altitude=True)
     staggered.tick()
-    staggered.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 10000))
-    staggered.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 16000))
+    answer_rtl_lookup(staggered, clock, firmware, 100)
+    staggered.on_mavlink(DRONE, rtl_value(firmware, 160))
     reader.sent().clear()
 
     staggered.handle_message(command("ROUTE", {"waypoints": ROUTE_POINTS, "landing": QUEUE}))
-    assert sent_param_reads(reader) == ["ALT_HOLD_RTL"]
-    answer_rtl_altitude(staggered, 16000)
+    assert sent_param_reads(reader) == [name]
+    staggered.on_mavlink(DRONE, rtl_value(firmware, 160))
     request_route_items(staggered, 8)
     home = uploaded_items(reader)[5]
     assert home[13] == 160.0
@@ -2043,7 +2152,7 @@ def test_landing_sequence_flies_home_at_the_staggered_altitude(reader, clock):
 
 
 def test_rtl_sends_no_altitude_so_the_autopilot_uses_its_own(executor, reader):
-    # The bingo return and an operation's RTL are a plain RTL: the climb altitude is the staggered ALT_HOLD_RTL on board.
+    # The bingo return and an operation's RTL are a plain RTL: the climb altitude is the staggered one on board.
     executor.handle_message(command("RTL"))
     name, args = reader.sent()[-1]
     assert (name, args[2], args[4:]) == ("command_long", mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH, (0.0,) * 7)
@@ -2066,9 +2175,10 @@ def fault_executor(reader, clock):
                            read_sim_faults=True)
 
 
-def answer_fault_read(executor, capacity=0, scale=17, gps=("SIM_GPS1_ENABLE", 1), rtl=10000, drone=DRONE):
-    """Answer the four reads of a fault read in order; None leaves that one unanswered (it times out)."""
-    for name, value in (("SIM_BATT_CAP_AH", capacity), ("BATT_AMP_PERVLT", scale), gps, ("ALT_HOLD_RTL", rtl)):
+def answer_fault_read(executor, capacity=0, scale=17, gps=("SIM_GPS1_ENABLE", 1), rtl=100, drone=DRONE):
+    """Answer the four reads of a fault read in order (the RTL altitude as RTL_ALTITUDE, metres); None leaves that
+    one unanswered (it times out)."""
+    for name, value in (("SIM_BATT_CAP_AH", capacity), ("BATT_AMP_PERVLT", scale), gps, ("RTL_ALTITUDE", rtl)):
         if value is not None:
             executor.on_mavlink(drone, param_value(name, value))
 
@@ -2077,16 +2187,17 @@ def test_sim_faults_from_params_reads_each_fault():
     from edge_adapter.command_executor import sim_faults_from_params
     from edge_adapter.telemetry import SimFaults
 
-    assert sim_faults_from_params(0.0, 17.0, "SIM_GPS1_ENABLE", 1.0, 10000.0) == SimFaults(
+    # The RTL altitude comes in metres, whichever parameter it was read from.
+    assert sim_faults_from_params(0.0, 17.0, "SIM_GPS1_ENABLE", 1.0, 100.0) == SimFaults(
         battery_drain=False, battery_drain_factor=1.0, battery_capacity_limited=False, battery_capacity_ah=0.0,
         gps_loss=False, low_rtl_altitude=False, rtl_altitude_m=100.0)
     # A drain (17 x 4), a pack of 0.3 Ah, GPS off and the RTL altitude of FAULT_LOW_ALTITUDE.
-    faults = sim_faults_from_params(0.30000001192092896, 68.0, "SIM_GPS1_ENABLE", 0.0, 2000.0)
+    faults = sim_faults_from_params(0.30000001192092896, 68.0, "SIM_GPS1_ENABLE", 0.0, 20.0)
     assert faults.battery_drain and faults.battery_drain_factor == 4.0
     assert faults.battery_capacity_limited and faults.gps_loss and faults.low_rtl_altitude
     assert faults.rtl_altitude_m == 20.0
-    # Older firmware: SIM_GPS_DISABLE=1 is GPS off. ALT_HOLD_RTL -1 keeps the altitude, not a low one.
-    older = sim_faults_from_params(None, None, "SIM_GPS_DISABLE", 1.0, -1.0)
+    # Older firmware: SIM_GPS_DISABLE=1 is GPS off. ALT_HOLD_RTL -1 (cm, -0.01 m) keeps the altitude, not a low one.
+    older = sim_faults_from_params(None, None, "SIM_GPS_DISABLE", 1.0, -0.01)
     assert older.gps_loss is True and older.low_rtl_altitude is False
     assert older.battery_drain is None and older.battery_capacity_limited is None
     assert sim_faults_from_params(None, None, "SIM_GPS_DISABLE", 0.0, None).gps_loss is False
@@ -2102,13 +2213,27 @@ def test_faults_are_read_on_connect_and_change_nothing(fault_executor, reader, c
     answer_fault_read(fault_executor, scale=68)
 
     assert sent_param_reads(reader) == ["SIM_BATT_CAP_AH", "BATT_AMP_PERVLT", "SIM_GPS1_ENABLE", "SIM_GPS_DISABLE",
-                                        "ALT_HOLD_RTL"]
+                                        "RTL_ALTITUDE"]
     assert sent_param_sets(reader) == []
     assert fault_executor.take_results() == []
     faults = fault_executor.sim_faults(DRONE)
     assert faults.battery_drain is True and faults.battery_drain_factor == 4.0
     assert faults.gps_loss is False and faults.low_rtl_altitude is False
     assert "Sim fault read of drone 3: faults: battery drain x4 (ACCEPTED)" in caplog.text
+
+
+def test_fault_read_falls_back_to_alt_hold_rtl_in_centimetres(fault_executor, reader, clock):
+    # An older firmware: RTL_ALTITUDE does not answer, ALT_HOLD_RTL does, in cm; simFaults carries metres.
+    fault_executor.on_connect(DRONE)
+    fault_executor.tick()
+    answer_fault_read(fault_executor, rtl=None)
+    clock.advance(2)
+    fault_executor.tick()
+    fault_executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 2000))
+    assert sent_param_reads(reader)[-2:] == ["RTL_ALTITUDE", "ALT_HOLD_RTL"]
+    faults = fault_executor.sim_faults(DRONE)
+    assert faults.rtl_altitude_m == 20.0 and faults.low_rtl_altitude is True
+    assert fault_executor.rtl_altitude_param(DRONE) == "ALT_HOLD_RTL"
 
 
 def test_faults_are_read_again_after_every_fault_command(fault_executor, reader):
@@ -2127,14 +2252,14 @@ def test_faults_are_read_again_after_every_fault_command(fault_executor, reader)
     fault_executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 0))
     fault_executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))
     fault_executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
-    fault_executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 16000))
+    fault_executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
     fault_executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET))
     assert single_result(fault_executor).status is CommandStatus.ACCEPTED
     reads_before = len(sent_param_reads(reader))
     fault_executor.tick()
     answer_fault_read(fault_executor)
     assert sent_param_reads(reader)[reads_before:] == ["SIM_BATT_CAP_AH", "BATT_AMP_PERVLT", "SIM_GPS1_ENABLE",
-                                                       "ALT_HOLD_RTL"]
+                                                       "RTL_ALTITUDE"]
     faults = fault_executor.sim_faults(DRONE)
     assert (faults.battery_drain, faults.battery_capacity_limited, faults.gps_loss, faults.low_rtl_altitude) == (
         False, False, False, False)
@@ -2147,7 +2272,7 @@ def test_an_off_command_reads_the_faults_again_and_leaves_the_others(fault_execu
     assert single_result(fault_executor).status is CommandStatus.ACCEPTED
 
     fault_executor.tick()
-    answer_fault_read(fault_executor, scale=17, rtl=2000)
+    answer_fault_read(fault_executor, scale=17, rtl=20)
     faults = fault_executor.sim_faults(DRONE)
     assert faults.battery_drain is False
     assert faults.low_rtl_altitude is True

@@ -1,5 +1,7 @@
 package com.otonomc3.core.mission.api;
 
+import com.otonomc3.core.conflict.dto.CommandConflictDto;
+import com.otonomc3.core.conflict.service.CommandConflictChecker;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -63,6 +65,9 @@ class MissionControllerTest {
 	private MissionService service;
 
 	@MockitoBean
+	private CommandConflictChecker conflictChecker;
+
+	@MockitoBean
 	private MissionLaunchService launchService;
 
 	@Test
@@ -124,9 +129,15 @@ class MissionControllerTest {
 		when(service.validate(3, 1)).thenReturn(new MissionValidationDto(false,
 				List.of(new MissionLegDto(null, 0, false, List.of()), new MissionLegDto(0, 1, true, List.of("Kışla"))),
 				List.of()));
+		when(service.find(3)).thenReturn(new MissionDto(3L, "Artı", WAYPOINTS, false, null, null));
+		when(conflictChecker.checkMission(1, WAYPOINTS, false)).thenReturn(List.of(new CommandConflictDto(1, 2,
+				CommandConflictDto.CIRCLE, 40, 0, 30, true, "IHA-2'nin bekleme dairesine 40 m, aynı irtifa")));
 
 		mvc.perform(post("/api/missions/3/validate").param("droneId", "1"))
 				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.conflicts[0].peerDroneId").value(2))
+				.andExpect(jsonPath("$.conflicts[0].raisedClear").value(true))
+				.andExpect(jsonPath("$.conflicts[0].message").value("IHA-2'nin bekleme dairesine 40 m, aynı irtifa"))
 				.andExpect(jsonPath("$.ok").value(false))
 				.andExpect(jsonPath("$.legs[0].from").isEmpty())
 				.andExpect(jsonPath("$.legs[0].to").value(0))
@@ -204,6 +215,24 @@ class MissionControllerTest {
 	@Test
 	void assignNeedsADroneId() throws Exception {
 		mvc.perform(post("/api/missions/3/assign").contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void aLaunchWithAnAltitudeOffsetIsSentHigher() throws Exception {
+		when(launchService.launch(3, 1, 30)).thenReturn(new MissionLaunchDto(1, 3, "Şafak Operasyonu",
+				MissionLaunchStatus.TAKING_OFF, null, 130.0, UUID.randomUUID(), T0, T0));
+
+		mvc.perform(post("/api/missions/3/launch").contentType(MediaType.APPLICATION_JSON)
+						.content("{\"droneId\":1,\"altOffsetM\":30}"))
+				.andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.takeoffAlt").value(130.0));
+	}
+
+	@Test
+	void anAltitudeOffsetOver100IsRejected() throws Exception {
+		mvc.perform(post("/api/missions/3/launch").contentType(MediaType.APPLICATION_JSON)
+						.content("{\"droneId\":1,\"altOffsetM\":150}"))
 				.andExpect(status().isBadRequest());
 	}
 

@@ -1,5 +1,6 @@
 package com.otonomc3.core.route.api;
 
+import com.otonomc3.core.conflict.service.CommandConflictChecker;
 import com.otonomc3.core.route.dto.RoutePreviewDto;
 import com.otonomc3.core.route.dto.RoutePreviewRequestDto;
 import com.otonomc3.core.route.service.RouteService;
@@ -25,9 +26,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class RouteController {
 
 	private final RouteService service;
+	private final CommandConflictChecker conflictChecker;
 
-	public RouteController(RouteService service) {
+	public RouteController(RouteService service, CommandConflictChecker conflictChecker) {
 		this.service = service;
+		this.conflictChecker = conflictChecker;
 	}
 
 	@Operation(summary = "Rota önizlemesi",
@@ -50,7 +53,8 @@ public class RouteController {
 			@Parameter(description = "İHA'nın kimliği", example = "1")
 			@PathVariable int droneId,
 			@Valid @RequestBody RoutePreviewRequestDto request) {
-		return service.preview(droneId, request.lat(), request.lon());
+		return service.preview(droneId, request.lat(), request.lon())
+				.withConflicts(conflictChecker.check(droneId, request.lat(), request.lon(), request.alt()));
 	}
 
 }

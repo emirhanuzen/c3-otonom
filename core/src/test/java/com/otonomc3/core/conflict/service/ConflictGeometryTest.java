@@ -28,8 +28,7 @@ class ConflictGeometryTest {
 	private final ConflictDetector detector = new ConflictDetector(defaults());
 
 	static ConflictProperties defaults() {
-		return new ConflictProperties(true, Duration.ofSeconds(30), 150, 20, 50, 15, Duration.ofSeconds(15), 1.25, 2,
-				Duration.ofSeconds(5));
+		return ConflictProperties.defaults();
 	}
 
 	@Test
@@ -184,6 +183,64 @@ class ConflictGeometryTest {
 		assertThat(tracks).containsOnlyKeys(1);
 	}
 
+	// --- Turns (section 3.6) ---------------------------------------------------------------
+
+	@Test
+	void aTurningTrackFollowsItsArcUpToTheLimitThenFliesStraight() {
+		// 20 m/s north, 18 °/s to the right: a circle of radius 20 / (π/10) = 63.7 m centred east of it.
+		double radius = 20 / (Math.PI / 10);
+		Track turning = track(0, 0, 0, 20, 0, 1).turning(Math.PI / 10, Math.PI);
+
+		Track quarter = turning.after(5);
+		assertThat(east(quarter)).isCloseTo(radius, within(0.05));
+		assertThat(north(quarter)).isCloseTo(radius, within(0.05));
+		assertThat(quarter.ve()).isCloseTo(20, within(1e-6));
+		assertThat(quarter.isTurning()).isTrue();
+
+		Track half = turning.after(12); // half circle in 10 s, then 2 s straight south
+		assertThat(east(half)).isCloseTo(2 * radius, within(0.05));
+		assertThat(north(half)).isCloseTo(-40, within(0.05));
+		assertThat(half.vn()).isCloseTo(-20, within(1e-6));
+		assertThat(half.isTurning()).isFalse();
+		assertThat(half.altMsl()).isCloseTo(ALT0 + 12, within(1e-9));
+		// In steps or at once: the same place.
+		Track stepped = turning.after(4).after(4).after(4);
+		assertThat(east(stepped)).isCloseTo(east(half), within(0.01));
+		assertThat(north(stepped)).isCloseTo(north(half), within(0.01));
+	}
+
+	@Test
+	void twoDronesCirclingSideBySideAreNoConflictThoughTheirTangentsMeet() {
+		// Head on along their tangents, 300 m apart; each turns away to the left at 18 °/s (circles 199 m apart).
+		Track a = track(0, 0, 0, 0, 20, 0);
+		Track b = track(300, 0, 0, 0, -20, 0);
+		assertThat(assess(a, b).level()).isEqualTo(ConflictLevel.CRITICAL);
+
+		ConflictAssessment turning = assess(a.turning(-Math.PI / 10, Math.PI), b.turning(-Math.PI / 10, Math.PI));
+
+		assertThat(turning.level()).isEqualTo(ConflictLevel.NONE);
+		assertThat(turning.cpaHorizontalM()).isGreaterThan(150); // briefly nearer while they turn away, then apart
+		assertThat(turning.tLosWarningS()).isNull();
+		// Nothing is raised, but an active alarm is kept: the straight line still sees the risk, and an alarm clears
+		// only when both predictions say safe.
+		assertThat(turning.releaseLevel()).isEqualTo(ConflictLevel.CRITICAL);
+	}
+
+	@Test
+	void aDroneTurningIntoAnotherOnesPathIsAConflictTheStraightLineMisses() {
+		// a flies north; b, 300 m east and 300 m north of it, flies south: straight on they pass 300 m apart. b turns
+		// right by 90° onto west, across a's path: on its arc they come within about 71 m.
+		Track a = track(0, 0, 0, 20, 0, 0);
+		Track b = track(300, 300, 0, -20, 0, 0);
+		assertThat(assess(a, b).level()).isEqualTo(ConflictLevel.NONE);
+
+		ConflictAssessment turning = assess(a, b.turning(Math.PI / 10, Math.PI / 2));
+
+		assertThat(turning.level()).isEqualTo(ConflictLevel.WARNING);
+		assertThat(turning.tLosWarningS()).isNotNull();
+		assertThat(turning.cpaHorizontalM()).isCloseTo(70.7, within(3.0));
+	}
+
 	// --- Helpers -------------------------------------------------------------------------
 
 	private ConflictAssessment assess(Track low, Track high) {
@@ -197,6 +254,10 @@ class ConflictGeometryTest {
 		double lat = LAT0 + Math.toDegrees(y / ConflictGeometry.EARTH_RADIUS_M);
 		double lon = LON0 + Math.toDegrees(x / (ConflictGeometry.EARTH_RADIUS_M * Math.cos(Math.toRadians(LAT0))));
 		return new Track(lat, lon, ALT0 + z, vn, ve, vUp, true);
+	}
+
+	private static double east(Track track) {
+		return Math.toRadians(track.lon() - LON0) * ConflictGeometry.EARTH_RADIUS_M * Math.cos(Math.toRadians(LAT0));
 	}
 
 	private static double north(Track track) {
