@@ -8,7 +8,7 @@
  *
  * simFaults comes from the edge adapter, which reads the SITL parameters when it connects and after every FAULT_*
  * command: { batteryDrain, batteryDrainFactor, batteryCapacityLimited, batteryCapacityAh, gpsLoss, lowRtlAltitude,
- * rtlAltitudeM }, each null when unknown; the whole object is null when nothing could be read.
+ * rtlAltitudeM, gpsSpoofing }, each null when unknown; the whole object is null when nothing could be read.
  */
 (function (root) {
 	/** The label of FAULT_RESET everywhere (test page button, command history, toasts). */
@@ -58,6 +58,16 @@
 				+ `"${RESET_LABEL}" ile kapanır.`,
 		},
 		{
+			key: 'gpsSpoofing',
+			badge: 'GPS sahte',
+			label: () => 'GPS sahteciliği',
+			description: 'SITL\'in GPS\'i gerçek konumdan uzaklaşır: hız glitch\'iyle (SIM_GPS1_GLTV) yavaşça, '
+				+ 'yaklaşık 4 m/s kuzeydoğuya ve 0,5 m/s yukarı; eski firmware\'de konum glitch\'iyle (SIM_GPS1_GLTCH, '
+				+ 'SIM_GPS_GLITCH) bir anda yaklaşık 200 m ve 40 m. Barometre ve hava hızı doğru kalır, çekirdeğin GPS '
+				+ 'sahteciliği tespiti denenir. Kalıcıdır; "Sahteciliği durdur" ya da '
+				+ `"${RESET_LABEL}" ile kapanır.`,
+		},
+		{
 			key: 'lowRtlAltitude',
 			badge: 'Alçak irtifa',
 			label: (f) => (f?.rtlAltitudeM != null && f.lowRtlAltitude
@@ -95,6 +105,15 @@
 			off: { type: 'FAULT_GPS_LOSS', params: { enabled: false } },
 			offHint: 'SITL\'in GPS\'i kapanır, konum kaybolur',
 			onHint: 'SITL\'in GPS\'i yeniden açılır',
+		},
+		{
+			key: 'gpsSpoofing',
+			offText: 'GPS sahteciliği',
+			onText: 'Sahteciliği durdur',
+			on: { type: 'FAULT_GPS_SPOOF', params: { enabled: true } },
+			off: { type: 'FAULT_GPS_SPOOF', params: { enabled: false } },
+			offHint: 'SITL\'in GPS konumu yavaşça kaydırılır (SIM_GPS1_GLTV; eski firmware\'de bir anda kayar)',
+			onHint: 'GPS kaydırması sıfırlanır, konum gerçeğe döner',
 		},
 		{
 			key: 'lowRtlAltitude',

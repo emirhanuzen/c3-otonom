@@ -1002,8 +1002,9 @@ body.drawer-open .leaflet-top.leaflet-left {
 	justify-content: center;
 }
 
-/* "SİM ARIZASI: BOŞALTMA" (sim profile only), on its own line under the values. */
-.drone-list .sim-fault {
+/* "GPS ŞÜPHELİ" / "GPS SAHTECİLİĞİ" (GPS spoofing symptoms) and "SİM ARIZASI: BOŞALTMA" (sim profile only), each on its
+   own line under the values. */
+.drone-list :is(.gps-spoof, .sim-fault) {
 	grid-column: 2 / 9;
 	justify-self: start;
 }

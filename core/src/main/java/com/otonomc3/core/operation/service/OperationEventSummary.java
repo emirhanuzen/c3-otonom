@@ -31,6 +31,7 @@ final class OperationEventSummary {
 			Map.entry(CommandType.FENCE_UPLOAD, "Otopilot bölgeleri"),
 			Map.entry(CommandType.FAULT_BATTERY_DRAIN, "Bataryayı boşalt"),
 			Map.entry(CommandType.FAULT_GPS_LOSS, "GPS arızası"),
+			Map.entry(CommandType.FAULT_GPS_SPOOF, "GPS sahteciliği"),
 			Map.entry(CommandType.FAULT_LOW_ALTITUDE, "Alçak irtifa"),
 			Map.entry(CommandType.FAULT_LINK_DROP, "Bağlantıyı kes"),
 			Map.entry(CommandType.FAULT_RESET, "Sıfırla"),

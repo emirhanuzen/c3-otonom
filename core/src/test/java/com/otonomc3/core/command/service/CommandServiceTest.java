@@ -780,6 +780,15 @@ class CommandServiceTest {
 		assertThat(CommandValidator.validate(CommandType.RTL, Map.of("ignored", 1))).isEmpty();
 	}
 
+	@Test
+	void gpsSpoofNeedsBooleanLikeGpsLoss() {
+		assertThat(CommandValidator.validate(CommandType.FAULT_GPS_SPOOF, Map.of("enabled", false, "x", 1)))
+				.isEqualTo(Map.of("enabled", false));
+		assertThatThrownBy(() -> CommandValidator.validate(CommandType.FAULT_GPS_SPOOF, Map.of()))
+				.isInstanceOf(InvalidCommandException.class);
+		assertThat(CommandType.FAULT_GPS_SPOOF.isSimFault()).isTrue();
+	}
+
 	// --- results ---------------------------------------------------------------------
 
 	@Test

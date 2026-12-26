@@ -6,6 +6,9 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 
+import com.otonomc3.core.alarm.dto.AlarmDto;
+import com.otonomc3.core.alarm.rule.AlarmSeverity;
+import com.otonomc3.core.alarm.rule.AlarmType;
 import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
@@ -15,6 +18,22 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class OperationEventSummaryTest {
+
+	@Test
+	void aGpsSpoofingAlarmGoesToTheLogWithItsSymptoms() {
+		// docs/design/gps-sahteciligi.md, section 4: raised as a warning, then escalated with the second symptom.
+		Instant t0 = Instant.parse("2026-12-27T10:00:00Z");
+		AlarmDto warning = new AlarmDto(7L, 2, AlarmType.GPS_SPOOFING, AlarmSeverity.WARNING,
+				"GPS sahteciliği şüphesi: Konum sıçraması: 400 m / 1,0 sn (en fazla 83 m)", t0, t0, null, null, null, true,
+				false);
+		assertThat(OperationEventSummary.raised(warning))
+				.isEqualTo("IHA-2: Uyarı: GPS sahteciliği şüphesi: Konum sıçraması: 400 m / 1,0 sn (en fazla 83 m)");
+		AlarmDto critical = new AlarmDto(7L, 2, AlarmType.GPS_SPOOFING, AlarmSeverity.CRITICAL,
+				"GPS sahteciliği olası: Konum sıçraması: 400 m; EKF GPS'i reddediyor: varyans 0,95", t0,
+				t0.plusSeconds(5), null, null, null, true, false);
+		assertThat(OperationEventSummary.escalated(critical)).isEqualTo("IHA-2: Alarm kritik seviyeye yükseldi: "
+				+ "GPS sahteciliği olası: Konum sıçraması: 400 m; EKF GPS'i reddediyor: varyans 0,95");
+	}
 
 	@Test
 	void anAcceptedCommandNeedsNoReason() {

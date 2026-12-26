@@ -43,6 +43,8 @@ class CommandType(enum.Enum):
     # Simulator faults; they only work against SITL, whose SIM_* parameters they change.
     FAULT_BATTERY_DRAIN = "FAULT_BATTERY_DRAIN"
     FAULT_GPS_LOSS = "FAULT_GPS_LOSS"            # params: enabled (true = GPS lost)
+    # params: enabled (true = the simulated GPS drifts away from the true position, false = back to it)
+    FAULT_GPS_SPOOF = "FAULT_GPS_SPOOF"
     FAULT_LOW_ALTITUDE = "FAULT_LOW_ALTITUDE"
     FAULT_LINK_DROP = "FAULT_LINK_DROP"          # params: seconds (1..60)
     FAULT_RESET = "FAULT_RESET"
@@ -144,7 +146,7 @@ def validate_params(command_type, params):
     if command_type is CommandType.LAND:
         return _land(params)
 
-    if command_type is CommandType.FAULT_GPS_LOSS:
+    if command_type in (CommandType.FAULT_GPS_LOSS, CommandType.FAULT_GPS_SPOOF):
         enabled = params.get("enabled")
         if not isinstance(enabled, bool):
             raise InvalidParams("enabled (true or false) is required")

@@ -114,7 +114,7 @@ def test_first_heartbeat_requests_the_stream_and_fence_status():
     reader._handle(link, heartbeat, now=1.0)
 
     names = [name for name, _ in link.conn.mav.sent]
-    assert names == ["request_data_stream", "command_long", "command_long", "command_long", "command_long"]
+    assert names == ["request_data_stream"] + ["command_long"] * 6
     interval = link.conn.mav.sent[1][1]
     assert interval[2] == mavlink.MAV_CMD_SET_MESSAGE_INTERVAL
     assert interval[4] == mavlink.MAVLINK_MSG_ID_FENCE_STATUS
@@ -128,6 +128,12 @@ def test_first_heartbeat_requests_the_stream_and_fence_status():
     mission_current = link.conn.mav.sent[4][1]
     assert (mission_current[2], mission_current[4], mission_current[5]) == (
         mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, mavlink.MAVLINK_MSG_ID_MISSION_CURRENT, 1_000_000)
+    # The GPS spoofing detection's EKF health (2 Hz) and wind estimate (1 Hz).
+    ekf = link.conn.mav.sent[5][1]
+    assert (ekf[2], ekf[4], ekf[5]) == (mavlink.MAV_CMD_SET_MESSAGE_INTERVAL,
+                                        mavlink.MAVLINK_MSG_ID_EKF_STATUS_REPORT, 500_000)
+    wind = link.conn.mav.sent[6][1]
+    assert (wind[2], wind[4], wind[5]) == (mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, mavlink.MAVLINK_MSG_ID_WIND, 1_000_000)
 
 
 def test_replies_from_other_components_are_ignored():

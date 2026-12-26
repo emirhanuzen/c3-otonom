@@ -27,22 +27,32 @@ public record TelemetryMessageDto(
 		Attitude attitude,
 		Terrain terrain,
 		Navigation navigation,
-		SimFaults simFaults) {
+		SimFaults simFaults,
+		Ekf ekf,
+		Wind wind) {
 
 	public static final int SCHEMA_VERSION = 2;
+
+	/** Without the EKF health and the wind (publishers before they were added). */
+	public TelemetryMessageDto(Integer schemaVersion, UUID sessionId, Integer droneId, Long seq, Instant timestamp,
+			Position position, Velocity velocity, Battery battery, Gps gps, Status status, Home home,
+			Attitude attitude, Terrain terrain, Navigation navigation, SimFaults simFaults) {
+		this(schemaVersion, sessionId, droneId, seq, timestamp, position, velocity, battery, gps, status, home,
+				attitude, terrain, navigation, simFaults, null, null);
+	}
 
 	/** Without the home and the attitude (unknown). */
 	public TelemetryMessageDto(Integer schemaVersion, UUID sessionId, Integer droneId, Long seq, Instant timestamp,
 			Position position, Velocity velocity, Battery battery, Gps gps, Status status) {
 		this(schemaVersion, sessionId, droneId, seq, timestamp, position, velocity, battery, gps, status, null, null,
-				null, null, null);
+				null, null, null, null, null);
 	}
 
 	/** Without the attitude (unknown; publishers before it was added). */
 	public TelemetryMessageDto(Integer schemaVersion, UUID sessionId, Integer droneId, Long seq, Instant timestamp,
 			Position position, Velocity velocity, Battery battery, Gps gps, Status status, Home home) {
 		this(schemaVersion, sessionId, droneId, seq, timestamp, position, velocity, battery, gps, status, home, null,
-				null, null, null);
+				null, null, null, null, null);
 	}
 
 	/** Without the terrain and the navigation (publishers before they were added). */
@@ -50,7 +60,7 @@ public record TelemetryMessageDto(
 			Position position, Velocity velocity, Battery battery, Gps gps, Status status, Home home,
 			Attitude attitude) {
 		this(schemaVersion, sessionId, droneId, seq, timestamp, position, velocity, battery, gps, status, home,
-				attitude, null, null, null);
+				attitude, null, null, null, null, null);
 	}
 
 	/** Without the simulator faults (publishers before they were added, and real aircraft). */
@@ -58,7 +68,7 @@ public record TelemetryMessageDto(
 			Position position, Velocity velocity, Battery battery, Gps gps, Status status, Home home,
 			Attitude attitude, Terrain terrain, Navigation navigation) {
 		this(schemaVersion, sessionId, droneId, seq, timestamp, position, velocity, battery, gps, status, home,
-				attitude, terrain, navigation, null);
+				attitude, terrain, navigation, null, null, null);
 	}
 
 	/**
@@ -75,10 +85,21 @@ public record TelemetryMessageDto(
 	 * @param gpsLoss                the simulated GPS is off (SIM_GPS1_ENABLE=0 or SIM_GPS_DISABLE=1)
 	 * @param lowRtlAltitude         the RTL altitude (RTL_ALTITUDE, or ALT_HOLD_RTL before ArduPlane 4.5) is 20 m or lower (FAULT_LOW_ALTITUDE)
 	 * @param rtlAltitudeM           the RTL altitude in metres, whichever parameter it was read from
+	 * @param gpsSpoofing            a simulated GPS glitch is on (SIM_GPS1_GLTV, SIM_GPS1_GLTCH or SIM_GPS_GLITCH not 0;
+	 *                               FAULT_GPS_SPOOF); added later, null from older adapters
 	 */
 	@JsonIgnoreProperties(ignoreUnknown = true)
 	public record SimFaults(Boolean batteryDrain, Double batteryDrainFactor, Boolean batteryCapacityLimited,
-			Double batteryCapacityAh, Boolean gpsLoss, Boolean lowRtlAltitude, Double rtlAltitudeM) {
+			Double batteryCapacityAh, Boolean gpsLoss, Boolean lowRtlAltitude, Double rtlAltitudeM,
+			Boolean gpsSpoofing) {
+
+		/** Without the GPS spoofing (unknown; adapters before it was added). */
+		public SimFaults(Boolean batteryDrain, Double batteryDrainFactor, Boolean batteryCapacityLimited,
+				Double batteryCapacityAh, Boolean gpsLoss, Boolean lowRtlAltitude, Double rtlAltitudeM) {
+			this(batteryDrain, batteryDrainFactor, batteryCapacityLimited, batteryCapacityAh, gpsLoss, lowRtlAltitude,
+					rtlAltitudeM, null);
+		}
+
 	}
 
 	/** The terrain under the drone, as terrainStatus says (MAVLink TERRAIN_REPORT). */
@@ -152,8 +173,51 @@ public record TelemetryMessageDto(
 	public record Battery(Integer percent, Double voltage) {
 	}
 
+	/**
+	 * @param lat         the receiver's own (raw) latitude, MAVLink GPS_RAW_INT; unlike position, which is the EKF's
+	 *                    filtered estimate. Null below a 3D fix and from older adapters (added without a schema
+	 *                    version change), like the four below
+	 * @param lon         the raw longitude
+	 * @param altMsl      the raw altitude, metres above mean sea level
+	 * @param groundSpeed the receiver's ground speed, m/s (GPS_RAW_INT.vel)
+	 * @param hdop        horizontal dilution of precision (GPS_RAW_INT.eph / 100)
+	 */
 	@JsonIgnoreProperties(ignoreUnknown = true)
-	public record Gps(Integer fixType, Integer satellites) {
+	public record Gps(Integer fixType, Integer satellites, Double lat, Double lon, Double altMsl, Double groundSpeed,
+			Double hdop) {
+
+		/** Without the raw solution (unknown; publishers before it was added). */
+		public Gps(Integer fixType, Integer satellites) {
+			this(fixType, satellites, null, null, null, null, null);
+		}
+
+	}
+
+	/** EKF_STATUS_REPORT.flags bit ArduPilot's EKF3 sets while GPS glitching affects its navigation. */
+	public static final int EKF_GPS_GLITCHING = 1 << 15;
+
+	/**
+	 * The autopilot's EKF health (MAVLink EKF_STATUS_REPORT); added without a schema version change, null from older
+	 * adapters. The variances are ArduPilot's test ratios: 1 or more means the measurement is rejected.
+	 */
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record Ekf(Integer flags, Double velocityVariance, Double posHorizVariance, Double posVertVariance) {
+
+		/** The EKF_GPS_GLITCHING flag; null when the flags are unknown. */
+		public Boolean gpsGlitching() {
+			return flags == null ? null : (flags & EKF_GPS_GLITCHING) != 0;
+		}
+
+	}
+
+	/**
+	 * The autopilot's wind estimate (MAVLink WIND); added without a schema version change, null from older adapters.
+	 *
+	 * @param speed     m/s, horizontal
+	 * @param direction degrees, where the wind comes from
+	 */
+	@JsonIgnoreProperties(ignoreUnknown = true)
+	public record Wind(Double speed, Double direction) {
 	}
 
 	/**

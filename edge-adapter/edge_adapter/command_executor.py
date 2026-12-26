@@ -131,6 +131,24 @@ RTL_ALTITUDE_NOT_FOUND = (f"RTL altitude parameter not found (no answer for {PAR
 # a firmware has one or the other, so the adapter asks which one exists.
 PARAM_GPS_ENABLE = "SIM_GPS1_ENABLE"
 PARAM_GPS_DISABLE = "SIM_GPS_DISABLE"
+# FAULT_GPS_SPOOF (docs/design/gps-sahteciligi.md, section 6). SITL's GPS glitches are Vector3 parameters, one
+# name per axis (<prefix>_X/_Y/_Z). Checked in ~/ardupilot (ArduPlane 4.8.0-dev, libraries/SITL/SIM_GPS.cpp):
+# - SIM_GPS1_GLTV: velocity glitch, m/s NED, added to the GPS velocity, and the position drifts with it, so the two
+#   stay consistent (a slow, careful spoofing). The drift is forgotten once all three are 0. Newer firmware only.
+# - SIM_GPS1_GLTCH: fixed position offset, degrees of latitude / longitude and metres; called SIM_GPS_GLITCH
+#   before ArduPilot 4.6 (SITL.cpp "6 was GPS_GLITCH"). A firmware has one of the two names.
+# The spoof uses GLTV when the firmware has it (a slow drift), else the position glitch (an offset at once).
+PARAM_GPS_VEL_GLITCH = "SIM_GPS1_GLTV"
+PARAM_GPS_GLITCH = "SIM_GPS1_GLTCH"
+PARAM_GPS_GLITCH_OLD = "SIM_GPS_GLITCH"
+GPS_GLITCH_AXES = ("X", "Y", "Z")
+# North 3, east 3 (about 4.2 m/s towards north-east) and up 0.5 m/s (NED: down is positive): in a minute about
+# 250 m sideways and 30 m up, while the barometer and the airspeed stay true.
+GPS_SPOOF_VELOCITY = (3.0, 3.0, -0.5)
+# Without GLTV: about 220 m north, 170 m east (at 38.6 deg latitude) and 40 m up, at once.
+GPS_SPOOF_OFFSET = (0.002, 0.002, 40.0)
+GPS_SPOOF_NOT_FOUND = (f"GPS spoofing parameters not found (no answer for {PARAM_GPS_VEL_GLITCH}_X, "
+                       f"{PARAM_GPS_GLITCH}_X or {PARAM_GPS_GLITCH_OLD}_X)")
 
 # The landing sequence of ROUTE / MISSION_UPLOAD flies over home at the RTL altitude (RTL_ALTITUDE or
 # ALT_HOLD_RTL, read before each such upload); this when it cannot be read or is negative (-1 = keep the altitude).
@@ -228,6 +246,9 @@ class CommandExecutor:
         self._running = {}                 # drone_id -> _Run
         self._results = []                 # finished, not yet taken by the main loop
         self._gps_param = {}               # drone_id -> PARAM_GPS_ENABLE or PARAM_GPS_DISABLE
+        # drone_id -> (PARAM_GPS_VEL_GLITCH or None, PARAM_GPS_GLITCH / PARAM_GPS_GLITCH_OLD or None): the GPS glitch
+        # parameters this firmware has, looked up once per link (_find_spoof_params)
+        self._spoof_params = {}
         self._rtl_param = {}               # drone_id -> (name, units per metre) of RTL_ALTITUDE_PARAMS that answered
         self._link_drop_until = {}         # drone_id -> monotonic time the telemetry drop ends
         self._prearm = defaultdict(lambda: deque(maxlen=PREARM_MEMORY))  # drone_id -> (monotonic, text)
@@ -310,6 +331,7 @@ class CommandExecutor:
         """An autopilot answered on a newly opened link (MavlinkReader.add_connect_listener): read its faults.
         The RTL altitude parameter is looked up again: the aircraft behind the new link may run another firmware."""
         self._rtl_param.pop(drone_id, None)
+        self._spoof_params.pop(drone_id, None)
         if self._read_sim_faults:
             self._fault_reads.add(drone_id)
 
@@ -477,7 +499,8 @@ class CommandExecutor:
         scale = yield from self._try_read_param(drone_id, PARAM_BATT_AMP_PERVLT)
         gps_name, gps_value = yield from self._try_read_gps(drone_id)
         _, _, rtl = yield from self._read_rtl_altitude(drone_id)
-        faults = sim_faults_from_params(capacity, scale, gps_name, gps_value, rtl)
+        spoofing = yield from self._read_spoofing(drone_id)
+        faults = sim_faults_from_params(capacity, scale, gps_name, gps_value, rtl, gps_spoofing=spoofing)
         self._sim_faults[drone_id] = faults
         return f"faults: {_fault_summary(faults)}"
 
@@ -578,6 +601,8 @@ class CommandExecutor:
             return (yield from self._battery_drain(drone_id))
         if kind is CommandType.FAULT_GPS_LOSS:
             return (yield from self._set_gps(drone_id, gps_on=not params["enabled"]))
+        if kind is CommandType.FAULT_GPS_SPOOF:
+            return (yield from self._gps_spoof(drone_id, params["enabled"]))
         if kind is CommandType.FAULT_LOW_ALTITUDE:
             altitude = yield from self._set_rtl_altitude(drone_id, LOW_RTL_ALTITUDE_M)
             rtl = yield from self._command_long(drone_id, mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH)
@@ -608,8 +633,11 @@ class CommandExecutor:
             current = yield from self._try_set_param(drone_id, PARAM_BATT_AMP_PERVLT, SITL_AMP_PER_VOLT)
             gps = yield from self._set_gps(drone_id, gps_on=True)
             altitude = yield from self._set_rtl_altitude(drone_id, self.rtl_altitude_m(drone_id))
+            # Not fatal either: a firmware without the glitch parameters (not SITL) has no spoofing to undo.
+            spoof = yield from self._reset_spoof(drone_id)
             charge = yield from self._reset_battery(drone_id)
-            return f"faults reset: {battery}, {current}, {gps}, {altitude}, {charge}, link drop cancelled"
+            return (f"faults reset: {battery}, {current}, {gps}, {altitude}, {spoof}, {charge}, "
+                    "link drop cancelled")
         raise _Outcome(CommandStatus.REJECTED, f"unsupported command type {kind.value}")
 
     def _connection(self, drone_id):
@@ -1067,6 +1095,78 @@ class CommandExecutor:
         self._gps_param[drone_id] = name
         return name
 
+    # --- GPS spoofing (FAULT_GPS_SPOOF) -------------------------------------------------
+    def _find_spoof_params(self, drone_id):
+        """(velocity glitch prefix or None, position glitch prefix or None) of this firmware, looked up once per
+        link: SIM_GPS1_GLTV_X first, then SIM_GPS1_GLTCH_X and SIM_GPS_GLITCH_X together (the one that answers
+        exists). Each lookup is optional; (None, None) when it is not SITL."""
+        known = self._spoof_params.get(drone_id)
+        if known is not None:
+            return known
+        velocity = yield from self._try_read_param(drone_id, f"{PARAM_GPS_VEL_GLITCH}_X")
+        names = (f"{PARAM_GPS_GLITCH}_X", f"{PARAM_GPS_GLITCH_OLD}_X")
+        conn = self._connection(drone_id)
+        for name in names:
+            conn.mav.param_request_read_send(drone_id, AUTOPILOT, name.encode("ascii"), -1)
+        reply = yield _Await(f"PARAM_VALUE for {names[0]} or {names[1]}",
+                             lambda m: m.get_type() == "PARAM_VALUE" and _param_id(m) in names,
+                             timeout_s=OPTIONAL_PARAM_TIMEOUT_S, optional=True)
+        position = None if reply is None else _param_id(reply)[:-len("_X")]
+        found = (PARAM_GPS_VEL_GLITCH if velocity is not None else None, position)
+        self._spoof_params[drone_id] = found
+        return found
+
+    def _set_axes(self, drone_id, prefix, values):
+        """<prefix>_X, _Y and _Z set to values, each checked with its PARAM_VALUE."""
+        parts = []
+        for axis, value in zip(GPS_GLITCH_AXES, values):
+            parts.append((yield from self._set_param(drone_id, f"{prefix}_{axis}", value)))
+        return ", ".join(parts)
+
+    def _gps_spoof(self, drone_id, enabled):
+        """On: the velocity glitch (slow drift) when the firmware has it, else the position glitch (an offset at
+        once). Off: every glitch parameter the firmware has back to 0. FAILED when it has none."""
+        velocity, position = yield from self._find_spoof_params(drone_id)
+        if velocity is None and position is None:
+            raise _Outcome(CommandStatus.FAILED, GPS_SPOOF_NOT_FOUND)
+        if not enabled:
+            detail = yield from self._zero_glitches(drone_id, velocity, position)
+            return f"GPS spoofing off: {detail}"
+        if velocity is not None:
+            detail = yield from self._set_axes(drone_id, velocity, GPS_SPOOF_VELOCITY)
+            return f"GPS spoofing on (slow drift): {detail}"
+        detail = yield from self._set_axes(drone_id, position, GPS_SPOOF_OFFSET)
+        return f"GPS spoofing on (position offset at once): {detail}"
+
+    def _zero_glitches(self, drone_id, velocity, position):
+        parts = []
+        for prefix in (velocity, position):
+            if prefix is not None:
+                parts.append((yield from self._set_axes(drone_id, prefix, (0.0, 0.0, 0.0))))
+        return ", ".join(parts)
+
+    def _reset_spoof(self, drone_id):
+        """FAULT_RESET's part: every glitch parameter back to 0; skipped (not fatal) when the firmware has none."""
+        velocity, position = yield from self._find_spoof_params(drone_id)
+        if velocity is None and position is None:
+            return "GPS glitch skipped (no parameters)"
+        return (yield from self._zero_glitches(drone_id, velocity, position))
+
+    def _read_spoofing(self, drone_id):
+        """True when a glitch parameter is not 0, False when all that answered are 0, None when none answered."""
+        velocity, position = yield from self._find_spoof_params(drone_id)
+        values = []
+        for prefix in (velocity, position):
+            if prefix is None:
+                continue
+            for axis in GPS_GLITCH_AXES:
+                value = yield from self._try_read_param(drone_id, f"{prefix}_{axis}")
+                if value is not None:
+                    values.append(value)
+        if not values:
+            return None
+        return any(abs(value) > 1e-6 for value in values)
+
     @staticmethod
     def _await_ack(command):
         # IN_PROGRESS is not the final answer; keep waiting for the next ACK.
@@ -1082,17 +1182,19 @@ class CommandExecutor:
         return f"{_command_name(command)} accepted"
 
 
-def sim_faults_from_params(capacity_ah, amp_per_volt, gps_param, gps_value, rtl_m):
+def sim_faults_from_params(capacity_ah, amp_per_volt, gps_param, gps_value, rtl_m, gps_spoofing=None):
     """The SimFaults these SITL parameter values mean; None when none of them is known.
 
     - battery drain: BATT_AMP_PERVLT is not SITL's 17 (FAULT_BATTERY_DRAIN sets 17 x BATTERY_DRAIN_FACTOR);
     - battery capacity limited: SIM_BATT_CAP_AH is not 0 (unlimited), so the simulated pack runs flat;
     - GPS loss: SIM_GPS1_ENABLE is 0, or SIM_GPS_DISABLE is 1 (older firmware);
     - low RTL altitude: the RTL altitude (metres, from RTL_ALTITUDE or ALT_HOLD_RTL) between 0 and
-      LOW_RTL_ALTITUDE_M (FAULT_LOW_ALTITUDE); -1 keeps the altitude.
+      LOW_RTL_ALTITUDE_M (FAULT_LOW_ALTITUDE); -1 keeps the altitude;
+    - GPS spoofing: gps_spoofing as _read_spoofing found it (a GPS glitch parameter is not 0).
     Each is None when its parameter is unknown.
     """
-    if capacity_ah is None and amp_per_volt is None and gps_value is None and rtl_m is None:
+    if (capacity_ah is None and amp_per_volt is None and gps_value is None and rtl_m is None
+            and gps_spoofing is None):
         return None
     drain = None if amp_per_volt is None else not math.isclose(amp_per_volt, SITL_AMP_PER_VOLT, rel_tol=1e-4)
     limited = None if capacity_ah is None else not math.isclose(capacity_ah, SITL_BATT_CAP_AH_UNLIMITED,
@@ -1111,6 +1213,7 @@ def sim_faults_from_params(capacity_ah, amp_per_volt, gps_param, gps_value, rtl_
         gps_loss=gps_loss,
         low_rtl_altitude=None if rtl_m is None else 0 <= rtl_m <= LOW_RTL_ALTITUDE_M,
         rtl_altitude_m=rtl_m,
+        gps_spoofing=gps_spoofing,
     )
 
 
@@ -1125,6 +1228,8 @@ def _fault_summary(faults):
         active.append(f"battery capacity {faults.battery_capacity_ah:g} Ah")
     if faults.gps_loss:
         active.append("GPS off")
+    if faults.gps_spoofing:
+        active.append("GPS spoofing")
     if faults.low_rtl_altitude:
         active.append(f"RTL altitude {faults.rtl_altitude_m:g} m")
     return ", ".join(active) if active else "none"

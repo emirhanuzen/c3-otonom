@@ -7,12 +7,14 @@ import static org.mockito.Mockito.lenient;
 
 import java.util.Optional;
 
+import com.otonomc3.core.alarm.rule.AlarmSeverity;
 import com.otonomc3.core.bingo.dto.ImpactPointDto;
 import com.otonomc3.core.bingo.service.BatteryConsumptionTracker;
 import com.otonomc3.core.bingo.service.ReturnBatteryEstimator;
 import com.otonomc3.core.bingo.service.ReturnEstimate;
 import com.otonomc3.core.command.service.CommandType;
 import com.otonomc3.core.config.BingoProperties;
+import com.otonomc3.core.config.GpsSpoofingProperties;
 import com.otonomc3.core.config.SimProperties;
 import com.otonomc3.core.drone.dto.DroneStateResponseDto;
 import com.otonomc3.core.drone.mapper.DroneMapperImpl;
@@ -20,6 +22,9 @@ import com.otonomc3.core.landing.service.LandingPlan;
 import com.otonomc3.core.landing.service.LandingService;
 import com.otonomc3.core.mission.service.MissionProgress;
 import com.otonomc3.core.mission.service.MissionProgressService;
+import com.otonomc3.core.spoofing.dto.GpsSpoofingDto;
+import com.otonomc3.core.spoofing.service.GpsSpoofSymptom;
+import com.otonomc3.core.spoofing.service.GpsSpoofingDetector;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,7 +48,8 @@ class DroneStateAssemblerTest {
 	void setUp() {
 		assembler = new DroneStateAssembler(new FlightPhaseResolver(), missionProgress, new SimProperties(false),
 				new DroneMapperImpl(), new ReturnBatteryEstimator(BingoProperties.defaults(),
-				new BatteryConsumptionTracker(BingoProperties.defaults()), landingService));
+				new BatteryConsumptionTracker(BingoProperties.defaults()), landingService),
+				new GpsSpoofingDetector(GpsSpoofingProperties.defaults()));
 		lenient().when(missionProgress.progress(any())).thenReturn(Optional.empty());
 		lenient().when(missionProgress.assigned(1)).thenReturn(Optional.empty());
 	}
@@ -77,10 +83,39 @@ class DroneStateAssemblerTest {
 
 		DroneStateAssembler sim = new DroneStateAssembler(new FlightPhaseResolver(), missionProgress,
 				new SimProperties(true), new DroneMapperImpl(), new ReturnBatteryEstimator(BingoProperties.defaults(),
-				new BatteryConsumptionTracker(BingoProperties.defaults()), landingService));
+				new BatteryConsumptionTracker(BingoProperties.defaults()), landingService),
+				new GpsSpoofingDetector(GpsSpoofingProperties.defaults()));
 		assertThat(sim.assemble(state).simFaults()).isEqualTo(faults);
 		// An adapter that read none of them (or an older one): none.
 		assertThat(sim.assemble(drone().armed(false).altRel(0.0).state()).simFaults()).isNull();
+	}
+
+	@Test
+	void theGpsSpoofingSymptomsOfTheLastEvaluationArePassedOn() {
+		GpsSpoofingDetector detector = new GpsSpoofingDetector(GpsSpoofingProperties.defaults());
+		DroneStateAssembler withDetector = new DroneStateAssembler(new FlightPhaseResolver(), missionProgress,
+				new SimProperties(false), new DroneMapperImpl(), new ReturnBatteryEstimator(BingoProperties.defaults(),
+				new BatteryConsumptionTracker(BingoProperties.defaults()), landingService), detector);
+		DroneLiveState state = drone().mode("AUTO").armed(true).altRel(150.0).groundSpeed(22.0).battery(75).state();
+		assertThat(withDetector.assemble(state).gpsSpoofing()).isNull();
+
+		// Two raw GPS positions 1 s and 500 m apart at 22 m/s: a position jump, one symptom.
+		detector.evaluate(1, gpsAt(state.message(), 38.6, 0), Telemetry.T0);
+		detector.evaluate(1, gpsAt(state.message(), 38.6045, 1), Telemetry.T0.plusSeconds(1));
+		GpsSpoofingDto spoofing = withDetector.assemble(state).gpsSpoofing();
+		assertThat(spoofing.level()).isEqualTo(AlarmSeverity.WARNING);
+		assertThat(spoofing.title()).isEqualTo("GPS sahteciliği şüphesi");
+		assertThat(spoofing.symptoms()).extracting(GpsSpoofingDto.SymptomDto::code)
+				.containsExactly(GpsSpoofSymptom.POSITION_JUMP);
+		assertThat(spoofing.symptoms().get(0).text()).startsWith("Konum sıçraması: 500 m / 1,0 sn");
+	}
+
+	/** The message with a raw GPS fix at (lat, 39.3), seconds after its timestamp. */
+	private static TelemetryMessageDto gpsAt(TelemetryMessageDto m, double lat, int seconds) {
+		return new TelemetryMessageDto(m.schemaVersion(), m.sessionId(), m.droneId(), m.seq(),
+				m.timestamp().plusSeconds(seconds), m.position(), m.velocity(), m.battery(),
+				new TelemetryMessageDto.Gps(3, 12, lat, 39.3, null, 22.0, 0.8), m.status(), m.home(), m.attitude(),
+				m.terrain(), m.navigation(), m.simFaults());
 	}
 
 	@Test

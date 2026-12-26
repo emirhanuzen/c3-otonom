@@ -89,7 +89,7 @@ public final class CommandValidator {
 			}
 			case TAKEOFF -> result.put("alt", source.get("alt") == null ? TAKEOFF_DEFAULT_ALT
 					: number(type, source, "alt", TAKEOFF_MIN_ALT, TAKEOFF_MAX_ALT));
-			case FAULT_GPS_LOSS -> {
+			case FAULT_GPS_LOSS, FAULT_GPS_SPOOF -> {
 				if (!(source.get("enabled") instanceof Boolean enabled)) {
 					throw new InvalidCommandException(type + ": enabled (true or false) is required");
 				}

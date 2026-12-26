@@ -118,20 +118,25 @@ Anlık görüntüler önce bellekteki sınırlı bir tampona (outbox) yazılır 
   "position": {"lat": 38.6063, "lon": 39.2914, "altMsl": 1012.3, "altRel": 100.2, "heading": 87.5},
   "velocity": {"groundSpeed": 22.1, "airSpeed": 21.8, "climbRate": 0.3, "vn": 21.9, "ve": 2.6, "vd": -0.3},
   "battery": {"percent": 97, "voltage": 12.58},
-  "gps": {"fixType": 3, "satellites": 10},
+  "gps": {"fixType": 3, "satellites": 10, "lat": 38.6063, "lon": 39.2914, "altMsl": 1013.1, "groundSpeed": 22.0,
+          "hdop": 0.79},
   "status": {"mode": "AUTO", "armed": true, "fenceBreached": false, "fenceBreachCount": 0, "missionSeq": 3},
   "home": {"lat": 38.6061, "lon": 39.2912, "altMsl": 912.0},
   "attitude": {"roll": -12.3, "pitch": 3.1},
   "terrain": {"terrainHeight": 1012.3, "agl": 85.1, "terrainStatus": "OK"},
   "navigation": {"xtrackError": -12.3, "wpDist": 640.0},
+  "ekf": {"flags": 831, "velocityVariance": 0.052, "posHorizVariance": 0.031, "posVertVariance": 0.018},
+  "wind": {"speed": 3.2, "direction": 271.0},
   "simFaults": {"batteryDrain": true, "batteryDrainFactor": 4.0, "batteryCapacityLimited": false,
-                "batteryCapacityAh": 0.0, "gpsLoss": false, "lowRtlAltitude": false, "rtlAltitudeM": 100.0}
+                "batteryCapacityAh": 0.0, "gpsLoss": false, "lowRtlAltitude": false, "rtlAltitudeM": 100.0,
+                "gpsSpoofing": false}
 }
 ```
 
 - Birimler: metre, m/s, derece, volt.
 - Henüz gelmemiş ya da otopilotun "bilinmiyor" olarak bildirdiği alanlar `null` olur.
 - `fixType`, MAVLink `GPS_FIX_TYPE` değeridir (0 GPS yok, 1 fix yok, 2 2D, 3 3D, ...).
+- `gps.lat`/`lon`/`altMsl`/`groundSpeed`/`hdop` alıcının ham ölçümüdür (`GPS_RAW_INT`; konum, irtifa ve hız yalnızca 3D fix varken), `position` ise EKF'in birleşik tahmini. `ekf` (`EKF_STATUS_REPORT`, 0,5 sn'de bir istenir) ve `wind` (`WIND`, saniyede bir) ile birlikte core'un GPS sahteciliği tespitine girer (`docs/design/gps-sahteciligi.md`).
 - `fenceBreached` / `fenceBreachCount`, otopilotun kendi fence'inin (`FENCE_UPLOAD` ile yüklenen bölgeler) MAVLink `FENCE_STATUS` mesajından gelir; otopilot fence etkin değilken bu mesajı göndermez, o zaman ikisi de `null` olur. Adaptör mesajı ilk heartbeat'te `MAV_CMD_SET_MESSAGE_INTERVAL` ile saniyede bir ister.
 - `velocity.vn`, `velocity.ve`, `velocity.vd` (m/s), MAVLink `GLOBAL_POSITION_INT.vx/vy/vz`'den (cm/s -> m/s) gelen yere göre hızdır: kuzey, doğu ve **aşağı** (alçalırken pozitif). Gövde yönünden (`heading`) farklı olarak rüzgârdaki yengeç açısını da içerir; core'un İHA'lar arası çarpışma tahmini bunu kullanır. Mesaj gelmediyse `null`. Şema sürümü değişmeden eklendi.
 - `attitude` (`roll`, `pitch`, derece), MAVLink `ATTITUDE` mesajından gelir (radyan -> derece); şema sürümü değişmeden geriye uyumlu olarak eklendi. Bilinmiyorsa `null`.

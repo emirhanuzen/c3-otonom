@@ -14,6 +14,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import com.otonomc3.core.bingo.service.ReturnBatteryEstimator;
+import com.otonomc3.core.config.GpsSpoofingProperties;
 import com.otonomc3.core.config.SimProperties;
 import com.otonomc3.core.drone.mapper.DroneMapperImpl;
 import com.otonomc3.core.drone.service.DroneLiveState;
@@ -23,6 +24,7 @@ import com.otonomc3.core.drone.service.DroneLiveStateService;
 import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.mission.service.MissionProgress;
 import com.otonomc3.core.mission.service.MissionProgressService;
+import com.otonomc3.core.spoofing.service.GpsSpoofingDetector;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +46,12 @@ class DroneControllerTest {
 		@Bean
 		SimProperties simProperties() {
 			return new SimProperties(false);
+		}
+
+		/** Real, with nothing seen: gpsSpoofing is null. */
+		@Bean
+		GpsSpoofingDetector gpsSpoofingDetector() {
+			return new GpsSpoofingDetector(GpsSpoofingProperties.defaults());
 		}
 
 	}

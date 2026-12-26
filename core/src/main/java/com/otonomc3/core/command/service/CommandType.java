@@ -65,6 +65,13 @@ public enum CommandType {
 	/** Params: enabled (true = GPS lost). */
 	FAULT_GPS_LOSS(true),
 
+	/**
+	 * Params: enabled (true = the simulated GPS is spoofed: drifts slowly with SIM_GPS1_GLTV, or on older firmware is
+	 * offset at once with SIM_GPS1_GLTCH / SIM_GPS_GLITCH; false = back to the true position).
+	 * docs/design/gps-sahteciligi.md, section 6.
+	 */
+	FAULT_GPS_SPOOF(true),
+
 	FAULT_LOW_ALTITUDE(true),
 
 	/** Params: seconds (1..60). */

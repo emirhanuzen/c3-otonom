@@ -18,34 +18,35 @@ function assertEqual(actual, expected, what) {
 const upper = (text) => text.replace(/i/g, 'İ').toUpperCase();
 
 const NONE = { batteryDrain: false, batteryDrainFactor: 1, batteryCapacityLimited: false, batteryCapacityAh: 0,
-	gpsLoss: false, lowRtlAltitude: false, rtlAltitudeM: 100 };
+	gpsLoss: false, lowRtlAltitude: false, rtlAltitudeM: 100, gpsSpoofing: false };
 const DRAIN = { ...NONE, batteryDrain: true, batteryDrainFactor: 4 };
 
 const tests = {
 	'every fault is a row with its state'() {
 		const rows = Logic.rows(DRAIN);
-		assertEqual(rows.map((row) => row.key), ['batteryDrain', 'batteryCapacityLimited', 'gpsLoss', 'lowRtlAltitude'],
-			'keys');
-		assertEqual(rows.map((row) => row.on), [true, false, false, false], 'on');
-		assertEqual(rows.map((row) => row.state), ['Açık', 'Kapalı', 'Kapalı', 'Kapalı'], 'states');
+		assertEqual(rows.map((row) => row.key), ['batteryDrain', 'batteryCapacityLimited', 'gpsLoss', 'gpsSpoofing',
+			'lowRtlAltitude'], 'keys');
+		assertEqual(rows.map((row) => row.on), [true, false, false, false, false], 'on');
+		assertEqual(rows.map((row) => row.state), ['Açık', 'Kapalı', 'Kapalı', 'Kapalı', 'Kapalı'], 'states');
 		// "Batarya boşaltma ×4: AÇIK" on the test page.
 		assertEqual(`${rows[0].label}: ${upper(rows[0].state)}`, 'Batarya boşaltma ×4: AÇIK', 'drain line');
 	},
 
 	'the values are in the labels only while the fault is on'() {
 		const on = Logic.rows({ batteryDrain: true, batteryDrainFactor: 4, batteryCapacityLimited: true,
-			batteryCapacityAh: 0.3, gpsLoss: true, lowRtlAltitude: true, rtlAltitudeM: 20 });
+			batteryCapacityAh: 0.3, gpsLoss: true, lowRtlAltitude: true, rtlAltitudeM: 20, gpsSpoofing: true });
 		assertEqual(on.map((row) => row.label), ['Batarya boşaltma ×4', 'Sınırlı batarya kapasitesi 0,3 Ah',
-			'GPS kesik', 'Alçak eve dönüş irtifası 20 m'], 'labels on');
+			'GPS kesik', 'GPS sahteciliği', 'Alçak eve dönüş irtifası 20 m'], 'labels on');
 		assertEqual(Logic.rows(NONE).map((row) => row.label), ['Batarya boşaltma', 'Sınırlı batarya kapasitesi',
-			'GPS kesik', 'Alçak eve dönüş irtifası'], 'labels off');
+			'GPS kesik', 'GPS sahteciliği', 'Alçak eve dönüş irtifası'], 'labels off');
 	},
 
 	'an unknown parameter is neither on nor off'() {
 		const rows = Logic.rows({ ...NONE, gpsLoss: null });
 		assertEqual(rows[2].on, null, 'gps on');
 		assertEqual(rows[2].state, 'Bilinmiyor', 'gps state');
-		assertEqual(Logic.rows(null).map((row) => row.state), ['Bilinmiyor', 'Bilinmiyor', 'Bilinmiyor', 'Bilinmiyor'],
+		assertEqual(Logic.rows(null).map((row) => row.state), ['Bilinmiyor', 'Bilinmiyor', 'Bilinmiyor', 'Bilinmiyor',
+			'Bilinmiyor'],
 			'nothing read');
 	},
 
@@ -72,6 +73,7 @@ const tests = {
 		assertEqual(Logic.badgeText({ ...NONE, gpsLoss: true }, upper), 'SİM ARIZASI: GPS', 'gps');
 		assertEqual(Logic.badgeText({ ...DRAIN, gpsLoss: true, lowRtlAltitude: true }, upper),
 			'SİM ARIZASI: BOŞALTMA +2', 'more');
+		assertEqual(Logic.badgeText({ ...NONE, gpsSpoofing: true }, upper), 'SİM ARIZASI: GPS SAHTE', 'spoofing');
 	},
 
 	'no badge while nothing is on or known'() {
@@ -82,7 +84,8 @@ const tests = {
 	},
 
 	'one toggle per fault with a button, the capacity has none'() {
-		assertEqual(Logic.TOGGLES.map((t) => t.key), ['batteryDrain', 'gpsLoss', 'lowRtlAltitude'], 'keys');
+		assertEqual(Logic.TOGGLES.map((t) => t.key), ['batteryDrain', 'gpsLoss', 'gpsSpoofing', 'lowRtlAltitude'],
+			'keys');
 		assertEqual(upper(Logic.TOGGLES[0].offText), 'BATARYAYI BOŞALT', 'drain off text');
 		assertEqual(upper(Logic.TOGGLES[0].onText), 'BOŞALTMAYI DURDUR', 'drain on text');
 		assertEqual([Logic.TOGGLES[1].offText, Logic.TOGGLES[1].onText], ['GPS kes', 'GPS\'i aç'], 'gps texts');
@@ -96,7 +99,7 @@ const tests = {
 	},
 
 	'an on toggle is lit and turns only its fault off'() {
-		const [drain, gps, low] = Logic.TOGGLES;
+		const [drain, gps, spoof, low] = Logic.TOGGLES;
 		const view = Logic.toggleView(drain, DRAIN, { link: 'ONLINE' });
 		assertEqual([view.on, view.text, view.disabled], [true, 'Boşaltmayı durdur', false], 'drain');
 		assertEqual(view.action, { type: 'FAULT_BATTERY_DRAIN_OFF' }, 'drain off');
@@ -105,6 +108,15 @@ const tests = {
 			{ type: 'FAULT_GPS_LOSS', params: { enabled: true } }, 'gps on');
 		assertEqual(Logic.toggleView(gps, { ...NONE, gpsLoss: true }, { link: 'ONLINE' }).action,
 			{ type: 'FAULT_GPS_LOSS', params: { enabled: false } }, 'gps off');
+		// GPS spoofing: one button, FAULT_GPS_SPOOF with enabled true / false (FAULT_RESET turns it off too).
+		assertEqual(Logic.toggleView(spoof, NONE, { link: 'ONLINE' }).action,
+			{ type: 'FAULT_GPS_SPOOF', params: { enabled: true } }, 'spoof on');
+		const spoofOn = Logic.toggleView(spoof, { ...NONE, gpsSpoofing: true }, { link: 'ONLINE' });
+		assertEqual([spoofOn.on, spoofOn.text, spoofOn.action], [true, 'Sahteciliği durdur',
+			{ type: 'FAULT_GPS_SPOOF', params: { enabled: false } }], 'spoof off');
+		// An older adapter does not read the glitch parameters: unknown, the button says why it is disabled.
+		const older = Logic.toggleView(spoof, { ...NONE, gpsSpoofing: null }, { link: 'ONLINE' });
+		assertEqual([older.disabled, older.title], [true, 'Adaptör bu arızanın SITL parametresini okuyamadı'], 'spoof unknown');
 		// Low RTL altitude: on is an RTL altitude of 20 m + RTL, off is the drone's own staggered altitude without RTL.
 		assertEqual(Logic.toggleView(low, NONE, { link: 'ONLINE' }).action, { type: 'FAULT_LOW_ALTITUDE' }, 'low on');
 		assertEqual(Logic.toggleView(low, { ...NONE, lowRtlAltitude: true }, { link: 'ONLINE' }).action,

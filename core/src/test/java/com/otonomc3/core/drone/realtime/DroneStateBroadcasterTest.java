@@ -22,11 +22,13 @@ import com.otonomc3.core.mission.service.MissionProgress;
 import com.otonomc3.core.bingo.service.BatteryConsumptionTracker;
 import com.otonomc3.core.bingo.service.ReturnBatteryEstimator;
 import com.otonomc3.core.config.BingoProperties;
+import com.otonomc3.core.config.GpsSpoofingProperties;
 import com.otonomc3.core.config.SimProperties;
 import com.otonomc3.core.landing.service.LandingService;
 import com.otonomc3.core.drone.service.DroneStateAssembler;
 import com.otonomc3.core.drone.service.FlightPhaseResolver;
 import com.otonomc3.core.mission.service.MissionProgressService;
+import com.otonomc3.core.spoofing.service.GpsSpoofingDetector;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,7 +67,8 @@ class DroneStateBroadcasterTest {
 		broadcaster = new DroneStateBroadcaster(service, messagingTemplate,
 				new DroneStateAssembler(new FlightPhaseResolver(), missionProgress, new SimProperties(false),
 				new DroneMapperImpl(), new ReturnBatteryEstimator(BingoProperties.defaults(),
-				new BatteryConsumptionTracker(BingoProperties.defaults()), landingService)));
+				new BatteryConsumptionTracker(BingoProperties.defaults()), landingService),
+				new GpsSpoofingDetector(GpsSpoofingProperties.defaults())));
 	}
 
 	@Test

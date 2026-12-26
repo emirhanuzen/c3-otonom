@@ -11,11 +11,14 @@ import math
 from pymavlink import mavutil
 
 from edge_adapter.telemetry import (TERRAIN_OK, TERRAIN_PENDING, TERRAIN_UNAVAILABLE, Attitude, Battery,
-                                    DroneTelemetry, Gps, Home, Navigation, Position, Status, Terrain, Velocity)
+                                    DroneTelemetry, Ekf, Gps, Home, Navigation, Position, Status, Terrain, Velocity,
+                                    Wind)
 
 # MAVLink uses these values to say "unknown" in some fields.
 UINT8_UNKNOWN = 255
 UINT16_UNKNOWN = 65535
+# GPS_FIX_TYPE_3D_FIX: from here on GPS_RAW_INT carries a position.
+GPS_FIX_3D = 3
 
 
 def to_telemetry(drone_id, state, sim_faults=None):
@@ -36,6 +39,8 @@ def to_telemetry(drone_id, state, sim_faults=None):
         attitude=_attitude(state.messages.get("ATTITUDE")),
         terrain=_terrain(state.messages.get("TERRAIN_REPORT")),
         navigation=_navigation(state.messages.get("NAV_CONTROLLER_OUTPUT")),
+        ekf=_ekf(state.messages.get("EKF_STATUS_REPORT")),
+        wind=_wind(state.messages.get("WIND")),
     )
 
 
@@ -128,12 +133,44 @@ def _battery(msg):
 def _gps(msg):
     if msg is None:
         return Gps()
+    # Below a 3D fix the receiver's lat/lon/alt are placeholders (often 0), not a position.
+    solution = msg.fix_type >= GPS_FIX_3D
     return Gps(
         # fix_type is the raw MAVLink GPS_FIX_TYPE value, same numbering as Gps.fix_type.
         fix_type=msg.fix_type,
         # satellites_visible is 255 when unknown.
         satellites=msg.satellites_visible if msg.satellites_visible != UINT8_UNKNOWN else None,
+        # lat/lon are degrees * 10^7, alt millimetres above mean sea level, vel cm/s (65535 unknown).
+        lat=msg.lat / 1e7 if solution else None,
+        lon=msg.lon / 1e7 if solution else None,
+        alt_msl=msg.alt / 1000 if solution else None,
+        ground_speed=msg.vel / 100 if solution and msg.vel != UINT16_UNKNOWN else None,
+        # eph is HDOP * 100, 65535 when unknown.
+        hdop=msg.eph / 100 if msg.eph != UINT16_UNKNOWN else None,
     )
+
+
+def _ekf(msg):
+    """EKF_STATUS_REPORT: the flags and the velocity / position test ratios; Ekf() without the message."""
+    if msg is None:
+        return Ekf()
+    return Ekf(
+        flags=msg.flags,
+        velocity_variance=_finite(msg.velocity_variance),
+        pos_horiz_variance=_finite(msg.pos_horiz_variance),
+        pos_vert_variance=_finite(msg.pos_vert_variance),
+    )
+
+
+def _wind(msg):
+    """WIND (ArduPilot): the autopilot's estimate, speed m/s and the direction it comes from in degrees."""
+    if msg is None:
+        return Wind()
+    return Wind(speed=_finite(msg.speed), direction=_finite(msg.direction))
+
+
+def _finite(value):
+    return float(value) if value is not None and math.isfinite(value) else None
 
 
 def _status(heartbeat, fence, mission_current=None):

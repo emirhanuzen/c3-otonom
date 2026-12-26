@@ -11,6 +11,7 @@ import com.otonomc3.core.drone.service.FlightPhase;
 
 import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.mission.service.MissionProgress;
+import com.otonomc3.core.spoofing.dto.GpsSpoofingDto;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import io.swagger.v3.oas.annotations.media.Schema;
 
@@ -41,8 +42,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
  *                      null on the ground, while landing, or when its position or home is unknown
  * @param simFaults the fault injections in effect on a SITL aircraft (TelemetryMessageDto.SimFaults); only while
  *                  the sim profile is on (otonom.sim.enabled), else null
+ * @param gpsSpoofing the GPS spoofing symptoms that count now (GpsSpoofingDetector); null while there is none
  *
- * The last nine were added later; clients ignoring them are unaffected.
+ * The last ten were added later; clients ignoring them are unaffected.
  */
 public record DroneStateResponseDto(
 		Integer droneId,
@@ -97,7 +99,26 @@ public record DroneStateResponseDto(
 		@Schema(description = "Yalnız simülasyon profilinde: İHA'da açık arıza enjeksiyonları (SITL parametrelerinden "
 				+ "okunur; FAULT_RESET'e kadar, SITL yeniden başlasa bile açık kalır). Simülasyon kapalıysa, "
 				+ "adaptör hiçbirini okuyamadıysa ya da eski adaptörde null. Sonradan eklendi")
-		TelemetryMessageDto.SimFaults simFaults) {
+		TelemetryMessageDto.SimFaults simFaults,
+		@Schema(description = "GPS sahteciliği belirtileri (seviye, başlık, değerleriyle belirtiler); belirti yokken null. "
+				+ "Sonradan eklendi")
+		GpsSpoofingDto gpsSpoofing) {
+
+	/** Without the GPS spoofing symptoms (none). */
+	public DroneStateResponseDto(Integer droneId, LinkStatus linkStatus, Instant lastSeenAt, long ageMs,
+			UUID sessionId, Long seq, Instant timestamp, TelemetryMessageDto.Position position,
+			TelemetryMessageDto.Velocity velocity, TelemetryMessageDto.Battery battery, TelemetryMessageDto.Gps gps,
+			TelemetryMessageDto.Status status, TelemetryMessageDto.Home home, TelemetryMessageDto.Attitude attitude,
+			Double missionProgress, Integer missionLap, TelemetryMessageDto.Terrain terrain,
+			TelemetryMessageDto.Navigation navigation, Double missionDeviation, MissionProgress.Phase missionPhase,
+			Double missionToFirstM, FlightPhase flightPhase, Map<CommandType, CommandAvailabilityDto> availableCommands,
+			String statusText, CommandType primaryCommand, String missionName, boolean missionOutdated,
+			ReturnBatteryDto returnBattery, TelemetryMessageDto.SimFaults simFaults) {
+		this(droneId, linkStatus, lastSeenAt, ageMs, sessionId, seq, timestamp, position, velocity, battery, gps,
+				status, home, attitude, missionProgress, missionLap, terrain, navigation, missionDeviation,
+				missionPhase, missionToFirstM, flightPhase, availableCommands, statusText, primaryCommand, missionName,
+				missionOutdated, returnBattery, simFaults, null);
+	}
 
 	/** Without the simulator faults (none). */
 	public DroneStateResponseDto(Integer droneId, LinkStatus linkStatus, Instant lastSeenAt, long ageMs,
@@ -112,17 +133,26 @@ public record DroneStateResponseDto(
 		this(droneId, linkStatus, lastSeenAt, ageMs, sessionId, seq, timestamp, position, velocity, battery, gps,
 				status, home, attitude, missionProgress, missionLap, terrain, navigation, missionDeviation,
 				missionPhase, missionToFirstM, flightPhase, availableCommands, statusText, primaryCommand, missionName,
-				missionOutdated, returnBattery, null);
+				missionOutdated, returnBattery, null, null);
 	}
 
 	/**
 	 * What the core works out for the card besides the telemetry (DroneStateAssembler); DroneMapper copies it in.
 	 *
 	 * @param simFaults the telemetry's simFaults while the sim profile is on, else null
+	 * @param gpsSpoofing the GPS spoofing symptoms that count now, null while there is none
 	 */
 	public record View(FlightPhase flightPhase, Map<CommandType, CommandAvailabilityDto> availableCommands,
 			String statusText, CommandType primaryCommand, String missionName, boolean missionOutdated,
-			ReturnBatteryDto returnBattery, TelemetryMessageDto.SimFaults simFaults) {
+			ReturnBatteryDto returnBattery, TelemetryMessageDto.SimFaults simFaults, GpsSpoofingDto gpsSpoofing) {
+
+		/** Without the GPS spoofing symptoms. */
+		public View(FlightPhase flightPhase, Map<CommandType, CommandAvailabilityDto> availableCommands,
+				String statusText, CommandType primaryCommand, String missionName, boolean missionOutdated,
+				ReturnBatteryDto returnBattery, TelemetryMessageDto.SimFaults simFaults) {
+			this(flightPhase, availableCommands, statusText, primaryCommand, missionName, missionOutdated,
+					returnBattery, simFaults, null);
+		}
 
 		/** Without the simulator faults. */
 		public View(FlightPhase flightPhase, Map<CommandType, CommandAvailabilityDto> availableCommands,

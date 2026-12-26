@@ -48,6 +48,13 @@ public enum AlarmType {
 	 * (CollisionRiskRule, otonom.conflict.*); WARNING or CRITICAL. One alarm per pair: droneId is the smaller id,
 	 * peerDroneId the larger. Only a warning: nothing is sent (docs/design/carpisma-uyarisi.md, decision 1).
 	 */
-	COLLISION_RISK
+	COLLISION_RISK,
+
+	/**
+	 * An airborne drone's GPS contradicts its other sources (GpsSpoofingRule, otonom.gps-spoofing.*,
+	 * docs/design/gps-sahteciligi.md): WARNING with one symptom ("GPS sahteciliği şüphesi"), CRITICAL with at least
+	 * two ("GPS sahteciliği olası"). Only a warning: nothing is sent.
+	 */
+	GPS_SPOOFING
 
 }

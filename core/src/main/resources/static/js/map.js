@@ -63,6 +63,8 @@
 	const Impact = window.OtonomImpact;
 	/** Texts and rules of the collision warning between two drones (conflict-logic.js). */
 	const Conflict = window.OtonomConflict;
+	/** The GPS spoofing badge of the card and the list row (gps-spoof-logic.js). */
+	const GpsSpoof = window.OtonomGpsSpoof;
 	const MissionLogic = window.OtonomMissionLogic;
 	const CENTER = [38.6069, 39.2914]; // Elazığ Airport
 	const ZOOM = 14;
@@ -140,6 +142,7 @@
 		BINGO: 'Dönüş enerjisi (bingo)',
 		HOME_UNREACHABLE: 'Eve ulaşamaz',
 		COLLISION_RISK: 'Çarpışma riski',
+		GPS_SPOOFING: 'GPS sahteciliği',
 	};
 	const ALARM_SEVERITY_LABELS = {
 		CRITICAL: 'Kritik',
@@ -504,6 +507,7 @@
 					<h2 class="card-name"></h2>
 					<span class="pill mode-pill" title="Uçuş modu"></span>
 					<span class="pill arm-pill"></span>
+					<span class="pill gps-spoof-pill" hidden></span>
 					<span class="pill warn sim-fault-pill" hidden></span>
 					<span class="card-link"><span class="link-icon"></span><span class="link-text"></span></span>
 					<span class="command-target" hidden></span>
@@ -573,6 +577,7 @@
 		card.mode = cardEl.querySelector('.mode-pill');
 		card.arm = cardEl.querySelector('.arm-pill');
 		card.simFault = cardEl.querySelector('.sim-fault-pill');
+		card.gpsSpoof = cardEl.querySelector('.gps-spoof-pill');
 		card.linkIcon = cardEl.querySelector('.card-link .link-icon');
 		card.linkText = cardEl.querySelector('.card-link .link-text');
 		card.compassStrip = cardEl.querySelector('.compass-strip');
@@ -614,6 +619,7 @@
 		card.arm.textContent = armed == null ? 'ARM ?' : (armed ? 'ARMED' : 'SAFE');
 		card.arm.className = `pill arm-pill${armed ? ' crit' : ''}`;
 		card.arm.title = armed == null ? 'Motorların durumu bilinmiyor' : (armed ? 'Motorlar açık' : 'Motorlar kapalı');
+		renderGpsSpoofBadge(card.gpsSpoof, state.gpsSpoofing);
 		renderSimFaultBadge(card.simFault, state.simFaults);
 
 		const ageS = state.ageMs / 1000;
@@ -777,6 +783,21 @@
 		element.title = SimFaultLogic.badgeTitle(simFaults);
 	}
 
+	/**
+	 * "GPS ŞÜPHELİ" (--warn) or "GPS SAHTECİLİĞİ" (--crit) on the card and the list row while the core sees GPS spoofing
+	 * symptoms (live state gpsSpoofing), the symptoms with their values in the tooltip; hidden otherwise.
+	 */
+	function renderGpsSpoofBadge(element, gpsSpoofing) {
+		const view = GpsSpoof.badge(gpsSpoofing, Ui.upper);
+		element.hidden = view == null;
+		element.classList.toggle('warn', view?.kind === 'warn');
+		element.classList.toggle('crit', view?.kind === 'crit');
+		element.title = view?.title ?? '';
+		if (view != null && element.textContent !== view.text) {
+			element.textContent = view.text;
+		}
+	}
+
 	/** The alarm engine's thresholds (otonom.alarm.battery-*-percent), for the color of the battery bar. */
 	function batteryLevel(percent) {
 		if (percent == null) {
@@ -930,6 +951,7 @@
 			+ '<span class="swatch" title="İHA rengi"></span><span class="mode" title="Uçuş modu"></span>'
 			+ '<span class="alt" title="İrtifa (eve göre)"></span><span class="speed" title="Yer hızı"></span>'
 			+ '<span class="battery" title="Batarya"></span><span class="alarm-level"></span>'
+			+ '<span class="gps-spoof pill" hidden></span>'
 			+ '<span class="sim-fault pill warn" hidden></span>'
 			+ '<span class="age" hidden></span>';
 		item.querySelector('.name').textContent = label(droneId);
@@ -984,6 +1006,7 @@
 			alarmEl.innerHTML = '';
 			delete alarmEl.dataset.kind;
 		}
+		renderGpsSpoofBadge(listItem.querySelector('.gps-spoof'), state.gpsSpoofing);
 		renderSimFaultBadge(listItem.querySelector('.sim-fault'), state.simFaults);
 		const age = listItem.querySelector('.age');
 		age.hidden = !stale;

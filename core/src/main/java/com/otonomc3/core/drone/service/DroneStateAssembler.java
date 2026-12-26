@@ -13,6 +13,8 @@ import com.otonomc3.core.drone.dto.DroneStateResponseDto;
 import com.otonomc3.core.drone.mapper.DroneMapper;
 import com.otonomc3.core.mission.service.MissionProgress;
 import com.otonomc3.core.mission.service.MissionProgressService;
+import com.otonomc3.core.spoofing.dto.GpsSpoofingDto;
+import com.otonomc3.core.spoofing.service.GpsSpoofingDetector;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import org.springframework.stereotype.Component;
 
@@ -20,7 +22,7 @@ import org.springframework.stereotype.Component;
  * Builds the live state of a drone for the REST API and /topic/drones: the telemetry, the mission
  * progress, the flight phase (FlightPhaseResolver), the commands it can take (CommandRules), the
  * card's status line and its main button, and in the air the battery needed to fly home
- * (ReturnBatteryEstimator), and in the sim profile only the simulator faults in effect (the telemetry's
+ * (ReturnBatteryEstimator), the GPS spoofing symptoms that count now (GpsSpoofingDetector), and in the sim profile only the simulator faults in effect (the telemetry's
  * simFaults). The interface draws from these alone and works out none of them itself.
  */
 @Component
@@ -47,14 +49,17 @@ public class DroneStateAssembler {
 	private final SimProperties simProperties;
 	private final DroneMapper mapper;
 	private final ReturnBatteryEstimator returnEstimator;
+	private final GpsSpoofingDetector spoofingDetector;
 
 	public DroneStateAssembler(FlightPhaseResolver phaseResolver, MissionProgressService missionProgress,
-			SimProperties simProperties, DroneMapper mapper, ReturnBatteryEstimator returnEstimator) {
+			SimProperties simProperties, DroneMapper mapper, ReturnBatteryEstimator returnEstimator,
+			GpsSpoofingDetector spoofingDetector) {
 		this.phaseResolver = phaseResolver;
 		this.missionProgress = missionProgress;
 		this.simProperties = simProperties;
 		this.mapper = mapper;
 		this.returnEstimator = returnEstimator;
+		this.spoofingDetector = spoofingDetector;
 	}
 
 	public DroneStateResponseDto assemble(DroneLiveState state) {
@@ -70,7 +75,9 @@ public class DroneStateAssembler {
 		return mapper.toDto(state, progress, new DroneStateResponseDto.View(phase, available,
 				statusText(phase, mode, onMission ? mission.name() : null), primaryCommand(phase, onMission),
 				mission == null ? null : mission.name(), mission != null && mission.outdated(),
-				returnBattery(state, phase), simProperties.enabled() ? message.simFaults() : null));
+				returnBattery(state, phase), simProperties.enabled() ? message.simFaults() : null,
+				message.droneId() == null ? null
+						: spoofingDetector.current(message.droneId()).map(GpsSpoofingDto::of).orElse(null)));
 	}
 
 	/** Only in the air (AIRBORNE, TAKING_OFF): on the ground and while landing there is no way home to fly. */

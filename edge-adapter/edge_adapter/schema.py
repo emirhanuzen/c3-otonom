@@ -21,6 +21,8 @@ HEADING_DIGITS = 1
 ATTITUDE_DIGITS = 1
 TERRAIN_DIGITS = 1
 SIM_FAULT_DIGITS = 2
+HDOP_DIGITS = 2
+VARIANCE_DIGITS = 3
 
 
 def _round(value, digits):
@@ -69,6 +71,13 @@ def build_snapshot(telemetry, session_id, seq, timestamp):
         "gps": {
             "fixType": telemetry.gps.fix_type,
             "satellites": telemetry.gps.satellites,
+            # Added without a schema version change: the receiver's raw solution (GPS_RAW_INT), null below a
+            # 3D fix, for the core's GPS spoofing detection.
+            "lat": _round(telemetry.gps.lat, LATLON_DIGITS),
+            "lon": _round(telemetry.gps.lon, LATLON_DIGITS),
+            "altMsl": _round(telemetry.gps.alt_msl, ALTITUDE_DIGITS),
+            "groundSpeed": _round(telemetry.gps.ground_speed, SPEED_DIGITS),
+            "hdop": _round(telemetry.gps.hdop, HDOP_DIGITS),
         },
         "status": {
             "mode": telemetry.status.mode,
@@ -97,6 +106,18 @@ def build_snapshot(telemetry, session_id, seq, timestamp):
             "xtrackError": _round(telemetry.navigation.xtrack_error, TERRAIN_DIGITS),
             "wpDist": _round(telemetry.navigation.wp_dist, TERRAIN_DIGITS),
         },
+        # Also added without a schema version change: the EKF's health (EKF_STATUS_REPORT) and the autopilot's
+        # wind estimate (WIND), for the core's GPS spoofing detection.
+        "ekf": {
+            "flags": telemetry.ekf.flags,
+            "velocityVariance": _round(telemetry.ekf.velocity_variance, VARIANCE_DIGITS),
+            "posHorizVariance": _round(telemetry.ekf.pos_horiz_variance, VARIANCE_DIGITS),
+            "posVertVariance": _round(telemetry.ekf.pos_vert_variance, VARIANCE_DIGITS),
+        },
+        "wind": {
+            "speed": _round(telemetry.wind.speed, SPEED_DIGITS),
+            "direction": _round(telemetry.wind.direction, HEADING_DIGITS),
+        },
         # Also added without a schema version change: the SITL fault injections in effect, null when unknown.
         "simFaults": _sim_faults(telemetry.sim_faults),
     }
@@ -113,6 +134,7 @@ def _sim_faults(faults):
         "gpsLoss": faults.gps_loss,
         "lowRtlAltitude": faults.low_rtl_altitude,
         "rtlAltitudeM": _round(faults.rtl_altitude_m, SIM_FAULT_DIGITS),
+        "gpsSpoofing": faults.gps_spoofing,
     }
 
 

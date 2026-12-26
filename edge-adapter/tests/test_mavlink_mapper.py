@@ -7,7 +7,8 @@ from edge_adapter.mavlink_mapper import to_telemetry
 from edge_adapter.mavlink_reader import DroneState
 import math
 
-from edge_adapter.telemetry import Attitude, Battery, Navigation, Terrain, Gps, Position, Status, Velocity
+from edge_adapter.telemetry import (EKF_GPS_GLITCHING, Attitude, Battery, Ekf, Navigation, Terrain, Gps, Position,
+                                    Status, Velocity, Wind)
 
 mavlink = mavutil.mavlink
 
@@ -270,3 +271,59 @@ def test_ground_velocity_is_unknown_without_global_position_int():
 def test_ground_velocity_is_known_without_vfr_hud():
     telemetry = to_telemetry(1, state_with(global_position_int()))
     assert telemetry.velocity == Velocity(vn=0.0, ve=0.0, vd=0.0)
+
+
+# --- GPS spoofing inputs (docs/design/gps-sahteciligi.md) ------------------------------------
+
+def test_raw_gps_solution_and_hdop():
+    telemetry = to_telemetry(1, state_with(gps_raw_int()))
+    # GPS_RAW_INT: degE7 -> degrees, mm -> m, cm/s -> m/s, eph (HDOP x 100) -> HDOP.
+    assert telemetry.gps.lat == pytest.approx(38.6063123)
+    assert telemetry.gps.lon == pytest.approx(39.2914123)
+    assert telemetry.gps.alt_msl == pytest.approx(1012.345)
+    assert telemetry.gps.ground_speed == pytest.approx(22.25)
+    assert telemetry.gps.hdop == pytest.approx(1.0)
+
+
+def test_raw_gps_without_a_3d_fix_has_no_position():
+    # Below a 3D fix the receiver's lat/lon/alt are placeholders: they must never look like a jump.
+    gps = to_telemetry(1, state_with(gps_raw_int(fix_type=2))).gps
+    assert (gps.lat, gps.lon, gps.alt_msl, gps.ground_speed) == (None, None, None, None)
+    assert gps.fix_type == 2 and gps.hdop == pytest.approx(1.0)
+
+
+def test_raw_gps_unknown_speed_and_hdop_are_none():
+    msg = mavlink.MAVLink_gps_raw_int_message(
+        time_usec=0, fix_type=3, lat=386063123, lon=392914123, alt=1012345,
+        eph=65535, epv=65535, vel=65535, cog=65535, satellites_visible=10)
+    gps = to_telemetry(1, state_with(msg)).gps
+    assert gps.ground_speed is None and gps.hdop is None
+    assert gps.lat == pytest.approx(38.6063123)
+
+
+def test_ekf_status_report():
+    msg = mavlink.MAVLink_ekf_status_report_message(
+        flags=0x83A7, velocity_variance=0.25, pos_horiz_variance=1.2, pos_vert_variance=0.05,
+        compass_variance=0.1, terrain_alt_variance=0.0)
+    ekf = to_telemetry(1, state_with(msg)).ekf
+    assert ekf == Ekf(flags=0x83A7, velocity_variance=pytest.approx(0.25), pos_horiz_variance=pytest.approx(1.2),
+                      pos_vert_variance=pytest.approx(0.05))
+    assert ekf.flags & EKF_GPS_GLITCHING
+
+
+def test_ekf_nan_variance_is_none():
+    msg = mavlink.MAVLink_ekf_status_report_message(
+        flags=0, velocity_variance=math.nan, pos_horiz_variance=0.1, pos_vert_variance=0.1,
+        compass_variance=0.1, terrain_alt_variance=0.0)
+    assert to_telemetry(1, state_with(msg)).ekf.velocity_variance is None
+
+
+def test_wind():
+    wind = to_telemetry(1, state_with(mavlink.MAVLink_wind_message(direction=270.5, speed=4.25, speed_z=0.1))).wind
+    assert wind == Wind(speed=pytest.approx(4.25), direction=pytest.approx(270.5))
+
+
+def test_without_ekf_and_wind_messages_they_are_unknown():
+    telemetry = to_telemetry(1, DroneState())
+    assert telemetry.ekf == Ekf()
+    assert telemetry.wind == Wind()

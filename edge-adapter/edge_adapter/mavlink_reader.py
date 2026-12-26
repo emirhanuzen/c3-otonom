@@ -28,7 +28,8 @@ log = logging.getLogger(__name__)
 # The MAVLink message types we care about. Everything else is ignored.
 # MISSION_CURRENT is both stored (telemetry status.missionSeq) and forwarded (ROUTE / MISSION_UPLOAD).
 WANTED = {"HEARTBEAT", "GLOBAL_POSITION_INT", "VFR_HUD", "SYS_STATUS", "GPS_RAW_INT", "FENCE_STATUS",
-          "MISSION_CURRENT", "HOME_POSITION", "ATTITUDE", "TERRAIN_REPORT", "NAV_CONTROLLER_OUTPUT"}
+          "MISSION_CURRENT", "HOME_POSITION", "ATTITUDE", "TERRAIN_REPORT", "NAV_CONTROLLER_OUTPUT",
+          "EKF_STATUS_REPORT", "WIND"}
 # Replies to commands, passed on to the listeners instead of being stored.
 # STATUSTEXT carries the autopilot's reason for refusing to arm ("PreArm: ...");
 # the MISSION_* messages drive the fence and route uploads (FENCE_UPLOAD, ROUTE) and the
@@ -45,6 +46,11 @@ TERRAIN_REPORT_INTERVAL_US = 1_000_000
 # MISSION_CURRENT (telemetry status.missionSeq, the core's mission progress) comes with the extended
 # status stream; it is also asked for explicitly, so the progress never depends on that stream's rate.
 MISSION_CURRENT_INTERVAL_US = 1_000_000
+# EKF_STATUS_REPORT and WIND (telemetry ekf / wind, the core's GPS spoofing detection) come with
+# ArduPlane's standard streams; they are also asked for explicitly, so the detection never depends on
+# those streams' rates.
+EKF_STATUS_REPORT_INTERVAL_US = 500_000
+WIND_INTERVAL_US = 1_000_000
 
 RECONNECT_INTERVAL_S = 5  # seconds between two connection attempts of one aircraft
 # pymavlink does not raise when SITL closes the TCP socket, recv() just keeps
@@ -163,6 +169,12 @@ class MavlinkReader:
             msg.get_srcSystem(), msg.get_srcComponent(),
             mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0,
             mavutil.mavlink.MAVLINK_MSG_ID_MISSION_CURRENT, MISSION_CURRENT_INTERVAL_US, 0, 0, 0, 0, 0)
+        for message_id, interval_us in (
+                (mavutil.mavlink.MAVLINK_MSG_ID_EKF_STATUS_REPORT, EKF_STATUS_REPORT_INTERVAL_US),
+                (mavutil.mavlink.MAVLINK_MSG_ID_WIND, WIND_INTERVAL_US)):
+            link.conn.mav.command_long_send(
+                msg.get_srcSystem(), msg.get_srcComponent(),
+                mavutil.mavlink.MAV_CMD_SET_MESSAGE_INTERVAL, 0, message_id, interval_us, 0, 0, 0, 0, 0)
         link.stream_requested = True
         log.info("Aircraft %d answered on %s, telemetry stream requested at %d Hz",
                  msg.get_srcSystem(), link.connection_string, self.stream_rate_hz)

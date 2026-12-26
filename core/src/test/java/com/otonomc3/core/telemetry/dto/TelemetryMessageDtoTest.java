@@ -82,6 +82,40 @@ class TelemetryMessageDtoTest {
 	}
 
 	@Test
+	void readsTheGpsSpoofingInputsAndTakesThemAsUnknownFromAnOlderAdapter() {
+		// docs/design/gps-sahteciligi.md, section 2: raw GPS, EKF health and wind, added without a schema version change.
+		String json = """
+				{"schemaVersion":2,"droneId":1,"seq":0,
+				 "gps":{"fixType":3,"satellites":12,"lat":38.6063123,"lon":39.2914123,"altMsl":1052.35,
+				        "groundSpeed":23.46,"hdop":0.79},
+				 "ekf":{"flags":33703,"velocityVariance":0.123,"posHorizVariance":0.988,"posVertVariance":0.0},
+				 "wind":{"speed":4.57,"direction":271.1},
+				 "simFaults":{"gpsSpoofing":true}}
+				""";
+
+		TelemetryMessageDto message = jsonMapper.readValue(json, TelemetryMessageDto.class);
+
+		assertThat(message.gps()).isEqualTo(
+				new TelemetryMessageDto.Gps(3, 12, 38.6063123, 39.2914123, 1052.35, 23.46, 0.79));
+		assertThat(message.ekf()).isEqualTo(new TelemetryMessageDto.Ekf(33703, 0.123, 0.988, 0.0));
+		assertThat(message.ekf().gpsGlitching()).isTrue();            // 33703 = 0x83A7: bit 15 set
+		assertThat(new TelemetryMessageDto.Ekf(0x1FF, null, null, null).gpsGlitching()).isFalse();
+		assertThat(new TelemetryMessageDto.Ekf(null, 0.1, 0.1, 0.1).gpsGlitching()).isNull();
+		assertThat(message.wind()).isEqualTo(new TelemetryMessageDto.Wind(4.57, 271.1));
+		assertThat(message.simFaults().gpsSpoofing()).isTrue();
+
+		TelemetryMessageDto older = jsonMapper.readValue("""
+				{"schemaVersion":2,"droneId":1,"seq":0,"gps":{"fixType":3,"satellites":14},
+				 "simFaults":{"gpsLoss":false}}
+				""", TelemetryMessageDto.class);
+		assertThat(older.gps()).isEqualTo(new TelemetryMessageDto.Gps(3, 14));
+		assertThat(older.gps().lat()).isNull();
+		assertThat(older.ekf()).isNull();
+		assertThat(older.wind()).isNull();
+		assertThat(older.simFaults().gpsSpoofing()).isNull();
+	}
+
+	@Test
 	void readsTheOnboardFenceFieldsOfTheStatus() {
 		String json = """
 				{"schemaVersion":2,"droneId":1,"sessionId":"6f1c2a4e-9b1d-4c3e-8a7f-2d5e6b7c8d9e","seq":0,

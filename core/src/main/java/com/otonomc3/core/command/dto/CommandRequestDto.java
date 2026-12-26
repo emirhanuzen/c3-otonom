@@ -19,7 +19,7 @@ public record CommandRequestDto(
 				+ "ROUTE: waypoints ([[lat, lon, alt], ...], 1..100 nokta, alt 30..500 m; sonuncusu hedef); "
 				+ "FENCE_UPLOAD: version (metin), action (RTL veya REPORT), polygons ([[[lat, lon], ...], ...]; "
 				+ "çekirdek bunu kendisi gönderir, bkz. GET /api/drones/{droneId}/fence); "
-				+ "FAULT_GPS_LOSS: enabled (true = GPS kaybı); FAULT_LINK_DROP: seconds (1..60). "
+				+ "FAULT_GPS_LOSS: enabled (true = GPS kaybı); FAULT_GPS_SPOOF: enabled (true = GPS sahteciliği); FAULT_LINK_DROP: seconds (1..60). "
 				+ "Diğer tipler parametre almaz (FAULT_BATTERY_DRAIN_OFF, FAULT_LOW_ALTITUDE_OFF, FAULT_LINK_DROP_OFF ve "
 				+ "FAULT_BATTERY_CAPACITY_OFF birer arızayı kapatır, diğerlerine ve bataryanın şarjına dokunmaz).",
 				example = "{\"lat\": 38.6063, \"lon\": 39.2914, \"alt\": 120}")

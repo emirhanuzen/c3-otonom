@@ -4,8 +4,8 @@ import json
 from datetime import datetime, timedelta, timezone
 
 from edge_adapter.schema import SCHEMA_VERSION, build_snapshot, to_json
-from edge_adapter.telemetry import (Attitude, Battery, Navigation, Terrain, DroneTelemetry, Gps, Home, Position,
-                                    SimFaults, Status, Velocity)
+from edge_adapter.telemetry import (Attitude, Battery, Ekf, Navigation, Terrain, DroneTelemetry, Gps, Home,
+                                    Position, SimFaults, Status, Velocity, Wind)
 
 TIMESTAMP = datetime(2026, 10, 24, 12, 34, 56, 789123, tzinfo=timezone.utc)
 SESSION_ID = "0b6f1c2e-5d4a-4e8b-9a37-2f1d6c8e4b90"
@@ -37,7 +37,7 @@ def test_top_level_fields():
     assert snap["timestamp"] == "2026-10-24T12:34:56.789Z"
     assert set(snap) == {"schemaVersion", "droneId", "sessionId", "seq", "timestamp",
                          "position", "velocity", "battery", "gps", "status", "home", "attitude",
-                         "terrain", "navigation", "simFaults"}
+                         "terrain", "navigation", "ekf", "wind", "simFaults"}
 
 
 def test_timestamp_is_converted_to_utc():
@@ -58,7 +58,8 @@ def test_values_are_rounded():
     assert snap["velocity"] == {"groundSpeed": 22.12, "airSpeed": 21.88, "climbRate": -0.33,
                                 "vn": 21.97, "ve": -2.6, "vd": 0.33}
     assert snap["battery"] == {"percent": 97, "voltage": 12.59}
-    assert snap["gps"] == {"fixType": 3, "satellites": 10}
+    assert snap["gps"] == {"fixType": 3, "satellites": 10, "lat": None, "lon": None, "altMsl": None,
+                           "groundSpeed": None, "hdop": None}
     assert snap["status"] == {"mode": "AUTO", "armed": True, "fenceBreached": None, "fenceBreachCount": None, "missionSeq": None}
 
 
@@ -69,7 +70,10 @@ def test_unknown_values_are_null():
     assert snap["velocity"] == {"groundSpeed": None, "airSpeed": None, "climbRate": None, "vn": None, "ve": None,
                                 "vd": None}
     assert snap["battery"] == {"percent": None, "voltage": None}
-    assert snap["gps"] == {"fixType": None, "satellites": None}
+    assert snap["gps"] == {"fixType": None, "satellites": None, "lat": None, "lon": None, "altMsl": None,
+                           "groundSpeed": None, "hdop": None}
+    assert snap["ekf"] == {"flags": None, "velocityVariance": None, "posHorizVariance": None, "posVertVariance": None}
+    assert snap["wind"] == {"speed": None, "direction": None}
     assert snap["status"] == {"mode": None, "armed": None, "fenceBreached": None, "fenceBreachCount": None, "missionSeq": None}
     # null in the JSON text itself, not just a missing key.
     assert b'"lat":null' in to_json(build_snapshot(DroneTelemetry(drone_id=7), SESSION_ID, 0, TIMESTAMP))
@@ -121,5 +125,25 @@ def test_sim_faults_are_null_until_read_and_rounded_after():
                        battery_capacity_ah=0.0, gps_loss=None, low_rtl_altitude=True, rtl_altitude_m=20.004)
     assert snapshot_of(DroneTelemetry(drone_id=1, sim_faults=faults))["simFaults"] == {
         "batteryDrain": True, "batteryDrainFactor": 4.0, "batteryCapacityLimited": False, "batteryCapacityAh": 0.0,
-        "gpsLoss": None, "lowRtlAltitude": True, "rtlAltitudeM": 20.0,
+        "gpsLoss": None, "lowRtlAltitude": True, "rtlAltitudeM": 20.0, "gpsSpoofing": None,
     }
+
+
+def test_raw_gps_ekf_and_wind_are_rounded():
+    # The GPS spoofing detection's inputs (docs/design/gps-sahteciligi.md); added without a schema version change.
+    snap = snapshot_of(DroneTelemetry(
+        drone_id=1,
+        gps=Gps(fix_type=3, satellites=12, lat=38.606312345678, lon=39.291412345678, alt_msl=1052.3456,
+                ground_speed=23.4567, hdop=0.789),
+        ekf=Ekf(flags=0x83A7, velocity_variance=0.12345, pos_horiz_variance=0.9876, pos_vert_variance=0.0),
+        wind=Wind(speed=4.567, direction=271.06)))
+    assert snap["gps"] == {"fixType": 3, "satellites": 12, "lat": 38.6063123, "lon": 39.2914123, "altMsl": 1052.35,
+                           "groundSpeed": 23.46, "hdop": 0.79}
+    assert snap["ekf"] == {"flags": 0x83A7, "velocityVariance": 0.123, "posHorizVariance": 0.988,
+                           "posVertVariance": 0.0}
+    assert snap["wind"] == {"speed": 4.57, "direction": 271.1}
+
+
+def test_sim_faults_carry_gps_spoofing():
+    faults = SimFaults(gps_spoofing=True)
+    assert snapshot_of(DroneTelemetry(drone_id=1, sim_faults=faults))["simFaults"]["gpsSpoofing"] is True

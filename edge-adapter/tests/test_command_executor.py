@@ -135,6 +135,43 @@ def answer_rtl_lookup(executor, clock, firmware, metres, drone=DRONE):
     executor.on_mavlink(drone, rtl_value(firmware, metres))
 
 
+# The GPS glitch parameters of FAULT_GPS_SPOOF on each firmware: (velocity glitch, position glitch), the prefix of
+# their _X/_Y/_Z names or None when the firmware does not have it. SIM_GPS1_GLTV is only in the newest SITL;
+# ArduPilot 4.6 renamed SIM_GPS_GLITCH to SIM_GPS1_GLTCH.
+SPOOF_NEWEST = ("SIM_GPS1_GLTV", "SIM_GPS1_GLTCH")
+SPOOF_46 = (None, "SIM_GPS1_GLTCH")
+SPOOF_OLD = (None, "SIM_GPS_GLITCH")
+
+
+def answer_spoof_lookup(executor, clock=None, spoof=SPOOF_NEWEST, drone=DRONE):
+    """Answer the lookup of the glitch parameters: SIM_GPS1_GLTV_X, then the position glitch's name. A parameter
+    the firmware does not have does not answer: 2 s later the adapter goes on (clock needed then)."""
+    for prefix in spoof:
+        if prefix is not None:
+            executor.on_mavlink(drone, param_value(f"{prefix}_X", 0))
+        else:
+            clock.advance(2)
+            executor.tick()
+
+
+def answer_spoof_sets(executor, prefix, values, drone=DRONE):
+    """Answer the PARAM_SETs of <prefix>_X/_Y/_Z with the values asked for."""
+    for axis, value in zip("XYZ", values):
+        executor.on_mavlink(drone, param_value(f"{prefix}_{axis}", value))
+
+
+def answer_spoof_reset(executor, clock=None, spoof=SPOOF_NEWEST, drone=DRONE):
+    """FAULT_RESET's glitch part (the first one on this executor, so with the lookup): every glitch back to 0."""
+    answer_spoof_lookup(executor, clock, spoof, drone)
+    for prefix in spoof:
+        if prefix is not None:
+            answer_spoof_sets(executor, prefix, (0, 0, 0), drone)
+
+
+def spoof_zero_sets(spoof=SPOOF_NEWEST):
+    return [(f"{prefix}_{axis}", 0.0) for prefix in spoof if prefix is not None for axis in "XYZ"]
+
+
 # --- Flight commands -------------------------------------------------------------
 
 def test_rtl_is_accepted_on_ack(executor, reader):
@@ -551,6 +588,7 @@ def test_reset_restores_everything_and_cancels_link_drop(executor, reader, clock
     executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))   # answer to the PARAM_SET
     answer_rtl_lookup(executor, clock, firmware, 20)                # the RTL altitude's name
     executor.on_mavlink(DRONE, rtl_value(firmware, 160))
+    answer_spoof_reset(executor)                                    # both GPS glitches back to 0
     # The battery monitor's consumed charge is reset to a full battery.
     assert reader.sent()[-1] == ("command_long", (DRONE, 1, mavlink.MAV_CMD_BATTERY_RESET, 0,
                                                   0xFF, 100, 0.0, 0.0, 0.0, 0.0, 0.0))
@@ -558,7 +596,8 @@ def test_reset_restores_everything_and_cancels_link_drop(executor, reader, clock
 
     # SITL defaults: the unlimited simulated pack (0) and the fixed 17 A/V current scale; the staggered RTL altitude.
     assert sent_param_sets(reader) == [("SIM_BATT_CAP_AH", 0.0), ("BATT_AMP_PERVLT", 17.0),
-                                       ("SIM_GPS1_ENABLE", 1.0), (firmware[0], 160.0 * firmware[1])]
+                                       ("SIM_GPS1_ENABLE", 1.0), (firmware[0], 160.0 * firmware[1]),
+                                       *spoof_zero_sets()]
     result = single_result(executor)
     assert result.status is CommandStatus.ACCEPTED
     assert "battery reset to 100 %" in result.detail
@@ -576,6 +615,7 @@ def test_reset_after_an_adapter_restart_still_puts_17_back(reader, clock):
     restarted.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
     restarted.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
     restarted.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
+    answer_spoof_reset(restarted)
     restarted.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET))
     assert single_result(restarted).status is CommandStatus.ACCEPTED
 
@@ -589,6 +629,7 @@ def test_reset_without_a_current_scale_still_succeeds(executor, reader, clock):
     executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
     executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
     executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
+    answer_spoof_reset(executor)
     executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET))
 
     result = single_result(executor)
@@ -604,6 +645,7 @@ def test_reset_without_battery_reset_still_succeeds_and_says_so(executor, reader
     executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
     executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
     executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
+    answer_spoof_reset(executor)
     executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET, mavlink.MAV_RESULT_UNSUPPORTED))
 
     result = single_result(executor)
@@ -2175,12 +2217,29 @@ def fault_executor(reader, clock):
                            read_sim_faults=True)
 
 
-def answer_fault_read(executor, capacity=0, scale=17, gps=("SIM_GPS1_ENABLE", 1), rtl=100, drone=DRONE):
-    """Answer the four reads of a fault read in order (the RTL altitude as RTL_ALTITUDE, metres); None leaves that
-    one unanswered (it times out)."""
+def answer_fault_read(executor, capacity=0, scale=17, gps=("SIM_GPS1_ENABLE", 1), rtl=100, drone=DRONE,
+                      spoof=(0, 0, 0, 0, 0, 0), spoof_lookup=True):
+    """Answer the reads of a fault read in order (the RTL altitude as RTL_ALTITUDE, metres); None leaves that one
+    unanswered (it times out). Then the GPS glitches of the newest firmware: the lookup (first read on this
+    executor only, spoof_lookup) and SIM_GPS1_GLTV_X/Y/Z, SIM_GPS1_GLTCH_X/Y/Z with the values of spoof."""
     for name, value in (("SIM_BATT_CAP_AH", capacity), ("BATT_AMP_PERVLT", scale), gps, ("RTL_ALTITUDE", rtl)):
         if value is not None:
             executor.on_mavlink(drone, param_value(name, value))
+    if rtl is None:
+        return   # the caller answers the RTL altitude's fallback first
+    answer_spoof_values(executor, spoof, spoof_lookup, drone)
+
+
+SPOOF_LOOKUP_READS = ["SIM_GPS1_GLTV_X", "SIM_GPS1_GLTCH_X", "SIM_GPS_GLITCH_X"]
+SPOOF_READS = [f"{prefix}_{axis}" for prefix in SPOOF_NEWEST for axis in "XYZ"]
+
+
+def answer_spoof_values(executor, spoof=(0, 0, 0, 0, 0, 0), lookup=True, drone=DRONE):
+    if lookup:
+        answer_spoof_lookup(executor, drone=drone)
+    names = [f"{prefix}_{axis}" for prefix in SPOOF_NEWEST for axis in "XYZ"]
+    for name, value in zip(names, spoof):
+        executor.on_mavlink(drone, param_value(name, value))
 
 
 def test_sim_faults_from_params_reads_each_fault():
@@ -2213,12 +2272,13 @@ def test_faults_are_read_on_connect_and_change_nothing(fault_executor, reader, c
     answer_fault_read(fault_executor, scale=68)
 
     assert sent_param_reads(reader) == ["SIM_BATT_CAP_AH", "BATT_AMP_PERVLT", "SIM_GPS1_ENABLE", "SIM_GPS_DISABLE",
-                                        "RTL_ALTITUDE"]
+                                        "RTL_ALTITUDE", *SPOOF_LOOKUP_READS, *SPOOF_READS]
     assert sent_param_sets(reader) == []
     assert fault_executor.take_results() == []
     faults = fault_executor.sim_faults(DRONE)
     assert faults.battery_drain is True and faults.battery_drain_factor == 4.0
     assert faults.gps_loss is False and faults.low_rtl_altitude is False
+    assert faults.gps_spoofing is False
     assert "Sim fault read of drone 3: faults: battery drain x4 (ACCEPTED)" in caplog.text
 
 
@@ -2230,7 +2290,9 @@ def test_fault_read_falls_back_to_alt_hold_rtl_in_centimetres(fault_executor, re
     clock.advance(2)
     fault_executor.tick()
     fault_executor.on_mavlink(DRONE, param_value("ALT_HOLD_RTL", 2000))
-    assert sent_param_reads(reader)[-2:] == ["RTL_ALTITUDE", "ALT_HOLD_RTL"]
+    # The last read is the GPS glitch lookup that follows.
+    assert sent_param_reads(reader)[-3:-1] == ["RTL_ALTITUDE", "ALT_HOLD_RTL"]
+    answer_spoof_values(fault_executor)
     faults = fault_executor.sim_faults(DRONE)
     assert faults.rtl_altitude_m == 20.0 and faults.low_rtl_altitude is True
     assert fault_executor.rtl_altitude_param(DRONE) == "ALT_HOLD_RTL"
@@ -2253,13 +2315,15 @@ def test_faults_are_read_again_after_every_fault_command(fault_executor, reader)
     fault_executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))
     fault_executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
     fault_executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
+    for prefix in SPOOF_NEWEST:                 # the glitch parameters found before, without a lookup
+        answer_spoof_sets(fault_executor, prefix, (0, 0, 0))
     fault_executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET))
     assert single_result(fault_executor).status is CommandStatus.ACCEPTED
     reads_before = len(sent_param_reads(reader))
     fault_executor.tick()
-    answer_fault_read(fault_executor)
+    answer_fault_read(fault_executor, spoof_lookup=False)
     assert sent_param_reads(reader)[reads_before:] == ["SIM_BATT_CAP_AH", "BATT_AMP_PERVLT", "SIM_GPS1_ENABLE",
-                                                       "RTL_ALTITUDE"]
+                                                       "RTL_ALTITUDE", *SPOOF_READS]
     faults = fault_executor.sim_faults(DRONE)
     assert (faults.battery_drain, faults.battery_capacity_limited, faults.gps_loss, faults.low_rtl_altitude) == (
         False, False, False, False)
@@ -2308,7 +2372,7 @@ def test_a_waiting_command_goes_before_the_fault_read(fault_executor, reader):
 def test_without_sitl_parameters_the_faults_stay_unknown(fault_executor, clock):
     fault_executor.on_connect(DRONE)
     fault_executor.tick()
-    for _ in range(4):                     # each read waits 2 s, then gives up
+    for _ in range(6):                     # each read waits 2 s, then gives up (4 + the 2 glitch lookups)
         clock.advance(2)
         fault_executor.tick()
 
@@ -2323,3 +2387,144 @@ def test_fault_reads_are_off_by_default(executor, reader):
     executor.tick()
     assert sent_param_reads(reader) == []
     assert executor.sim_faults(DRONE) is None
+
+
+# --- GPS spoofing (FAULT_GPS_SPOOF) ---------------------------------------------------
+
+@pytest.fixture(params=[SPOOF_NEWEST, SPOOF_46, SPOOF_OLD], ids=["SIM_GPS1_GLTV", "SIM_GPS1_GLTCH", "SIM_GPS_GLITCH"])
+def spoof_firmware(request):
+    return request.param
+
+
+def test_gps_spoof_on_drifts_slowly_with_the_velocity_glitch_or_offsets_the_position(executor, reader, clock,
+                                                                                    spoof_firmware):
+    executor.handle_message(command("FAULT_GPS_SPOOF", {"enabled": True}))
+    answer_spoof_lookup(executor, clock, spoof_firmware)
+    velocity, position = spoof_firmware
+    # The newest SITL drifts the GPS (velocity glitch); older ones offset its position at once.
+    prefix, values = (velocity, (3.0, 3.0, -0.5)) if velocity else (position, (0.002, 0.002, 40.0))
+    answer_spoof_sets(executor, prefix, values)                  # each PARAM_SET waits for its PARAM_VALUE
+    assert sent_param_sets(reader) == [(f"{prefix}_{axis}", value) for axis, value in zip("XYZ", values)]
+
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert result.detail.startswith("GPS spoofing on (slow drift)" if velocity
+                                    else "GPS spoofing on (position offset at once)")
+    assert f"{prefix}_X=" in result.detail
+
+
+def test_gps_spoof_lookup_asks_for_the_velocity_glitch_first_then_both_position_names(executor, reader, clock):
+    executor.handle_message(command("FAULT_GPS_SPOOF", {"enabled": True}))
+    assert sent_param_reads(reader) == ["SIM_GPS1_GLTV_X"]
+    clock.advance(2)
+    executor.tick()                                  # no velocity glitch on this firmware
+    assert sent_param_reads(reader) == ["SIM_GPS1_GLTV_X", "SIM_GPS1_GLTCH_X", "SIM_GPS_GLITCH_X"]
+
+
+def test_gps_spoof_off_puts_every_glitch_the_firmware_has_back_to_zero(executor, reader, clock, spoof_firmware):
+    executor.handle_message(command("FAULT_GPS_SPOOF", {"enabled": False}))
+    answer_spoof_lookup(executor, clock, spoof_firmware)
+    for prefix in spoof_firmware:
+        if prefix is not None:
+            answer_spoof_sets(executor, prefix, (0, 0, 0))
+
+    assert sent_param_sets(reader) == spoof_zero_sets(spoof_firmware)
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert result.detail.startswith("GPS spoofing off: ")
+
+
+def test_gps_spoof_params_are_looked_up_once_per_link(executor, reader, clock):
+    executor.handle_message(command("FAULT_GPS_SPOOF", {"enabled": True}))
+    answer_spoof_lookup(executor, clock)
+    answer_spoof_sets(executor, "SIM_GPS1_GLTV", (3.0, 3.0, -0.5))
+    executor.take_results()
+    reads = len(sent_param_reads(reader))
+
+    executor.handle_message(command("FAULT_GPS_SPOOF", {"enabled": False}))
+    assert len(sent_param_reads(reader)) == reads    # straight to the PARAM_SETs
+    expected = spoof_zero_sets()
+    for prefix in SPOOF_NEWEST:
+        answer_spoof_sets(executor, prefix, (0, 0, 0))
+    assert sent_param_sets(reader)[-6:] == expected
+    assert single_result(executor).status is CommandStatus.ACCEPTED
+
+    # A new link may be another firmware: looked up again.
+    executor.on_connect(DRONE)
+    executor.handle_message(command("FAULT_GPS_SPOOF", {"enabled": True}))
+    assert sent_param_reads(reader)[-1] == "SIM_GPS1_GLTV_X"
+
+
+def test_gps_spoof_without_glitch_parameters_fails(executor, clock):
+    executor.handle_message(command("FAULT_GPS_SPOOF", {"enabled": True}))
+    for _ in range(2):                               # neither lookup answers (not SITL)
+        clock.advance(2)
+        executor.tick()
+    result = single_result(executor)
+    assert result.status is CommandStatus.FAILED
+    assert result.detail.startswith("GPS spoofing parameters not found")
+
+
+def test_gps_spoof_needs_enabled(executor):
+    executor.handle_message(command("FAULT_GPS_SPOOF", {}))
+    assert single_result(executor).status is CommandStatus.REJECTED
+
+
+@pytest.mark.parametrize("spoof", [SPOOF_46, SPOOF_OLD], ids=["SIM_GPS1_GLTCH", "SIM_GPS_GLITCH"])
+def test_reset_puts_the_position_glitch_of_an_older_firmware_back(executor, reader, clock, spoof):
+    executor.handle_message(command("FAULT_RESET"))
+    executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 0))
+    executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))
+    executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 0))
+    executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
+    executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
+    executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
+    answer_spoof_reset(executor, clock, spoof)
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET))
+
+    assert sent_param_sets(reader)[-3:] == spoof_zero_sets(spoof)
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert f"{spoof[1]}_X=0" in result.detail
+
+
+def test_reset_without_glitch_parameters_still_succeeds(executor, reader, clock):
+    executor.handle_message(command("FAULT_RESET"))
+    executor.on_mavlink(DRONE, param_value("SIM_BATT_CAP_AH", 0))
+    executor.on_mavlink(DRONE, param_value("BATT_AMP_PERVLT", 17))
+    executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 0))
+    executor.on_mavlink(DRONE, param_value("SIM_GPS1_ENABLE", 1))
+    executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
+    executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 160))
+    answer_spoof_lookup(executor, clock, (None, None))
+    executor.on_mavlink(DRONE, ack(mavlink.MAV_CMD_BATTERY_RESET))
+
+    result = single_result(executor)
+    assert result.status is CommandStatus.ACCEPTED
+    assert "GPS glitch skipped (no parameters)" in result.detail
+
+
+def test_fault_read_reports_gps_spoofing_while_a_glitch_is_not_zero(fault_executor):
+    fault_executor.on_connect(DRONE)
+    fault_executor.tick()
+    answer_fault_read(fault_executor, spoof=(3.0, 3.0, -0.5, 0, 0, 0))
+    assert fault_executor.sim_faults(DRONE).gps_spoofing is True
+
+
+@pytest.mark.parametrize("spoof", [SPOOF_46, SPOOF_OLD], ids=["SIM_GPS1_GLTCH", "SIM_GPS_GLITCH"])
+def test_fault_read_of_an_older_firmware_reads_its_position_glitch(fault_executor, reader, clock, spoof):
+    fault_executor.on_connect(DRONE)
+    fault_executor.tick()
+    answer_fault_read(fault_executor, rtl=100, spoof=(), spoof_lookup=False)
+    answer_spoof_lookup(fault_executor, clock, spoof)
+    answer_spoof_sets(fault_executor, spoof[1], (0.002, 0.002, 40.0))
+    assert sent_param_reads(reader)[-3:] == [f"{spoof[1]}_{axis}" for axis in "XYZ"]
+    assert fault_executor.sim_faults(DRONE).gps_spoofing is True
+
+
+def test_sim_faults_from_params_reads_gps_spoofing():
+    from edge_adapter.command_executor import sim_faults_from_params
+
+    assert sim_faults_from_params(None, None, None, None, None, gps_spoofing=True).gps_spoofing is True
+    assert sim_faults_from_params(0.0, 17.0, "SIM_GPS1_ENABLE", 1.0, 100.0).gps_spoofing is None
+    assert sim_faults_from_params(None, None, None, None, None, gps_spoofing=None) is None

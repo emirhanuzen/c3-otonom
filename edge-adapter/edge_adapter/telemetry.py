@@ -68,6 +68,33 @@ class Gps:
     # 0 no GPS, 1 no fix, 2 2D, 3 3D, 4 DGPS, 5 RTK float, 6 RTK fixed, 7 static, 8 PPP.
     fix_type: int | None = None
     satellites: int | None = None
+    # The receiver's own (raw) solution, GPS_RAW_INT; unlike Position, which is the EKF's filtered estimate.
+    # None below a 3D fix. Used by the core's GPS spoofing detection (docs/design/gps-sahteciligi.md).
+    lat: float | None = None           # degrees, WGS84
+    lon: float | None = None           # degrees, WGS84
+    alt_msl: float | None = None       # metres above mean sea level
+    ground_speed: float | None = None  # m/s
+    hdop: float | None = None          # horizontal dilution of precision (GPS_RAW_INT.eph / 100)
+
+
+# EKF_STATUS_REPORT.flags bit ArduPilot's EKF3 sets while GPS glitching affects its navigation.
+EKF_GPS_GLITCHING = 1 << 15
+
+
+@dataclass(frozen=True)
+class Ekf:
+    """The autopilot's EKF health (EKF_STATUS_REPORT). The variances are ArduPilot's test ratios: 1 or more
+    means the measurement is rejected."""
+    flags: int | None = None
+    velocity_variance: float | None = None
+    pos_horiz_variance: float | None = None
+    pos_vert_variance: float | None = None
+
+
+@dataclass(frozen=True)
+class Wind:
+    speed: float | None = None      # m/s, horizontal, the autopilot's estimate (WIND)
+    direction: float | None = None  # degrees, where the wind comes from
 
 
 @dataclass(frozen=True)
@@ -100,6 +127,7 @@ class SimFaults:
     gps_loss: bool | None = None                  # the simulated GPS is off
     low_rtl_altitude: bool | None = None          # the RTL altitude is very low (FAULT_LOW_ALTITUDE)
     rtl_altitude_m: float | None = None           # the RTL altitude, metres
+    gps_spoofing: bool | None = None              # a simulated GPS glitch offset is on (FAULT_GPS_SPOOF)
 
 
 @dataclass(frozen=True)
@@ -114,4 +142,6 @@ class DroneTelemetry:
     attitude: Attitude = field(default_factory=Attitude)
     terrain: Terrain = field(default_factory=Terrain)
     navigation: Navigation = field(default_factory=Navigation)
+    ekf: Ekf = field(default_factory=Ekf)
+    wind: Wind = field(default_factory=Wind)
     sim_faults: SimFaults | None = None    # None: not read (yet), or not a SITL aircraft
