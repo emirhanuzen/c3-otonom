@@ -60,8 +60,9 @@ import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 
 /**
  * The operation log end to end in the real PostGIS database: the real command, alarm and operation
- * services publish, the recorder writes. Nothing is sent to RabbitMQ, and the live state is a mock
- * without drones for the scheduled jobs. Drone ids 9201.. are used; their rows are deleted afterwards.
+ * services publish, the recorder writes. The publisher and the live state are mocks; like every test,
+ * this one runs without RabbitMQ listeners and without scheduled jobs (src/test/resources/config/
+ * application.properties), so nothing calls the mocks from another thread while they are stubbed. Drone ids 9201.. are used; their rows are deleted afterwards.
  */
 @SpringBootTest
 class OperationEventLogTest {

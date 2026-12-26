@@ -6,6 +6,7 @@ import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
@@ -17,6 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @Slf4j
 @Component
+@ConditionalOnProperty(name = RabbitConfig.ENABLED_PROPERTY, havingValue = "true", matchIfMissing = true)
 public class DroneLiveListener {
 
 	private final JsonMapper jsonMapper;

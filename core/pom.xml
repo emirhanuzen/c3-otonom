@@ -33,6 +33,9 @@
 		<graalvm.polyglot.version>24.2.1</graalvm.polyglot.version>
 		<mapstruct.version>1.6.3</mapstruct.version>
 		<lombok-mapstruct-binding.version>0.2.0</lombok-mapstruct-binding.version>
+		<!-- Tests tagged "rabbit" need the real RabbitMQ and are left out of the default run;
+		     run them with: ./mvnw test -Dtest.excludedGroups= -Dgroups=rabbit -->
+		<test.excludedGroups>rabbit</test.excludedGroups>
 	</properties>
 	<dependencies>
 		<dependency>
@@ -149,6 +152,13 @@
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-surefire-plugin</artifactId>
+				<configuration>
+					<excludedGroups>${test.excludedGroups}</excludedGroups>
+				</configuration>
 			</plugin>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>

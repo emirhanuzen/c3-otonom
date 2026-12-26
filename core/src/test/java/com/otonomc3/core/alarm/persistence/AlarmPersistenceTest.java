@@ -20,7 +20,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 /**
  * Alarms about a pair of drones in the real PostGIS database (V13__alarm_peer_drone.sql). The live state is a
- * mock without drones, so the scheduled alarm evaluation raises nothing. Drone ids 9301.. are used; their rows
+ * mock without drones (and no job is scheduled in the tests). Drone ids 9301.. are used; their rows
  * are deleted afterwards.
  */
 @SpringBootTest

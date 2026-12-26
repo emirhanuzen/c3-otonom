@@ -23,6 +23,14 @@ import org.springframework.context.annotation.Configuration;
 @EnableConfigurationProperties({ TelemetryProperties.class, LiveProperties.class })
 public class RabbitConfig {
 
+	/**
+	 * false: the three listeners and {@code RabbitCommandPublisher} are not created, so
+	 * nothing is consumed from or published to the broker. The tests set it (src/test/resources/
+	 * config/application.properties) so that they never take a running core's messages or send
+	 * commands to a running edge adapter.
+	 */
+	public static final String ENABLED_PROPERTY = "otonom.rabbit.enabled";
+
 	/** Also declared by the edge adapter (publisher.py); both declarations must be identical. */
 	public static final String TELEMETRY_EXCHANGE = "otonom.telemetry";
 	public static final String TELEMETRY_QUEUE = "core.telemetry";

@@ -169,7 +169,9 @@ Gereksinimler: Docker Desktop, Java 21, WSL2 (Ubuntu) içinde ArduPilot ve Pytho
    ```
 6. **Arayüz:** `http://localhost:8080`, API belgesi `http://localhost:8080/swagger-ui.html`, RabbitMQ paneli `http://localhost:15672`.
 
-Testler: `core/` içinde `./mvnw test` (PostGIS ve RabbitMQ açık olmalı), `edge-adapter/` içinde `python -m pytest`.
+Testler: `core/` içinde `./mvnw test` (PostGIS açık olmalı), `edge-adapter/` içinde `python -m pytest`.
+
+Core testleri RabbitMQ kullanmaz: `core/src/test/resources/config/application.properties` kuyruk dinleyicilerini hiç oluşturmaz (`otonom.rabbit.enabled=false`; `autoStartup=false` yetmez, önbellekteki test bağlamı `start()` ile yeniden başlatılınca durdurulmuş dinleyiciler de başlar), komutları gerçek kuyruğa değil kaydeden sahte bir yayıncıya (`FakeCommandPublisher`) verir ve zamanlanmış işleri kapatır (`otonom.scheduling.enabled=false`). Böylece testler, çalışan core ve adaptör açıkken bile kuyruklardan mesaj almaz ve İHA'lara komut göndermez. Dinleyici mantığı dinleyici elle oluşturulup `onMessage` doğrudan çağrılarak, zamanlanmış bir iş metodu doğrudan çağrılarak test edilir. Gerçek broker gerektiren bir test `@Tag("rabbit")` ile işaretlenir, kendi `@TestPropertySource`'unda `otonom.rabbit.enabled=true` ve `spring.rabbitmq.port=5672` verir ve varsayılan koşuda çalışmaz; bunlar `./mvnw test -Dtest.excludedGroups= -Dgroups=rabbit` ile çalıştırılır.
 
 ## REST uç noktaları
 
