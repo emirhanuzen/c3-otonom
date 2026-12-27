@@ -7,10 +7,13 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
+import com.otonomc3.core.config.OperationProperties;
 import com.otonomc3.core.mission.persistence.MissionRepository;
 import com.otonomc3.core.mission.service.MissionNotFoundException;
+import com.otonomc3.core.mission.service.MissionPlanChangedEvent;
 import com.otonomc3.core.operation.dto.OperationDroneRequestDto;
 import com.otonomc3.core.operation.dto.OperationDto;
 import com.otonomc3.core.operation.dto.OperationRequestDto;
@@ -23,6 +26,7 @@ import com.otonomc3.core.operation.persistence.OperationRepository;
 import com.otonomc3.core.operation.service.OperationChangedEvent.Change;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,6 +46,7 @@ public class OperationService {
 
 	/** Key of the lock common to all operations (OperationDroneRepository.lockMembership); any fixed number. */
 	private static final long MEMBERSHIP_LOCK = 0x4F_50_44_52L;
+	static final String APPROVAL_DROPPED = "Görev değişti, onay düştü";
 
 	private final OperationRepository repository;
 	private final OperationDroneRepository drones;
@@ -49,9 +54,11 @@ public class OperationService {
 	private final OperationMapper mapper;
 	private final ApplicationEventPublisher eventPublisher;
 	private final Clock clock;
+	private final OperationProperties properties;
 
 	public OperationService(OperationRepository repository, OperationDroneRepository drones, MissionRepository missions,
-			OperationMapper mapper, ApplicationEventPublisher eventPublisher, Clock clock) {
+			OperationMapper mapper, ApplicationEventPublisher eventPublisher, Clock clock, OperationProperties properties) {
+		this.properties = properties;
 		this.repository = repository;
 		this.drones = drones;
 		this.missions = missions;
@@ -97,7 +104,7 @@ public class OperationService {
 	}
 
 	/**
-	 * Replaces the name and the objective.
+	 * Replaces the name, the objective and the schedule.
 	 *
 	 * @throws OperationNotFoundException when the operation does not exist
 	 * @throws OperationStateException    when it is not PLANNED
@@ -132,6 +139,7 @@ public class OperationService {
 
 	/**
 	 * Carries out an action: startedAt is set by START and kept afterwards, endedAt by COMPLETE and ABORT.
+	 * A scheduled operation is not started once its window closed.
 	 *
 	 * @throws OperationNotFoundException when the operation does not exist
 	 * @throws OperationStateException    when OperationRules does not allow the action in its status
@@ -139,6 +147,94 @@ public class OperationService {
 	 */
 	@Transactional
 	public OperationDto transition(long id, OperationAction action) {
+		return change(id, action, null, null);
+	}
+
+	/** Sends a PLANNED operation for approval. */
+	@Transactional
+	public OperationDto submit(long id, String by) {
+		return change(id, OperationAction.SUBMIT, by.trim(), null);
+	}
+
+	@Transactional
+	public OperationDto approve(long id, String by) {
+		return change(id, OperationAction.APPROVE, by.trim(), null);
+	}
+
+	/** Back to PLANNED, from waiting for approval or from approved. */
+	@Transactional
+	public OperationDto reject(long id, String by, String reason) {
+		return change(id, OperationAction.REJECT, by.trim(), reason.trim());
+	}
+
+	/**
+	 * Stores what the scheduler found about an approved operation; nothing happens when it is no longer one, its
+	 * window closed before, or the result is the one already stored.
+	 *
+	 * @param summary for the log
+	 */
+	@Transactional
+	public void recordSchedule(long id, ScheduleState state, List<String> failures, OperationEventSeverity severity,
+			String summary) {
+		OperationEntity entity = lock(id);
+		String text = failures.isEmpty() ? null : String.join("\n", failures);
+		if (entity.getStatus() != OperationStatus.ONAYLANDI || entity.getScheduleState() == ScheduleState.MISSED
+				|| entity.getScheduleState() == state && Objects.equals(entity.getPreflightFailures(), text)) {
+			return;
+		}
+		Instant now = now();
+		entity.setScheduleState(state);
+		entity.setPreflightFailures(text);
+		entity.setPreflightAt(now);
+		entity.setUpdatedAt(now);
+		OperationDto changed = toDto(repository.save(entity));
+		eventPublisher.publishEvent(OperationChangedEvent.of(Change.EDITED, changed));
+		eventPublisher.publishEvent(new OperationNoteEvent(id, severity, summary));
+	}
+
+	/**
+	 * A mission changed: the operations waiting for approval or approved that fly it go back to PLANNED. An upload
+	 * of another mission than the planned one to one of their drones does the same. Running ones are not touched.
+	 */
+	@EventListener
+	@Transactional
+	public void onMissionPlanChanged(MissionPlanChangedEvent event) {
+		List<OperationDroneEntity> members = event.droneId() == null ? drones.findByMissionId(event.missionId())
+				: drones.findByDroneId(event.droneId()).stream()
+						.filter(member -> !Objects.equals(member.getMissionId(), event.missionId()))
+						.toList();
+		// In id order, so that two changes at the same time cannot wait for each other's rows.
+		members.stream().map(OperationDroneEntity::getOperationId).distinct().sorted().forEach(this::dropApproval);
+	}
+
+	private void dropApproval(long id) {
+		OperationEntity entity = lock(id);
+		OperationStatus from = entity.getStatus();
+		if (from != OperationStatus.ONAY_BEKLIYOR && from != OperationStatus.ONAYLANDI) {
+			return;
+		}
+		Instant now = now();
+		entity.setStatus(OperationStatus.PLANNED);
+		// A rejection without a name: nobody took the approval back, the change did.
+		clearApproval(entity, now, null, APPROVAL_DROPPED);
+		entity.setUpdatedAt(now);
+		OperationDto changed = toDto(repository.save(entity));
+		log.info("Operation {}: {} -> PLANNED, a mission of it changed", id, from);
+		eventPublisher.publishEvent(OperationChangedEvent.of(Change.EDITED, changed));
+		eventPublisher.publishEvent(new OperationNoteEvent(id, OperationEventSeverity.WARN, APPROVAL_DROPPED));
+	}
+
+	private static void clearApproval(OperationEntity entity, Instant now, String by, String reason) {
+		entity.setRejectedAt(now);
+		entity.setRejectedBy(by);
+		entity.setRejectionReason(reason);
+		entity.setApprovedAt(null);
+		entity.setApprovedBy(null);
+		entity.setStartDeadlineAt(null);
+		clearSchedule(entity);
+	}
+
+	private OperationDto change(long id, OperationAction action, String by, String reason) {
 		if (action == OperationAction.START) {
 			drones.lockMembership(MEMBERSHIP_LOCK);
 		}
@@ -151,10 +247,39 @@ public class OperationService {
 					.map(OperationDroneEntity::getDroneId).toList());
 		}
 		Instant now = now();
+		if (action == OperationAction.START && entity.getPlannedStartAt() != null
+				&& (entity.getScheduleState() == ScheduleState.MISSED || isAfterDeadline(entity, now))) {
+			throw new OperationStartRefusedException(id, "Operasyonun planlanan zamanı geçti; başlatmak için onayı "
+					+ "geri alıp yeni bir zaman verin");
+		}
+		if ((action == OperationAction.SUBMIT || action == OperationAction.APPROVE)
+				&& entity.getPlannedStartAt() != null
+				&& now.isAfter(entity.getPlannedStartAt().plus(properties.missedWindow()))) {
+			throw new OperationStartRefusedException(id, "Planlanan başlangıç zamanı geçmiş; önce yeni bir zaman verin");
+		}
 		entity.setStatus(to);
 		entity.setUpdatedAt(now);
 		switch (action) {
-			case START -> entity.setStartedAt(now);
+			case SUBMIT -> {
+				entity.setSubmittedAt(now);
+				entity.setSubmittedBy(by);
+				entity.setRejectedAt(null);
+				entity.setRejectedBy(null);
+				entity.setRejectionReason(null);
+			}
+			case APPROVE -> {
+				entity.setApprovedAt(now);
+				entity.setApprovedBy(by);
+				if (entity.getPlannedStartAt() != null) {
+					entity.setScheduleState(ScheduleState.WAITING);
+					entity.setStartDeadlineAt(entity.getPlannedStartAt().plus(properties.missedWindow()));
+				}
+			}
+			case REJECT -> clearApproval(entity, now, by, reason);
+			case START -> {
+				entity.setStartedAt(now);
+				clearSchedule(entity);
+			}
 			case COMPLETE, ABORT -> entity.setEndedAt(now);
 			case PAUSE, RESUME -> {
 				// The times stay.
@@ -223,6 +348,16 @@ public class OperationService {
 		return changed;
 	}
 
+	private static boolean isAfterDeadline(OperationEntity entity, Instant now) {
+		return entity.getStartDeadlineAt() != null && now.isAfter(entity.getStartDeadlineAt());
+	}
+
+	private static void clearSchedule(OperationEntity entity) {
+		entity.setScheduleState(null);
+		entity.setPreflightFailures(null);
+		entity.setPreflightAt(null);
+	}
+
 	private OperationEntity lockForDrones(long id) {
 		OperationEntity entity = lock(id);
 		if (!OperationRules.areDronesEditable(entity.getStatus())) {
@@ -251,6 +386,13 @@ public class OperationService {
 	}
 
 	private static void apply(OperationEntity entity, OperationRequestDto request, Instant now) {
+		boolean autoStart = Boolean.TRUE.equals(request.autoStart());
+		if (autoStart && request.plannedStartAt() == null) {
+			throw new InvalidOperationQueryException("Otomatik başlatma için planlanan başlangıç zamanı gerekli");
+		}
+		entity.setPlannedStartAt(request.plannedStartAt() == null ? null
+				: request.plannedStartAt().truncatedTo(ChronoUnit.MICROS));
+		entity.setAutoStart(autoStart);
 		String objective = request.objective();
 		entity.setName(request.name().trim());
 		entity.setObjective(objective == null || objective.isBlank() ? null : objective.trim());

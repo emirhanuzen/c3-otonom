@@ -159,7 +159,7 @@ public class OperationEventRecorder {
 			Integer droneId = event.droneId();
 			switch (event.change()) {
 				case STATUS_CHANGED -> add(operation.id(), OperationEventType.STATUS_CHANGED, null, null,
-						OperationEventSummary.status(event.action()));
+						OperationEventSummary.status(event.action(), operation));
 				case DRONE_JOINED -> add(operation.id(), OperationEventType.DRONE_JOINED, droneId, null,
 						OperationEventSummary.joined(member(operation, droneId)));
 				case DRONE_LEFT -> add(operation.id(), OperationEventType.DRONE_LEFT, droneId, null,
@@ -181,6 +181,13 @@ public class OperationEventRecorder {
 		}
 		safely(event, () -> add(event.operationId(), OperationEventType.COMMAND_RESULT,
 				OperationEventSeverity.of(result.outcome()), result.droneId(), null, OperationEventSummary.notSent(result)));
+	}
+
+	@Order(FIRST)
+	@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+	public void onNote(OperationNoteEvent event) {
+		safely(event, () -> add(event.operationId(), OperationEventType.NOTE, event.severity(), null, null,
+				event.summary()));
 	}
 
 	/** The operations go on after a restart, but no command is sent by itself; the log tells about the gap. */

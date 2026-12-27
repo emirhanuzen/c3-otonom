@@ -129,7 +129,7 @@ class OperationEventLogTest {
 	void statusChangesAndDronesAreLogged() {
 		long id = create();
 		operations.addDrone(id, new OperationDroneRequestDto(MEMBER, null));
-		operations.transition(id, OperationAction.START);
+		operations.transition(approved(id), OperationAction.START);
 		operations.transition(id, OperationAction.PAUSE);
 		operations.transition(id, OperationAction.RESUME);
 		operations.removeDrone(id, MEMBER);
@@ -173,7 +173,7 @@ class OperationEventLogTest {
 	void theDronesNothingWasSentToAreLoggedWithTheirReason() {
 		long id = create();
 		operationCommands.addDrone(id, new OperationDroneRequestDto(MEMBER, null));
-		operationCommands.start(id);
+		operationCommands.start(approved(id));
 		when(liveStates.find(MEMBER)).thenReturn(Optional.empty());
 		operationCommands.pause(id);
 		eventPublisher.publishEvent(new OperationDroneResultEvent(id,
@@ -195,7 +195,7 @@ class OperationEventLogTest {
 		long active = running(MEMBER);
 		long planned = create();
 		long ended = create();
-		operations.transition(ended, OperationAction.START);
+		operations.transition(approved(ended), OperationAction.START);
 		operations.transition(ended, OperationAction.ABORT);
 
 		recorder.onApplicationReady();
@@ -481,7 +481,7 @@ class OperationEventLogTest {
 	private long running(int droneId) {
 		long id = create();
 		operations.addDrone(id, new OperationDroneRequestDto(droneId, null));
-		operations.transition(id, OperationAction.START);
+		operations.transition(approved(id), OperationAction.START);
 		return id;
 	}
 
@@ -517,6 +517,12 @@ class OperationEventLogTest {
 
 	private static AlarmCondition collision(AlarmSeverity severity) {
 		return new AlarmCondition(AlarmType.COLLISION_RISK, severity, "Yakın " + severity);
+	}
+
+	/** Approves without the log rows of submit and approve. */
+	private long approved(long id) {
+		jdbcTemplate.update("UPDATE operation SET status = 'ONAYLANDI' WHERE id = ? AND status = 'PLANNED'", id);
+		return id;
 	}
 
 }

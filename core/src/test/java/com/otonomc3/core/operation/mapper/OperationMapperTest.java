@@ -6,7 +6,9 @@ import java.time.Instant;
 import java.util.List;
 
 import com.otonomc3.core.operation.dto.OperationDroneDto;
+import com.otonomc3.core.operation.dto.OperationApprovalDto;
 import com.otonomc3.core.operation.dto.OperationDto;
+import com.otonomc3.core.operation.dto.OperationScheduleDto;
 import com.otonomc3.core.operation.persistence.OperationDroneEntity;
 import com.otonomc3.core.operation.persistence.OperationEntity;
 import com.otonomc3.core.operation.service.OperationStatus;
@@ -35,7 +37,9 @@ class OperationMapperTest {
 
 		assertThat(new OperationMapperImpl().toDto(entity, List.of(drone))).isEqualTo(new OperationDto(3L, "Şafak", "Gözetleme",
 				OperationStatus.ABORTED, created.plusSeconds(1), created.plusSeconds(2), created, created.plusSeconds(3),
-				List.of(new OperationDroneDto(2, 9L, created.plusSeconds(4)))));
+				List.of(new OperationDroneDto(2, 9L, created.plusSeconds(4))),
+				new OperationScheduleDto(null, null, false, null, List.of(), null),
+				new OperationApprovalDto(null, null, null, null, null, null, null)));
 	}
 
 }

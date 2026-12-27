@@ -29,20 +29,28 @@ function result(overrides) {
 		...overrides };
 }
 
+function scheduled(state, schedule) {
+	return operation('ONAYLANDI', { startedAt: null, schedule: { plannedStartAt: START,
+		startDeadlineAt: '2026-12-21T09:15:00Z', autoStart: false, state, preflightFailures: [], ...schedule } });
+}
+
 const tests = {
 
 	// --- allowed actions (OperationRules) ------------------------------------------------------
 
 	'each status allows exactly the actions of the core'() {
 		const allowed = {
-			PLANNED: ['START', 'EDIT'],
+			PLANNED: ['SUBMIT', 'EDIT'],
+			ONAY_BEKLIYOR: ['APPROVE', 'REJECT'],
+			ONAYLANDI: ['REJECT', 'START'],
 			ACTIVE: ['PAUSE', 'COMPLETE', 'ABORT'],
 			PAUSED: ['RESUME', 'COMPLETE', 'ABORT'],
 			COMPLETED: [],
 			ABORTED: [],
 		};
 		const actions = [...Object.keys(Logic.ACTIONS), 'EDIT'];
-		assertEqual(actions, ['START', 'PAUSE', 'RESUME', 'COMPLETE', 'ABORT', 'EDIT'], 'actions');
+		assertEqual(actions, ['SUBMIT', 'APPROVE', 'REJECT', 'START', 'PAUSE', 'RESUME', 'COMPLETE', 'ABORT', 'EDIT'],
+			'actions');
 		Object.entries(allowed).forEach(([status, expected]) => {
 			assertEqual(actions.filter((a) => Logic.blockReason(a, operation(status)) === null), expected, status);
 		});
@@ -59,8 +67,9 @@ const tests = {
 	'only what is active, paused or aborted stands out, and only a step forward is the main button'() {
 		const statuses = Object.keys(Logic.STATUS_LABELS);
 		assertEqual(statuses.map((s) => Logic.STATUS_BADGES[s] ?? 'neutral'),
-			['neutral', 'accent', 'warn', 'neutral', 'crit'], 'badges');
-		assertEqual(statuses.map((s) => Logic.PRIMARY_ACTIONS[s] ?? null), ['START', null, 'RESUME', null, null], 'primary');
+			['neutral', 'neutral', 'neutral', 'accent', 'warn', 'neutral', 'crit'], 'badges');
+		assertEqual(statuses.map((s) => Logic.PRIMARY_ACTIONS[s] ?? null), ['SUBMIT', 'APPROVE', 'START', null, 'RESUME', null, null],
+			'primary');
 		Object.entries(Logic.PRIMARY_ACTIONS).forEach(([status, action]) => {
 			assertEqual(Logic.blockReason(action, operation(status)), null, `${action} in ${status}`);
 		});
@@ -78,10 +87,51 @@ const tests = {
 
 	'a drone in another running operation blocks the start'() {
 		const other = operation('PAUSED', { id: 2, name: 'Alaca', drones: [{ droneId: 2, missionId: null }] });
-		const planned = operation('PLANNED');
+		const planned = operation('ONAYLANDI');
 		assertEqual(Logic.blockReason('START', planned, [planned, other]), 'IHA-2 şu anda "Alaca" operasyonunda', 'busy');
 		assertEqual(Logic.blockReason('START', planned, [planned, { ...other, status: 'COMPLETED' }]), null, 'ended');
 		assertEqual(Logic.blockReason('START', planned, [planned, { ...other, status: 'PLANNED' }]), null, 'planned');
+	},
+
+	// --- approval and schedule ---------------------------------------------------------------------
+
+	'only an approved operation is started, and not after its window or while a check fails'() {
+		assertEqual(Logic.blockReason('START', operation('PLANNED')), 'Operasyon onaylanmadan başlatılamaz', 'planned');
+		assertEqual(Logic.blockReason('START', operation('ONAY_BEKLIYOR')), 'Operasyon onaylanmadan başlatılamaz', 'submitted');
+		assertEqual(Logic.blockReason('START', scheduled('MISSED')),
+			'Planlanan zaman geçti; onayı geri alıp yeni bir zaman verin', 'missed');
+		assertEqual(Logic.blockReason('START', scheduled('BLOCKED', { preflightFailures: ['IHA-2: çevrimdışı'] })),
+			'Uçuş öncesi kontrol geçmedi: IHA-2: çevrimdışı', 'blocked');
+		assertEqual(Logic.blockReason('START', scheduled('READY')), null, 'ready');
+	},
+
+	'a scheduled operation counts down to its time, then to the end of its window'() {
+		const at = Date.parse(START);
+		assertEqual(Logic.scheduleText(scheduled('WAITING'), at - 3723000), 'Başlamaya 1:02:03', 'waiting');
+		assertEqual(Logic.scheduleText(scheduled('WAITING'), at), 'Uçuş öncesi kontrol yapılıyor', 'due');
+		assertEqual(Logic.scheduleText(scheduled('READY'), at + 51000), 'Kontroller geçti · pencere 14:09 içinde kapanır', 'ready');
+		assertEqual(Logic.scheduleText(scheduled('BLOCKED'), at), 'Kontrol geçmedi · pencere 15:00 içinde kapanır', 'blocked');
+		assertEqual(Logic.scheduleText(scheduled('MISSED'), at), 'Zamanı geçti, başlatılmadı', 'missed');
+		assertEqual(Logic.scheduleText(operation('ONAYLANDI'), at), null, 'not scheduled');
+	},
+
+	'the operator is asked to start a ready operation that does not start by itself, until the window closes'() {
+		const at = Date.parse(START);
+		const ready = scheduled('READY');
+		const later = { ...scheduled('READY', { startDeadlineAt: '2026-12-21T09:30:00Z' }), id: 2 };
+		assertEqual(Logic.promptOperation([later, ready], at).id, 1, 'the window that closes first');
+		assertEqual(Logic.promptOperation([later, ready], at, new Set([1])).id, 2, 'dismissed');
+		assertEqual(Logic.promptOperation([scheduled('READY', { autoStart: true })], at), null, 'auto start');
+		assertEqual(Logic.promptOperation([scheduled('BLOCKED')], at), null, 'blocked');
+		assertEqual(Logic.promptOperation([ready], at + 16 * 60000), null, 'window closed');
+	},
+
+	'approval asks in its own words and warns of an automatic start'() {
+		assertEqual(Logic.confirmText('APPROVE', operation('ONAY_BEKLIYOR')), 'Şafak onaylanacak: 3 İHA, 2 görev.', 'approve');
+		assertEqual(Logic.confirmText('APPROVE', scheduled(null, { autoStart: true })).includes('onayı beklemeden kalkar'),
+			true, 'auto start');
+		assertEqual(Logic.confirmText('REJECT', operation('ONAYLANDI')),
+			'Şafak için onay geri alınacak; operasyon düzenlenebilir hale döner.', 'take back');
 	},
 
 	// --- confirmation --------------------------------------------------------------------------
@@ -184,6 +234,21 @@ const tests = {
 	},
 
 	// --- form ---------------------------------------------------------------------------------------------
+
+	'the auto start switch is off and locked without a start time'() {
+		assertEqual(Logic.autoStartSwitch('2026-12-28T09:00', true), { checked: true, blocked: null }, 'on');
+		assertEqual(Logic.autoStartSwitch('2026-12-28T09:00', false), { checked: false, blocked: null }, 'off');
+		assertEqual(Logic.autoStartSwitch('', true),
+			{ checked: false, blocked: 'Önce planlanan başlangıç zamanı girin' }, 'the time was cleared');
+	},
+
+	'an approval dropped by a mission change is told apart from a rejection'() {
+		const after = (rejectedBy) => operation('PLANNED', { approval: { rejectedAt: '2026-12-27T09:00:00Z', rejectedBy } });
+		assertEqual(Logic.approvalDropped(operation('ONAYLANDI'), after(null)), true, 'approved');
+		assertEqual(Logic.approvalDropped(operation('ONAY_BEKLIYOR'), after(null)), true, 'waiting');
+		assertEqual(Logic.approvalDropped(operation('ONAYLANDI'), after('Veli')), false, 'taken back by a person');
+		assertEqual(Logic.approvalDropped(operation('PLANNED'), after(null)), false, 'already planned');
+	},
 
 	'only the changed drones are sent, a changed mission as removal and addition'() {
 		const stored = [{ droneId: 1, missionId: 5 }, { droneId: 2, missionId: null }, { droneId: 3, missionId: 6 }];

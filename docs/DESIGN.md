@@ -158,6 +158,13 @@ Sağ alt, 4 sn, tek satır, `--bg-1` zemin + `--line` kenarlık. Komut sonuçlar
 Panel içinde, eylemin hemen altında açılır (modal ve `window.confirm` yok). `--bg-2` zemin, 8 px köşe. Metin eylemi ve hedefi söyler; butonlar: eylemin adı (birincil, `--crit` kenarlıklı) + VAZGEÇ (hayalet). Esc vazgeçer.
 - **Komut öncesi çakışma uyarısı** (GOTO, görev ata/başlat, operasyon başlat; `docs/design/carpisma-uyarisi.md` 3.7): hedef havadaki başka bir İHA'nın hedefine ya da bekleme dairesine yakınsa onay metninin altında her uyarı bir satır, `--warn-text` (`Çakışma uyarısı: IHA-2'nin bekleme dairesine 40 m, aynı irtifa`). Komutu engellemez: eylemin düğmesi yerinde ve birincil kalır; yanına çerçeveli `+30 M İRTİFAYLA GÖNDER` gelir. +30 m de yetmeyen İHA'lar ayrı satırda söylenir. Uyarı yoksa satır ve düğme yer kaplamaz.
 
+### Onay, saatli başlatma ve rapor
+Kurallar `docs/design/saatli-operasyon.md`'de.
+- **Operasyon düğmeleri** duruma göre görünür; panelin birincili sıradaki adımdır (ONAYA GÖNDER, ONAYLA, BAŞLAT, DEVAM). Onay adımları onay kutusunda ADINIZ (redde RED SEBEBİ) ister; boşken düğme pasiftir ve sebebini söyler.
+- **Saatli operasyon** ayrıntısında planlanan zaman, mono geri sayım ve geçmeyen kontroller (`--warn-text`, satır satır). Zamanı geçen ya da kontrolü geçmeyen operasyon ayrıca kırmızı noktalı bildirim verir.
+- **BAŞLAT onayı:** kontroller geçince haritanın üst ortasında küçük panel (360 px): geri sayım, eylem metni, çakışma uyarıları, BAŞLAT (birincil, `--crit` kenarlık), AYRINTI, KAPAT. Odağı kendiliğinden almaz (Enter ile yanlışlıkla kalkış olmaz).
+- **Rapor sayfası** (`report.html`): seçili temada kart ve tablolar; yazdırmada her zaman açık tema, A4. Tek birincil YAZDIR / PDF.
+
 ### Uçuş tekrarı
 Kayıtlı bir operasyon canlı haritanın yerinde oynatılır; canlıyla karışmaması esastır (`docs/design/3d-gorunum.md` 6.1-6.2).
 - **Üst şerit:** canlı operasyonun etiketinden sonra vurgu rozeti `TEKRAR` + mono `21:14:32 · T+00:14:32`. Tekrar edilen operasyon lime almaz, süren operasyon olsa bile.

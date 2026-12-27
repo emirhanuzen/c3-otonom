@@ -92,13 +92,16 @@ class OperationCommandServiceTest {
 	@Mock
 	private ApplicationEventPublisher eventPublisher;
 
+	@Mock
+	private PreflightCheck preflight;
+
 	private OperationCommandService service;
 
 	@BeforeEach
 	void setUp() {
 		service = new OperationCommandService(operationService, followUps, commandService, commandRepository,
 				launchService, droneMissions, liveStateService, new FlightPhaseResolver(),
-				new DroneReturnCheck(commandRepository), eventPublisher);
+				new DroneReturnCheck(commandRepository), eventPublisher, preflight);
 		lenient().when(commandService.issue(anyInt(), any(), any(), anyString())).thenAnswer(
 				call -> command(call.getArgument(0), call.getArgument(1), CommandStatus.PENDING));
 	}
@@ -427,6 +430,7 @@ class OperationCommandServiceTest {
 			case RESUME -> service.resume(ID);
 			case COMPLETE -> service.complete(ID, true);
 			case ABORT -> service.abort(ID);
+			case SUBMIT, APPROVE, REJECT -> throw new IllegalArgumentException(action + " sends no command");
 		};
 	}
 
@@ -435,7 +439,7 @@ class OperationCommandServiceTest {
 	}
 
 	private static OperationDto operation(OperationStatus status, OperationDroneDto... members) {
-		return new OperationDto(ID, "Şafak", null, status, STARTED, null, JOINED, STARTED, List.of(members));
+		return new OperationDto(ID, "Şafak", null, status, STARTED, null, JOINED, STARTED, List.of(members), null, null);
 	}
 
 	private static OperationDroneDto member(int droneId, Long missionId) {

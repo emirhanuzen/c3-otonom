@@ -90,17 +90,29 @@ window.OtonomOperations = (() => {
 				<span class="operation-elapsed num"></span>
 			</div>
 			<p class="operation-objective"></p>
+			<div class="operation-schedule" hidden>
+				<div class="operation-planned"></div>
+				<div class="operation-countdown num" role="status"></div>
+				<ul class="operation-failures"></ul>
+			</div>
+			<div class="operation-approval" hidden></div>
 			<ul class="operation-drones"></ul>
 			<div class="operation-buttons">
 				${Object.entries(Logic.ACTIONS)
 					.map(([action, { button }]) => `<button type="button" data-action="${action}">${Ui.upper(button)}</button>`).join('')}
 				<button type="button" class="operation-edit">DÜZENLE</button>
 				<button type="button" class="operation-replay ghost">TEKRAR</button>
+				<a class="operation-report">RAPOR</a>
 			</div>
 			<div class="mission-reason operation-command-reason" hidden></div>
 			<div class="operation-confirm" hidden>
 				<div class="text"></div>
 				<div class="conflict-warnings" hidden></div>
+				<label class="operation-field operation-actor"><span class="label">ADINIZ</span>
+					<input type="text" maxlength="100" autocomplete="name"></label>
+				<label class="operation-field operation-reason"><span class="label">RED SEBEBİ</span>
+					<input type="text" maxlength="500"></label>
+				<div class="mission-reason operation-confirm-reason" hidden></div>
 				<label class="control-row switch operation-return">
 					<span>Tüm İHA'ları eve döndür</span>
 					<input type="checkbox" role="switch">
@@ -123,6 +135,14 @@ window.OtonomOperations = (() => {
 			<label class="operation-field"><span class="label">AMAÇ</span>
 				<input type="text" class="operation-form-objective" maxlength="${OBJECTIVE_MAX_LENGTH}"
 					placeholder="İsteğe bağlı"></label>
+			<label class="operation-field"><span class="label">PLANLANAN BAŞLANGIÇ (yerel saat, isteğe bağlı)</span>
+				<input type="datetime-local" class="operation-form-start"></label>
+			<label class="control-row switch operation-form-auto">
+				<span>Kontroller geçerse otomatik başlat</span>
+				<input type="checkbox" role="switch">
+				<span class="switch-track" aria-hidden="true"></span>
+			</label>
+			<div class="mission-reason operation-auto-note"></div>
 			<span class="label">İHA'LAR VE GÖREVLERİ</span>
 			<ul class="operation-members"></ul>
 			<div class="operation-add">
@@ -190,6 +210,30 @@ window.OtonomOperations = (() => {
 		const confirmNoEl = confirmEl.querySelector('.confirm-no');
 		const confirmWarningsEl = confirmEl.querySelector('.conflict-warnings');
 		const confirmRaiseEl = confirmEl.querySelector('.confirm-raise');
+		const actorRowEl = $('.operation-actor');
+		const actorEl = actorRowEl.querySelector('input');
+		const reasonRowEl = $('.operation-reason');
+		const reasonEl = reasonRowEl.querySelector('input');
+		const confirmReasonEl = $('.operation-confirm-reason');
+		const reportEl = $('.operation-report');
+		const scheduleEl = $('.operation-schedule');
+		const plannedEl = $('.operation-planned');
+		const countdownEl = $('.operation-countdown');
+		const failuresEl = $('.operation-failures');
+		const approvalEl = $('.operation-approval');
+		const startEl = $('.operation-form-start');
+		const autoRowEl = $('.operation-form-auto');
+		const autoEl = autoRowEl.querySelector('input');
+		const autoNoteEl = $('.operation-auto-note');
+		const promptEl = document.querySelector('.start-prompt');
+		const promptTextEl = promptEl.querySelector('.text');
+		const promptCountEl = promptEl.querySelector('.countdown');
+		const promptWarningsEl = promptEl.querySelector('.conflict-warnings');
+		const promptStartEl = promptEl.querySelector('.confirm-yes');
+		/** Operations whose start prompt was closed; shown again when they become ready anew. */
+		const dismissed = new Set();
+		/** The operation the start prompt asks about, with the warnings fetched for it. */
+		let prompted = { id: null, conflicts: [] };
 		const returnRowEl = $('.operation-return');
 		const returnEl = returnRowEl.querySelector('input');
 		const errorEl = $('.operation-error');
@@ -219,6 +263,20 @@ window.OtonomOperations = (() => {
 		confirmYesEl.addEventListener('click', () => carryOut(false));
 		confirmRaiseEl.addEventListener('click', () => carryOut(true));
 		confirmNoEl.addEventListener('click', cancelConfirm);
+		actorEl.addEventListener('input', renderConfirmInputs);
+		reasonEl.addEventListener('input', renderConfirmInputs);
+		startEl.addEventListener('input', renderForm);
+		autoEl.addEventListener('change', renderForm);
+		promptStartEl.addEventListener('click', startPrompted);
+		promptEl.querySelector('.prompt-details').addEventListener('click', () => {
+			const id = prompted.id;
+			Layout.open('operations');
+			leaveForm(() => select(id));
+		});
+		promptEl.querySelector('.prompt-close').addEventListener('click', () => {
+			dismissed.add(prompted.id);
+			renderPrompt();
+		});
 		formEl.addEventListener('submit', (event) => {
 			event.preventDefault();
 			save();
@@ -288,8 +346,34 @@ window.OtonomOperations = (() => {
 			} else if (pendingMessages) {
 				pendingMessages.push(message);
 			} else {
+				const before = message.operation ? operations.get(message.operation.id) : null;
 				apply(message);
 				changed();
+				if (before) {
+					warnAbout(before, operations.get(before.id));
+				}
+			}
+		}
+
+		/** A toast when a mission change dropped the approval, or a scheduled operation is blocked or missed. */
+		function warnAbout(before, after) {
+			if (after && Logic.approvalDropped(before, after)) {
+				hooks.onResult({ operationId: after.id, title: after.name, rejected: true,
+					status: 'Onay düştü', lines: [after.approval.rejectionReason] });
+			}
+			const state = after?.schedule?.state;
+			if (state === before.schedule?.state) {
+				return;
+			}
+			if (state === 'READY') {
+				dismissed.delete(after.id);
+				renderPrompt();
+			}
+			if (state === 'BLOCKED' || state === 'MISSED') {
+				hooks.onResult({ operationId: after.id, title: after.name, rejected: true,
+					status: state === 'MISSED' ? 'Zamanı geçti' : 'Kontrol geçmedi',
+					lines: state === 'MISSED' ? ['Planlanan başlangıç zamanı geçti; operasyon başlatılmadı']
+						: after.schedule.preflightFailures });
 			}
 		}
 
@@ -425,26 +509,40 @@ window.OtonomOperations = (() => {
 				})));
 
 			const locked = busy ? BUSY : (confirm ? ANSWER_FIRST : null);
+			const visible = Logic.VISIBLE_ACTIONS[operation.status] ?? [];
 			actionButtons.forEach((button) => {
-				setBlocked(button, locked ?? blockReason(button.dataset.action, operation) ?? hooks.commandBlock());
-				button.classList.toggle('primary', button.dataset.action === Logic.PRIMARY_ACTIONS[operation.status]);
+				const { action } = button.dataset;
+				button.hidden = !visible.includes(action);
+				if (action === 'REJECT') {
+					button.textContent = Ui.upper(operation.status === 'ONAYLANDI' ? 'Onayı geri al' : 'Reddet');
+				}
+				setBlocked(button, locked ?? blockReason(action, operation) ?? (isFlight(action) ? hooks.commandBlock() : null));
+				button.classList.toggle('primary', action === Logic.PRIMARY_ACTIONS[operation.status]);
 			});
+			editEl.hidden = operation.status !== 'PLANNED';
+			const ended = operation.status === 'COMPLETED' || operation.status === 'ABORTED';
+			reportEl.hidden = !ended;
+			reportEl.href = `report.html?operation=${operation.id}`;
+			renderSchedule(operation);
+			renderApproval(operation);
 			setBlocked(editEl, locked ?? blockReason('EDIT', operation));
 			setBlocked(replayEl, locked ?? Logic.replayBlockReason(operation)
 				?? (replayLoading ? 'Tekrar açılıyor' : (hooks.replayedId() === operation.id ? 'Bu operasyonun tekrarı açık' : null)));
 			replayEl.title ||= 'Kayıtlı uçuşu haritada tekrar oynat';
 			// Said once for the buttons that only the replay turns off.
 			const replayBlocks = hooks.commandBlock() !== null
-				&& actionButtons.some((button) => blockReason(button.dataset.action, operation) === null);
+				&& visible.some((action) => isFlight(action) && blockReason(action, operation) === null);
 			commandReasonEl.textContent = replayBlocks ? hooks.commandBlock() : '';
 			commandReasonEl.hidden = !replayBlocks;
 
 			confirmEl.hidden = !confirm;
 			if (confirm) {
 				confirmEl.querySelector('.text').textContent = Logic.confirmText(confirm.action, operation);
-				confirmYesEl.textContent = Ui.upper(Logic.ACTIONS[confirm.action].confirm);
-				[confirmYesEl, confirmNoEl, confirmRaiseEl, returnEl]
+				confirmYesEl.textContent = Ui.upper(confirm.action === 'REJECT' && operation.status === 'ONAYLANDI'
+					? 'Onayı geri al' : Logic.ACTIONS[confirm.action].confirm);
+				[confirmNoEl, confirmRaiseEl, returnEl, actorEl, reasonEl]
 					.forEach((control) => setBlocked(control, busy ? BUSY : null));
+				renderConfirmInputs();
 				returnRowEl.hidden = confirm.action !== 'COMPLETE';
 			}
 			// The check before the start (carpisma-uyarisi.md 3.7): warnings and the raise, never blocking.
@@ -463,6 +561,107 @@ window.OtonomOperations = (() => {
 			errorEl.textContent = error ?? '';
 			errorEl.hidden = !error;
 			renderEvents();
+		}
+
+		/** Whether the action sends commands (and is therefore off during a replay). */
+		function isFlight(action) {
+			return !['SUBMIT', 'APPROVE', 'REJECT'].includes(action);
+		}
+
+		/** The name (and the reason of a rejection) an approval step needs; the yes button waits for them. */
+		function renderConfirmInputs() {
+			if (!confirm) {
+				return;
+			}
+			const needsName = !isFlight(confirm.action);
+			const needsReason = confirm.action === 'REJECT';
+			actorRowEl.hidden = !needsName;
+			reasonRowEl.hidden = !needsReason;
+			let missing = null;
+			if (needsName && actorEl.value.trim() === '') {
+				missing = 'Adınızı yazın';
+			} else if (needsReason && reasonEl.value.trim() === '') {
+				missing = 'Red sebebini yazın';
+			}
+			confirmReasonEl.textContent = missing ?? '';
+			confirmReasonEl.hidden = missing === null;
+			setBlocked(confirmYesEl, busy ? BUSY : missing);
+		}
+
+		function dateText(iso) {
+			return new Date(iso).toLocaleString('tr-TR', { day: '2-digit', month: '2-digit', year: 'numeric',
+				hour: '2-digit', minute: '2-digit' });
+		}
+
+		function renderSchedule(operation) {
+			const schedule = operation.schedule;
+			scheduleEl.hidden = !schedule?.plannedStartAt;
+			if (scheduleEl.hidden) {
+				return;
+			}
+			plannedEl.textContent = `Planlanan başlangıç: ${dateText(schedule.plannedStartAt)}`
+				+ (schedule.autoStart ? ' · otomatik başlar' : ' · operatör onayıyla');
+			const text = Logic.scheduleText(operation, Date.now());
+			countdownEl.textContent = text ?? '';
+			countdownEl.hidden = text === null;
+			countdownEl.classList.toggle('warn', ['BLOCKED', 'MISSED'].includes(schedule.state));
+			failuresEl.replaceChildren(...(schedule.preflightFailures ?? []).map((line) => element('li', '', line)));
+			failuresEl.hidden = failuresEl.childElementCount === 0;
+		}
+
+		function renderApproval(operation) {
+			const a = operation.approval ?? {};
+			const lines = [];
+			if (a.submittedBy && operation.status !== 'PLANNED') {
+				lines.push(`Onaya gönderen: ${a.submittedBy} · ${dateText(a.submittedAt)}`);
+			}
+			if (a.approvedBy) {
+				lines.push(`Onaylayan: ${a.approvedBy} · ${dateText(a.approvedAt)}`);
+			}
+			if (a.rejectedBy && operation.status === 'PLANNED') {
+				lines.push(`Reddeden: ${a.rejectedBy} · ${a.rejectionReason}`);
+			}
+			const items = lines.map((line) => element('div', '', line));
+			if (!a.rejectedBy && a.rejectedAt && operation.status === 'PLANNED') {
+				items.push(element('div', 'operation-dropped', `${a.rejectionReason} · ${dateText(a.rejectedAt)}`));
+			}
+			approvalEl.replaceChildren(...items);
+			approvalEl.hidden = items.length === 0;
+		}
+
+		// --- The start prompt --------------------------------------------------------------------
+
+		function renderPrompt() {
+			const operation = Logic.promptOperation([...operations.values()], Date.now(), dismissed);
+			promptEl.hidden = operation === null;
+			if (operation === null) {
+				prompted = { id: null, conflicts: [] };
+				return;
+			}
+			if (prompted.id !== operation.id) {
+				const asked = { id: operation.id, conflicts: [] };
+				prompted = asked;
+				// A failed check never holds the start up: no warnings then.
+				request(`/api/operations/${asked.id}/conflicts`).then((conflicts) => {
+					if (prompted === asked && conflicts?.length) {
+						asked.conflicts = conflicts;
+						renderPrompt();
+					}
+				}).catch(() => {});
+			}
+			promptTextEl.textContent = Logic.confirmText('START', operation);
+			promptCountEl.textContent = Logic.scheduleText(operation, Date.now());
+			const lines = window.OtonomConflict.commandWarnings(prompted.conflicts, (droneId) => `IHA-${droneId}`);
+			promptWarningsEl.replaceChildren(...lines.map((line) => element('div', '', line)));
+			promptWarningsEl.hidden = lines.length === 0;
+			setBlocked(promptStartEl, busy ? BUSY : blockReason('START', operation) ?? hooks.commandBlock());
+		}
+
+		function startPrompted() {
+			const operation = operations.get(prompted.id);
+			if (operation) {
+				send(operation.id, 'START', undefined);
+			}
 		}
 
 		function missionName(missionId) {
@@ -512,8 +711,11 @@ window.OtonomOperations = (() => {
 				row.querySelector('.elapsed').textContent = elapsed(operations.get(Number(row.dataset.id)));
 			});
 			if (operations.has(selectedId)) {
-				detailElapsedEl.textContent = elapsed(operations.get(selectedId));
+				const selected = operations.get(selectedId);
+				detailElapsedEl.textContent = elapsed(selected);
+				countdownEl.textContent = Logic.scheduleText(selected, now) ?? '';
 			}
+			renderPrompt();
 
 			// An ACTIVE or PAUSED operation; a paused one keeps its label, marked DURAKLATILDI.
 			const running = Logic.topbarOperations([...operations.values()]);
@@ -536,9 +738,11 @@ window.OtonomOperations = (() => {
 			confirm = asked;
 			error = null;
 			returnEl.checked = false;
+			actorEl.value = savedName();
+			reasonEl.value = '';
 			renderDetail();
 			confirmEl.scrollIntoView({ block: 'nearest' });
-			confirmYesEl.focus();
+			(isFlight(action) ? confirmYesEl : actorEl).focus();
 			if (action === 'START') {
 				// A failed check never holds the start up: no warnings then.
 				request(`/api/operations/${asked.id}/conflicts`).then((conflicts) => {
@@ -578,23 +782,52 @@ window.OtonomOperations = (() => {
 			actionButtons.find((button) => button.dataset.action === action).focus();
 		}
 
+		/** The name the operator typed last, so it is not typed for every step. */
+		function savedName() {
+			try {
+				return localStorage.getItem('otonom.operator') ?? '';
+			} catch {
+				return '';
+			}
+		}
+
 		/** @param raised true: the start's "+30 m irtifayla gönder" (every warned drone's mission raised once) */
-		async function carryOut(raised) {
-			if (busy || hooks.commandBlock() !== null) {
+		function carryOut(raised) {
+			if (busy || (isFlight(confirm.action) && hooks.commandBlock() !== null)) {
 				return;
 			}
 			const { id, action, conflicts } = confirm;
-			const { path, done } = Logic.ACTIONS[action];
-			busy = true;
-			renderDetail();
 			let body;
 			if (action === 'COMPLETE') {
 				body = { returnHome: returnEl.checked };
 			} else if (raised && action === 'START' && conflicts?.length) {
 				body = { altOffsetsM: window.OtonomConflict.raiseOffsets(conflicts) };
+			} else if (!isFlight(action)) {
+				body = { by: actorEl.value.trim() };
+				if (action === 'REJECT') {
+					body.reason = reasonEl.value.trim();
+				}
+				try {
+					localStorage.setItem('otonom.operator', body.by);
+				} catch {
+					// See savedName().
+				}
 			}
+			send(id, action, body);
+		}
+
+		async function send(id, action, body) {
+			if (busy) {
+				return;
+			}
+			const { path, done } = Logic.ACTIONS[action];
+			busy = true;
+			renderDetail();
+			renderPrompt();
 			try {
-				const change = await request(`/api/operations/${id}/${path}`, 'POST', body);
+				const answer = await request(`/api/operations/${id}/${path}`, 'POST', body);
+				// The approval steps answer with the operation alone: nothing is sent to the drones.
+				const change = isFlight(action) ? answer : { operation: answer, results: [] };
 				store(change.operation);
 				hooks.onResult({
 					operationId: id,
@@ -604,7 +837,7 @@ window.OtonomOperations = (() => {
 					rejected: Logic.hasRejection(change.results),
 				});
 			} catch (e) {
-				if (selectedId === id && !form) {
+				if (selectedId === id && !form && Layout.current() === 'operations') {
 					error = e.message;
 				} else {
 					hooks.onResult({ operationId: id, title: operations.get(id)?.name ?? 'Operasyon',
@@ -629,7 +862,8 @@ window.OtonomOperations = (() => {
 			form = {
 				id: operation?.id ?? null,
 				/** The fields and drones this form knows to be stored; save() sends the difference to them. */
-				storedFields: { name: operation?.name ?? '', objective: operation?.objective ?? '' },
+				storedFields: { name: operation?.name ?? '', objective: operation?.objective ?? '',
+					start: localInput(operation?.schedule?.plannedStartAt), auto: operation?.schedule?.autoStart ?? false },
 				stored: drones,
 				/** The drones as chosen in the form. */
 				members: drones.map((drone) => ({ ...drone })),
@@ -640,6 +874,8 @@ window.OtonomOperations = (() => {
 			};
 			nameEl.value = form.storedFields.name;
 			objectiveEl.value = form.storedFields.objective;
+			startEl.value = form.storedFields.start;
+			autoEl.checked = form.storedFields.auto;
 			formEl.hidden = false;
 			render();
 			formEl.scrollIntoView({ block: 'nearest' });
@@ -652,13 +888,31 @@ window.OtonomOperations = (() => {
 			render();
 		}
 
+		/** An instant as the value of a datetime-local input, "" for none. */
+		function localInput(iso) {
+			if (!iso) {
+				return '';
+			}
+			const date = new Date(iso);
+			return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+		}
+
 		function fields() {
-			return { name: nameEl.value.trim(), objective: objectiveEl.value.trim() };
+			syncAutoStart();
+			return { name: nameEl.value.trim(), objective: objectiveEl.value.trim(), start: startEl.value,
+				auto: autoEl.checked };
+		}
+
+		/** Keeps the switch itself at the value that is sent; returns why it is locked, or null. */
+		function syncAutoStart() {
+			const state = Logic.autoStartSwitch(startEl.value, autoEl.checked);
+			autoEl.checked = state.checked;
+			return state.blocked;
 		}
 
 		function fieldsChanged() {
-			const { name, objective } = fields();
-			return name !== form.storedFields.name || objective !== form.storedFields.objective;
+			const now = fields();
+			return Object.entries(now).some(([key, value]) => value !== form.storedFields[key]);
 		}
 
 		function isDirty() {
@@ -766,6 +1020,12 @@ window.OtonomOperations = (() => {
 			setBlocked(cancelEl, locked);
 			setBlocked(nameEl, form.busy ? BUSY : null);
 			setBlocked(objectiveEl, form.busy ? BUSY : null);
+			setBlocked(startEl, form.busy ? BUSY : null);
+			const autoBlocked = syncAutoStart();
+			setBlocked(autoEl, form.busy ? BUSY : autoBlocked);
+			autoNoteEl.textContent = startEl.value === '' ? 'Otomatik başlatma için planlanan başlangıç zamanı girin'
+				: (autoEl.checked ? "Kontroller geçince İHA'lar operatör onayı beklemeden kalkar" : '');
+			autoNoteEl.hidden = autoNoteEl.textContent === '';
 			discardEl.hidden = form.discarding === null;
 			formErrorEl.textContent = form.error ?? '';
 			formErrorEl.hidden = !form.error;
@@ -786,8 +1046,9 @@ window.OtonomOperations = (() => {
 			if (form.busy || form.discarding || saveBlockReason() !== null) {
 				return;
 			}
-			const { name, objective } = fields();
-			const body = { name, objective: objective === '' ? null : objective };
+			const { name, objective, start, auto } = fields();
+			const body = { name, objective: objective === '' ? null : objective,
+				plannedStartAt: start === '' ? null : new Date(start).toISOString(), autoStart: auto };
 			form.busy = true;
 			form.error = null;
 			renderMembers();
@@ -800,7 +1061,7 @@ window.OtonomOperations = (() => {
 				} else if (fieldsChanged()) {
 					store(await request(`/api/operations/${form.id}`, 'PUT', body));
 				}
-				form.storedFields = { name, objective };
+				form.storedFields = { name, objective, start, auto };
 				// form.stored follows each step, so that saving again after an error goes on from there.
 				const { remove, add } = Logic.memberChanges(form.stored, form.members);
 				for (const droneId of remove) {

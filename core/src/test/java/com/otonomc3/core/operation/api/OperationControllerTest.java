@@ -347,7 +347,7 @@ class OperationControllerTest {
 
 	private static OperationDto operation(OperationStatus status) {
 		return new OperationDto(3L, "Şafak", "Gözetleme", status, null, null, T0, T0,
-				List.of(new OperationDroneDto(1, 5L, T0)));
+				List.of(new OperationDroneDto(1, 5L, T0)), null, null);
 	}
 
 }

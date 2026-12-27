@@ -81,7 +81,7 @@ class OperationPersistenceTest {
 	void lifeCycleIsStored() {
 		long id = create("Şafak").id();
 
-		OperationDto started = service.transition(id, OperationAction.START);
+		OperationDto started = service.transition(approved(id), OperationAction.START);
 		assertThat(service.find(id)).isEqualTo(started);
 		assertThat(started.startedAt()).isNotNull();
 
@@ -99,7 +99,7 @@ class OperationPersistenceTest {
 	@Test
 	void statusFilterFindsOnlyThatStatus() {
 		OperationDto planned = create("Planlı");
-		OperationDto active = service.transition(create("Aktif").id(), OperationAction.START);
+		OperationDto active = service.transition(approved(create("Aktif").id()), OperationAction.START);
 
 		assertThat(service.findAll("ACTIVE")).contains(active)
 				.allMatch(operation -> operation.status() == OperationStatus.ACTIVE);
@@ -123,7 +123,7 @@ class OperationPersistenceTest {
 		long id = create("Şafak").id();
 		Callable<Boolean> start = () -> {
 			try {
-				service.transition(id, OperationAction.START);
+				service.transition(approved(id), OperationAction.START);
 				return true;
 			} catch (OperationStateException e) {
 				return false;
@@ -175,15 +175,17 @@ class OperationPersistenceTest {
 		// Planned operations may share a drone.
 		service.addDrone(first, new OperationDroneRequestDto(9001, null));
 		service.addDrone(second, new OperationDroneRequestDto(9001, null));
-		service.transition(first, OperationAction.START);
+		service.transition(approved(first), OperationAction.START);
 		service.transition(first, OperationAction.PAUSE);
 
-		assertThatThrownBy(() -> service.transition(second, OperationAction.START))
+		assertThatThrownBy(() -> service.transition(approved(second), OperationAction.START))
 				.isInstanceOf(DroneBusyException.class).hasMessageContaining("IHA-9001 (\"Şafak\")");
-		assertThat(service.find(second).status()).isEqualTo(OperationStatus.PLANNED);
+		assertThat(service.find(second).status()).isEqualTo(OperationStatus.ONAYLANDI);
 
+		// The list of an approved operation is fixed; taking the approval back opens it again.
+		service.reject(second, "Ayşe", "İHA değişecek");
 		service.removeDrone(second, 9001);
-		service.transition(second, OperationAction.START);
+		service.transition(approved(second), OperationAction.START);
 		assertThatThrownBy(() -> service.addDrone(second, new OperationDroneRequestDto(9001, null)))
 				.isInstanceOf(DroneBusyException.class);
 
@@ -202,7 +204,7 @@ class OperationPersistenceTest {
 					service.addDrone(id, new OperationDroneRequestDto(9100 + i, null));
 					starts.add(() -> {
 						try {
-							service.transition(id, OperationAction.START);
+							service.transition(approved(id), OperationAction.START);
 							return true;
 						} catch (DroneBusyException e) {
 							return false;
@@ -233,6 +235,12 @@ class OperationPersistenceTest {
 		OperationDto operation = service.create(new OperationRequestDto(name, "Test"));
 		created.add(operation.id());
 		return operation;
+	}
+
+	/** Approves without the log rows of submit and approve. */
+	private long approved(long id) {
+		jdbcTemplate.update("UPDATE operation SET status = 'ONAYLANDI' WHERE id = ? AND status = 'PLANNED'", id);
+		return id;
 	}
 
 }

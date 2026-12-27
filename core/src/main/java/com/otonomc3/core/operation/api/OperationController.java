@@ -4,7 +4,9 @@ import java.net.URI;
 import java.util.List;
 
 import com.otonomc3.core.conflict.dto.CommandConflictDto;
+import com.otonomc3.core.operation.dto.OperationActorRequestDto;
 import com.otonomc3.core.operation.dto.OperationChangeDto;
+import com.otonomc3.core.operation.dto.OperationRejectRequestDto;
 import com.otonomc3.core.operation.dto.OperationCompleteRequestDto;
 import com.otonomc3.core.operation.dto.OperationDroneRequestDto;
 import com.otonomc3.core.operation.dto.OperationDto;
@@ -36,7 +38,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 /** Operations: stored, edited while PLANNED and moved through their life cycle (OperationRules). */
 @Tag(name = "Operasyonlar",
-		description = "Adı, amacı ve yaşam döngüsü olan operasyonlar: PLANNED, ACTIVE, PAUSED, COMPLETED, ABORTED. "
+		description = "Adı, amacı ve yaşam döngüsü olan operasyonlar: PLANNED, ONAY_BEKLIYOR, ONAYLANDI, ACTIVE, PAUSED, COMPLETED, ABORTED. "
 				+ "Geçişler operasyondaki İHA'lara komut gönderir; cevap her İHA'nın sonucunu içerir. Yerdeki, inen ya da "
 				+ "eve dönen İHA'lar atlanır; bir İHA'nın reddi diğerlerini durdurmaz. Değişiklikler ve "
 				+ "günlüğe eklenen olaylar /topic/operations kanalına da gönderilir.")
@@ -66,7 +68,7 @@ public class OperationController {
 	@GetMapping("/api/operations")
 	public List<OperationDto> findAll(
 			@Parameter(description = "Yalnızca bu durumdakiler; verilmezse hepsi", example = "ACTIVE",
-					schema = @Schema(allowableValues = { "PLANNED", "ACTIVE", "PAUSED", "COMPLETED", "ABORTED" }))
+					schema = @Schema(allowableValues = { "PLANNED", "ONAY_BEKLIYOR", "ONAYLANDI", "ACTIVE", "PAUSED", "COMPLETED", "ABORTED" }))
 			@RequestParam(required = false) String status) {
 		return service.findAll(status);
 	}
@@ -146,14 +148,42 @@ public class OperationController {
 		return conflictService.conflicts(id);
 	}
 
-	@Operation(summary = "Operasyonu başlat", description = "PLANNED -> ACTIVE. Görevi olan her İHA'nın görevi başlatılır. "
+	@Operation(summary = "Onaya gönder", description = "PLANNED -> ONAY_BEKLIYOR. Gönderilen operasyon düzenlenemez.")
+	@ApiResponse(responseCode = "200", description = "Operasyon")
+	@ApiResponse(responseCode = "409", description = "PLANNED değil ya da planlanan zamanı geçmiş",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@PostMapping("/api/operations/{id}/submit")
+	public OperationDto submit(@PathVariable long id, @Valid @RequestBody OperationActorRequestDto request) {
+		return service.submit(id, request.by());
+	}
+
+	@Operation(summary = "Onayla", description = "ONAY_BEKLIYOR -> ONAYLANDI.")
+	@ApiResponse(responseCode = "200", description = "Operasyon")
+	@ApiResponse(responseCode = "409", description = "Onay beklemiyor ya da planlanan zamanı geçmiş",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@PostMapping("/api/operations/{id}/approve")
+	public OperationDto approve(@PathVariable long id, @Valid @RequestBody OperationActorRequestDto request) {
+		return service.approve(id, request.by());
+	}
+
+	@Operation(summary = "Reddet ya da onayı geri al", description = "ONAY_BEKLIYOR ya da ONAYLANDI -> PLANNED, sebebiyle.")
+	@ApiResponse(responseCode = "200", description = "Operasyon")
+	@ApiResponse(responseCode = "409", description = "Onayda ya da onaylı değil",
+			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
+	@PostMapping("/api/operations/{id}/reject")
+	public OperationDto reject(@PathVariable long id, @Valid @RequestBody OperationRejectRequestDto request) {
+		return service.reject(id, request.by(), request.reason());
+	}
+
+	@Operation(summary = "Operasyonu başlat", description = "ONAYLANDI -> ACTIVE. Saatli operasyonda zamanı gelmişse "
+			+ "uçuş öncesi kontroller geçmeli ve pencere kapanmamış olmalı. Görevi olan her İHA'nın görevi başlatılır. "
 			+ "İsteğe bağlı gövdedeki altOffsetsM ile verilen İHA'ların görevleri bu başlatmada yükseltilir.")
 	@ApiResponse(responseCode = "202", description = "Operasyonun yeni hali ve İHA'ların sonuçları",
 			content = @Content(schema = @Schema(implementation = OperationChangeDto.class)))
 	@ApiResponse(responseCode = "404", description = "Bu kimlikte operasyon yok",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
-	@ApiResponse(responseCode = "409", description = "Operasyon PLANNED durumunda değil ya da bir İHA'sı başka bir "
-			+ "aktif veya duraklatılmış operasyonda",
+	@ApiResponse(responseCode = "409", description = "Operasyon onaylı değil, saatli başlatma reddedildi ya da bir "
+			+ "İHA'sı başka bir aktif veya duraklatılmış operasyonda",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/operations/{id}/start")
 	public ResponseEntity<OperationChangeDto> start(@PathVariable long id,

@@ -3,6 +3,7 @@ package com.otonomc3.core.operation.persistence;
 import java.time.Instant;
 
 import com.otonomc3.core.operation.service.OperationStatus;
+import com.otonomc3.core.operation.service.ScheduleState;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -44,6 +45,49 @@ public class OperationEntity {
 	/** Null until the operation is completed or aborted. */
 	@Column(name = "ended_at", columnDefinition = "timestamptz")
 	private Instant endedAt;
+
+	/** When the operator wants it to start; null: not scheduled. */
+	@Column(name = "planned_start_at", columnDefinition = "timestamptz")
+	private Instant plannedStartAt;
+
+	/** The end of the start window, set at approval; null while not approved or not scheduled. */
+	@Column(name = "start_deadline_at", columnDefinition = "timestamptz")
+	private Instant startDeadlineAt;
+
+	@Column(name = "auto_start", nullable = false)
+	private boolean autoStart;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "schedule_state", length = 16)
+	private ScheduleState scheduleState;
+
+	/** One failed preflight check per line; null when none. */
+	@Column(name = "preflight_failures", columnDefinition = "text")
+	private String preflightFailures;
+
+	@Column(name = "preflight_at", columnDefinition = "timestamptz")
+	private Instant preflightAt;
+
+	@Column(name = "submitted_at", columnDefinition = "timestamptz")
+	private Instant submittedAt;
+
+	@Column(name = "submitted_by", columnDefinition = "text")
+	private String submittedBy;
+
+	@Column(name = "approved_at", columnDefinition = "timestamptz")
+	private Instant approvedAt;
+
+	@Column(name = "approved_by", columnDefinition = "text")
+	private String approvedBy;
+
+	@Column(name = "rejected_at", columnDefinition = "timestamptz")
+	private Instant rejectedAt;
+
+	@Column(name = "rejected_by", columnDefinition = "text")
+	private String rejectedBy;
+
+	@Column(name = "rejection_reason", columnDefinition = "text")
+	private String rejectionReason;
 
 	@Column(name = "created_at", nullable = false, columnDefinition = "timestamptz")
 	private Instant createdAt;

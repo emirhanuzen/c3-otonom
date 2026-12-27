@@ -161,8 +161,9 @@ final class ReplayTimeline {
 			if (event.type() == OperationEventType.ALARM) {
 				result.add(alarmMarker(event, at, alarms, escalated));
 			} else if (event.type() == OperationEventType.STATUS_CHANGED) {
-				OperationEventKinds.status(event.summary()).ifPresent(action -> result.add(new ReplayMarkerDto(at,
-						statusType(action), null, null, null, null, null, event.summary())));
+				OperationEventKinds.status(event.summary()).filter(action -> statusType(action) != null)
+						.ifPresent(action -> result.add(new ReplayMarkerDto(at, statusType(action), null, null, null,
+								null, null, event.summary())));
 			}
 		}
 		return result;
@@ -212,6 +213,8 @@ final class ReplayTimeline {
 			case RESUME -> ReplayMarkerType.RESUMED;
 			case COMPLETE -> ReplayMarkerType.COMPLETED;
 			case ABORT -> ReplayMarkerType.ABORTED;
+			// Before the flight: not on the timeline.
+			case SUBMIT, APPROVE, REJECT -> null;
 		};
 	}
 

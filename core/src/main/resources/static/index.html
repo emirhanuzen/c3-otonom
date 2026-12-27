@@ -242,6 +242,18 @@
 
 	<div class="alarm-stack" aria-live="polite"></div>
 
+	<!-- The countdown confirmation of a scheduled operation whose checks passed (operations.js). -->
+	<section class="start-prompt" role="alertdialog" aria-label="Operasyon başlatma onayı" hidden>
+		<div class="countdown num"></div>
+		<div class="text"></div>
+		<div class="conflict-warnings" hidden></div>
+		<div class="confirm-actions">
+			<button type="button" class="confirm-yes primary">BAŞLAT</button>
+			<button type="button" class="prompt-details ghost">AYRINTI</button>
+			<button type="button" class="prompt-close ghost">KAPAT</button>
+		</div>
+	</section>
+
 	<section class="drone-card" hidden aria-label="Seçili İHA"></section>
 
 	<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"

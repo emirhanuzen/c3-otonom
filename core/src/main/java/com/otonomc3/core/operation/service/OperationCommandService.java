@@ -83,12 +83,14 @@ public class OperationCommandService {
 	private final FlightPhaseResolver phaseResolver;
 	private final DroneReturnCheck returnCheck;
 	private final ApplicationEventPublisher eventPublisher;
+	private final PreflightCheck preflight;
 
 	OperationCommandService(OperationService operationService, OperationFollowUpService followUps,
 			CommandService commandService, CommandRepository commandRepository, MissionLaunchService launchService,
 			DroneMissionService droneMissions, DroneLiveStateService liveStateService,
 			FlightPhaseResolver phaseResolver, DroneReturnCheck returnCheck,
-			ApplicationEventPublisher eventPublisher) {
+			ApplicationEventPublisher eventPublisher, PreflightCheck preflight) {
+		this.preflight = preflight;
 		this.operationService = operationService;
 		this.followUps = followUps;
 		this.commandService = commandService;
@@ -110,6 +112,7 @@ public class OperationCommandService {
 	 * the check before a command).
 	 */
 	public synchronized OperationChangeDto start(long id, Map<Integer, Double> altOffsetsM) {
+		preflight.requireReady(id);
 		OperationDto operation = operationService.transition(id, OperationAction.START);
 		return forEachDrone(operation, drone -> launch(drone, altOffsetsM.getOrDefault(drone.droneId(), 0.0)));
 	}

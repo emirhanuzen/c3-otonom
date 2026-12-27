@@ -91,7 +91,7 @@ class MissionServiceTest {
 	@BeforeEach
 	void setUp() {
 		service = new MissionService(repository, codec, checker, droneMissions, commandService, liveStateService,
-				messagingTemplate, Clock.fixed(T0, ZoneOffset.UTC), new MissionMapperImpl(codec));
+				messagingTemplate, Clock.fixed(T0, ZoneOffset.UTC), new MissionMapperImpl(codec), event -> { });
 		lenient().when(repository.save(any())).thenAnswer(invocation -> {
 			MissionEntity entity = invocation.getArgument(0);
 			if (entity.getId() == null) {

@@ -36,7 +36,7 @@ class OperationConflictServiceTest {
 	void theTargetsOfTheStartedMissionsAreCheckedTogether() {
 		when(operations.find(3)).thenReturn(new OperationDto(3L, "Şafak", "Gözetleme", OperationStatus.PLANNED, null,
 				null, T0, T0, List.of(new OperationDroneDto(1, 5L, T0), new OperationDroneDto(2, 6L, T0),
-						new OperationDroneDto(4, null, T0))));
+						new OperationDroneDto(4, null, T0)), null, null));
 		when(missions.find(5)).thenReturn(new MissionDto(5L, "Açık", OPEN, false, T0, T0));
 		when(missions.find(6)).thenReturn(new MissionDto(6L, "Döngü", LOOP, true, T0, T0));
 		CommandConflictChecker.Target target = new CommandConflictChecker.Target(1, 38.61, 39.30, 1020);

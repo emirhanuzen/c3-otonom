@@ -9,7 +9,9 @@ import com.otonomc3.core.command.dto.CommandDto;
 import com.otonomc3.core.command.service.CommandDetailTranslator;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
+import com.otonomc3.core.operation.dto.OperationApprovalDto;
 import com.otonomc3.core.operation.dto.OperationDroneDto;
+import com.otonomc3.core.operation.dto.OperationDto;
 import com.otonomc3.core.operation.dto.OperationDroneResultDto;
 
 /** The Turkish one-line texts of an operation's log. */
@@ -59,6 +61,19 @@ final class OperationEventSummary {
 
 	static String status(OperationAction action) {
 		return STATUS_PREFIX + action.done();
+	}
+
+	/** The approval steps also say who (and why); those texts are not status markers of the replay. */
+	static String status(OperationAction action, OperationDto operation) {
+		OperationApprovalDto approval = operation.approval();
+		String who = approval == null ? null : switch (action) {
+			case SUBMIT -> approval.submittedBy();
+			case APPROVE -> approval.approvedBy();
+			case REJECT -> approval.rejectedBy() == null ? null
+					: approval.rejectedBy() + ": " + approval.rejectionReason();
+			default -> null;
+		};
+		return who == null ? status(action) : oneLine(status(action) + ": " + who);
 	}
 
 	static String joined(OperationDroneDto drone) {

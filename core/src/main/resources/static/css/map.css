@@ -262,7 +262,7 @@ body {
  * Buttons (DESIGN.md 5): outlined by default, .ghost for the lesser ones, .primary (filled) for the one main
  * action of a panel.
  */
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -282,16 +282,16 @@ body {
 	transition: background 0.12s ease-out, border-color 0.12s ease-out;
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button:hover:not(:disabled) {
 	background: var(--ghost);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.ghost {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.ghost {
 	border-color: transparent;
 	background: var(--ghost);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.ghost:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.ghost:hover:not(:disabled) {
 	background: var(--bg-2);
 }
 
@@ -301,14 +301,14 @@ body {
 	background: var(--bg-3);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.primary,
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.primary:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.primary,
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.primary:hover:not(:disabled) {
 	border-color: transparent;
 	background: var(--primary-fill);
 	color: var(--primary-text);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.primary:active:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.primary:active:not(:disabled) {
 	background: color-mix(in srgb, var(--primary-fill) 90%, transparent);
 }
 
@@ -316,13 +316,13 @@ body {
  * The yes button of a confirmation (HAVALAN, EVE DÖN, İNİŞ YAP, MOTORU KAPAT, BAŞLAT, SİL...): the primary
  * button with a red border, since this is the step that does it. There are no red buttons.
  */
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.confirm-yes,
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.confirm-yes:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.confirm-yes,
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.confirm-yes:hover:not(:disabled) {
 	border-color: var(--crit);
 }
 
 /* Disabled, whatever the kind; the reason is in the tooltip. */
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button:disabled {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button:disabled {
 	border-color: transparent;
 	background: var(--ghost);
 	color: var(--text-3);
@@ -462,6 +462,10 @@ body {
 .switch input:checked + .switch-track::after {
 	background: var(--on-accent);
 	transform: translateX(14px);
+}
+
+.switch input:disabled + .switch-track {
+	opacity: 0.4;
 }
 
 .switch input:focus-visible + .switch-track {
@@ -3228,6 +3232,77 @@ body.alarms-open .alarm-stack {
 }
 
 /* --- Narrow screens ------------------------------------------------------------------------------------ */
+
+/* Approval and schedule (docs/design/saatli-operasyon.md). */
+.operation-schedule,
+.operation-approval {
+	margin: 8px 0;
+	color: var(--text-2);
+	overflow-wrap: anywhere;
+}
+
+.operation-countdown {
+	color: var(--text-1);
+}
+
+.operation-countdown.warn,
+.operation-dropped,
+.operation-failures {
+	color: var(--warn-text);
+}
+
+.operation-failures {
+	margin: 4px 0 0;
+	padding-left: 16px;
+}
+
+/* RAPOR is a link that looks like the ghost buttons beside it. */
+.operation-report {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	height: 32px;
+	border-radius: 8px;
+	background: var(--ghost);
+	color: var(--text-1);
+	font-size: 12px;
+	font-weight: 700;
+	letter-spacing: 0.02em;
+	text-decoration: none;
+}
+
+.operation-report:hover {
+	background: var(--bg-2);
+}
+
+/* The start prompt: its own small panel at the top, clear of the middle of the map and of the drawer. */
+.start-prompt {
+	position: fixed;
+	z-index: 1200;
+	top: 56px;
+	left: 50%;
+	transform: translateX(-50%);
+	width: min(360px, calc(100vw - 32px));
+	padding: 12px;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: color-mix(in srgb, var(--bg-1) 92%, transparent);
+	backdrop-filter: blur(8px);
+}
+
+.start-prompt .countdown {
+	margin-bottom: 4px;
+}
+
+.start-prompt .conflict-warnings {
+	color: var(--warn-text);
+}
+
+.start-prompt .confirm-actions {
+	display: flex;
+	gap: 8px;
+	margin-top: 8px;
+}
 
 @media (max-width: 860px) {
 	.card-body {

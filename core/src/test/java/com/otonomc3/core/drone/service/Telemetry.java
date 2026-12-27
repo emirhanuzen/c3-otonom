@@ -19,6 +19,7 @@ public final class Telemetry {
 	private Double groundSpeed;
 	private Double airSpeed;
 	private Integer battery;
+	private Integer gpsFix;
 	private double lat = 38.6;
 	private double lon = 39.3;
 	private TelemetryMessageDto.Home home;
@@ -71,6 +72,11 @@ public final class Telemetry {
 		return this;
 	}
 
+	public Telemetry gpsFix(Integer fixType) {
+		gpsFix = fixType;
+		return this;
+	}
+
 	/** Where the drone is (default 38.6, 39.3); only sent with an altRel. */
 	public Telemetry at(double latitude, double longitude) {
 		lat = latitude;
@@ -106,7 +112,7 @@ public final class Telemetry {
 		TelemetryMessageDto.Battery batteryValue = battery == null ? null
 				: new TelemetryMessageDto.Battery(battery, 11.1);
 		return new TelemetryMessageDto(2, UUID.nameUUIDFromBytes(new byte[] { 1 }), 1, 1L, T0, position, velocity,
-				batteryValue, null, status, home, null, terrain, null, simFaults);
+				batteryValue, gpsFix == null ? null : new TelemetryMessageDto.Gps(gpsFix, 10), status, home, null, terrain, null, simFaults);
 	}
 
 	public DroneLiveState state() {

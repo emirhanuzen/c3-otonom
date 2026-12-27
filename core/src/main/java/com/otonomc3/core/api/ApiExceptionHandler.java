@@ -27,9 +27,11 @@ import com.otonomc3.core.operation.service.DroneBusyException;
 import com.otonomc3.core.operation.service.InvalidOperationQueryException;
 import com.otonomc3.core.operation.service.OperationDroneNotFoundException;
 import com.otonomc3.core.operation.service.OperationNotFoundException;
+import com.otonomc3.core.operation.service.OperationStartRefusedException;
 import com.otonomc3.core.operation.service.OperationStateException;
 import com.otonomc3.core.replay.service.InvalidReplayQueryException;
 import com.otonomc3.core.replay.service.ReplayNotAvailableException;
+import com.otonomc3.core.report.service.ReportNotAvailableException;
 import com.otonomc3.core.route.service.RouteBlockedException;
 import com.otonomc3.core.geofence.service.GeofenceImportDisabledException;
 import com.otonomc3.core.geofence.service.GeofenceNotFoundException;
@@ -254,6 +256,22 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 	ProblemDetail handleOperationNotFound(OperationNotFoundException e) {
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
 		problem.setTitle("Operation not found");
+		problem.setProperty("operationId", e.getOperationId());
+		return problem;
+	}
+
+	@ExceptionHandler(ReportNotAvailableException.class)
+	ProblemDetail handleReportNotAvailable(ReportNotAvailableException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+		problem.setTitle("Report not available");
+		problem.setProperty("operationId", e.getOperationId());
+		return problem;
+	}
+
+	@ExceptionHandler(OperationStartRefusedException.class)
+	ProblemDetail handleOperationStartRefused(OperationStartRefusedException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+		problem.setTitle("Operation start refused");
 		problem.setProperty("operationId", e.getOperationId());
 		return problem;
 	}

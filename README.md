@@ -77,6 +77,8 @@ Planlandı ──başlat──► Aktif ⇄ Duraklatıldı ──tamamla / iptal
 
 Tamamlama ve iptal hem aktif hem duraklatılmış operasyonda yapılabilir; biten operasyon geçmiş olarak kalır.
 
+**Onay, saatli başlatma ve rapor:** operasyon başlatılmadan önce onaya gönderilir ve onaylanır (reddedilirse sebebiyle planlamaya döner). İsteğe bağlı planlanan başlangıç zamanı gelince sistem uçuş öncesi kontrol yapar ve operatöre geri sayımlı BAŞLAT onayı sorar; yalnız "otomatik başlat" seçiliyse kendisi başlatır. Biten operasyonun yazdırılabilir raporu vardır. Ayrıntı: [docs/design/saatli-operasyon.md](docs/design/saatli-operasyon.md).
+
 - **Başlat:** görevi olan her İHA'nın görevi başlatılır (gerekirse kalkış, görev yükleme ve otomatik uçuş).
 - **Duraklat:** süren görev başlatmaları iptal edilir, havadaki İHA'lar bekleme (LOITER) moduna geçer.
 - **Devam:** havadaki İHA'lar görevlerine kaldıkları yerden döner; görevi henüz başlamamış İHA'nın görevi başlatılır.

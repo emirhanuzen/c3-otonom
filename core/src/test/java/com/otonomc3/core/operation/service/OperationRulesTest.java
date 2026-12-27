@@ -17,14 +17,23 @@ class OperationRulesTest {
 	record Step(OperationStatus from, OperationAction action) {
 	}
 
-	static final Map<Step, OperationStatus> ALLOWED = Map.of(
-			new Step(OperationStatus.PLANNED, OperationAction.START), OperationStatus.ACTIVE,
-			new Step(OperationStatus.ACTIVE, OperationAction.PAUSE), OperationStatus.PAUSED,
-			new Step(OperationStatus.PAUSED, OperationAction.RESUME), OperationStatus.ACTIVE,
-			new Step(OperationStatus.ACTIVE, OperationAction.COMPLETE), OperationStatus.COMPLETED,
-			new Step(OperationStatus.PAUSED, OperationAction.COMPLETE), OperationStatus.COMPLETED,
-			new Step(OperationStatus.ACTIVE, OperationAction.ABORT), OperationStatus.ABORTED,
-			new Step(OperationStatus.PAUSED, OperationAction.ABORT), OperationStatus.ABORTED);
+	static final Map<Step, OperationStatus> ALLOWED = Map.ofEntries(
+			entry(OperationStatus.PLANNED, OperationAction.SUBMIT, OperationStatus.ONAY_BEKLIYOR),
+			entry(OperationStatus.ONAY_BEKLIYOR, OperationAction.APPROVE, OperationStatus.ONAYLANDI),
+			entry(OperationStatus.ONAY_BEKLIYOR, OperationAction.REJECT, OperationStatus.PLANNED),
+			entry(OperationStatus.ONAYLANDI, OperationAction.REJECT, OperationStatus.PLANNED),
+			entry(OperationStatus.ONAYLANDI, OperationAction.START, OperationStatus.ACTIVE),
+			entry(OperationStatus.ACTIVE, OperationAction.PAUSE, OperationStatus.PAUSED),
+			entry(OperationStatus.PAUSED, OperationAction.RESUME, OperationStatus.ACTIVE),
+			entry(OperationStatus.ACTIVE, OperationAction.COMPLETE, OperationStatus.COMPLETED),
+			entry(OperationStatus.PAUSED, OperationAction.COMPLETE, OperationStatus.COMPLETED),
+			entry(OperationStatus.ACTIVE, OperationAction.ABORT, OperationStatus.ABORTED),
+			entry(OperationStatus.PAUSED, OperationAction.ABORT, OperationStatus.ABORTED));
+
+	private static Map.Entry<Step, OperationStatus> entry(OperationStatus from, OperationAction action,
+			OperationStatus to) {
+		return Map.entry(new Step(from, action), to);
+	}
 
 	/** Every status with every action, and the expected next status (null: refused). */
 	static Stream<Arguments> table() {
@@ -47,9 +56,10 @@ class OperationRulesTest {
 
 	@ParameterizedTest
 	@EnumSource(OperationStatus.class)
-	void dronesChangeUntilTheOperationEnds(OperationStatus status) {
+	void dronesDoNotChangeWhileWaitingForOrHoldingAnApproval(OperationStatus status) {
 		assertThat(OperationRules.areDronesEditable(status))
-				.isEqualTo(status != OperationStatus.COMPLETED && status != OperationStatus.ABORTED);
+				.isEqualTo(status == OperationStatus.PLANNED || status == OperationStatus.ACTIVE
+				|| status == OperationStatus.PAUSED);
 	}
 
 }

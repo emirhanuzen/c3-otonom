@@ -21,7 +21,7 @@ class UiDesignTest {
 	private static final Pattern COMMENT = Pattern.compile("(?s)/\\*.*?\\*/");
 
 	@ParameterizedTest
-	@ValueSource(strings = { "map.css", "test.css" })
+	@ValueSource(strings = { "map.css", "test.css", "report.css" })
 	void colorsAreTokensAndUpperCaseIsNotLeftToCss(String sheet) throws IOException {
 		String css = COMMENT.matcher(read("/static/css/" + sheet)).replaceAll("");
 
@@ -40,7 +40,7 @@ class UiDesignTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "index.html", "test.html" })
+	@ValueSource(strings = { "index.html", "test.html", "report.html" })
 	void pagesLoadTheFontsOfTheGuide(String page) throws IOException {
 		assertThat(read("/static/" + page)).contains("family=Rubik:wght@400;500;600;700", "family=JetBrains+Mono");
 	}

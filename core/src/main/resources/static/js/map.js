@@ -3195,6 +3195,12 @@
 	geofences.load();
 	missions.load();
 	operations.load();
+	// The report's "TEKRAR İZLE" link: index.html?replay=<operation id>.
+	const replayParam = Number(new URLSearchParams(location.search).get('replay'));
+	if (Number.isInteger(replayParam) && replayParam > 0) {
+		replay.start(replayParam).catch((error) =>
+			showToast('failed', 'Uçuş tekrarı', 'Açılamadı', error.message, TOAST_FAILED_MS));
+	}
 
 	fetch('/api/sim/status')
 		.then((response) => (response.ok ? response.json() : null))

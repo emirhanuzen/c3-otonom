@@ -9,14 +9,18 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
+import com.otonomc3.core.config.OperationProperties;
 import com.otonomc3.core.mission.persistence.MissionRepository;
 import com.otonomc3.core.operation.dto.OperationDroneRequestDto;
+import com.otonomc3.core.operation.dto.OperationApprovalDto;
 import com.otonomc3.core.operation.dto.OperationDto;
+import com.otonomc3.core.operation.dto.OperationScheduleDto;
 import com.otonomc3.core.operation.dto.OperationRequestDto;
 import com.otonomc3.core.operation.mapper.OperationMapperImpl;
 import com.otonomc3.core.operation.persistence.OperationDroneRepository;
@@ -57,7 +61,8 @@ class OperationServiceTest {
 	@BeforeEach
 	void setUp() {
 		service = new OperationService(repository, drones, missions, new OperationMapperImpl(), eventPublisher,
-				Clock.fixed(NOW, ZoneOffset.UTC));
+				Clock.fixed(NOW, ZoneOffset.UTC),
+				new OperationProperties(Duration.ofMinutes(15), 30, 3));
 		lenient().when(repository.save(any())).thenAnswer(call -> call.getArgument(0));
 	}
 
@@ -66,7 +71,9 @@ class OperationServiceTest {
 		OperationDto created = service.create(new OperationRequestDto("  Şafak ", " Gözetleme "));
 
 		assertThat(created).isEqualTo(new OperationDto(null, "Şafak", "Gözetleme", OperationStatus.PLANNED, null, null,
-				NOW, NOW, List.of()));
+				NOW, NOW, List.of(),
+				new OperationScheduleDto(null, null, false, null, List.of(), null),
+				new OperationApprovalDto(null, null, null, null, null, null, null)));
 	}
 
 	@Test
@@ -76,7 +83,7 @@ class OperationServiceTest {
 
 	@Test
 	void startSetsStartedAtOnly() {
-		stored(OperationStatus.PLANNED);
+		stored(OperationStatus.ONAYLANDI);
 
 		OperationDto started = service.transition(ID, OperationAction.START);
 
@@ -171,8 +178,8 @@ class OperationServiceTest {
 	}
 
 	@ParameterizedTest
-	@EnumSource(value = OperationStatus.class, names = { "COMPLETED", "ABORTED" })
-	void dronesOfAnEndedOperationCannotChange(OperationStatus status) {
+	@EnumSource(value = OperationStatus.class, names = { "ONAY_BEKLIYOR", "ONAYLANDI", "COMPLETED", "ABORTED" })
+	void dronesCannotChangeAfterSubmitOrEnd(OperationStatus status) {
 		stored(status);
 
 		assertThatThrownBy(() -> service.addDrone(ID, new OperationDroneRequestDto(1, null)))

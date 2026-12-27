@@ -1,5 +1,7 @@
 package com.otonomc3.core.operation.dto;
 
+import java.time.Instant;
+
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
@@ -18,9 +20,17 @@ public record OperationRequestDto(
 		@Schema(description = "Kısa amaç açıklaması (en fazla 500 karakter); verilmeyebilir",
 				example = "Kuzey hattının gözetlenmesi")
 		@Size(max = OBJECTIVE_MAX_LENGTH, message = "Operasyon amacı en fazla {max} karakter olabilir")
-		String objective) {
+		String objective,
+		@Schema(description = "Planlanan başlangıç zamanı; verilmeyebilir", example = "2026-12-28T06:00:00Z")
+		Instant plannedStartAt,
+		@Schema(description = "Kontroller geçerse kendisi başlasın; planlanan başlangıç gerektirir") Boolean autoStart) {
 
 	public static final int NAME_MAX_LENGTH = 100;
 	public static final int OBJECTIVE_MAX_LENGTH = 500;
+
+	/** Without a schedule. */
+	public OperationRequestDto(String name, String objective) {
+		this(name, objective, null, null);
+	}
 
 }

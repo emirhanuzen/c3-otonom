@@ -42,7 +42,20 @@ Kanal geçmişi tekrarlamaz: bağlanan (ya da yeniden bağlanan) istemci önce a
 }
 ```
 
-`status`: `PLANNED`, `ACTIVE`, `PAUSED`, `COMPLETED`, `ABORTED`.
+`status`: `PLANNED`, `ONAY_BEKLIYOR`, `ONAYLANDI`, `ACTIVE`, `PAUSED`, `COMPLETED`, `ABORTED`.
+
+**Sonradan eklendi** (sürüm 1'de kalır; bkz. `docs/design/saatli-operasyon.md`): `ONAY_BEKLIYOR` ve `ONAYLANDI` durumları (istemci bilmediği durumu olduğu gibi göstermeli) ve iki alan:
+
+```json
+"schedule": {"plannedStartAt": "2026-12-28T06:00:00Z", "startDeadlineAt": "2026-12-28T06:15:00Z", "autoStart": false,
+             "state": "BLOCKED", "preflightFailures": ["IHA-2: çevrimdışı"], "preflightAt": "2026-12-28T06:00:01Z"},
+"approval": {"submittedAt": "…", "submittedBy": "Ali", "approvedAt": "…", "approvedBy": "Ayşe",
+             "rejectedAt": null, "rejectedBy": null, "rejectionReason": null}
+```
+
+Onaydaki ya da onaylı operasyonun görevi değişirse operasyon `PLANNED` olur; `approval.rejectedAt` dolu, `rejectedBy` `null`, `rejectionReason` "Görev değişti, onay düştü"dür ve günlüğe `WARN` seviyesinde `NOTE` yazılır.
+
+`schedule.state`: `WAITING`, `READY`, `BLOCKED`, `MISSED` ya da `null`; her değişikliği bir `operation` mesajıdır.
 
 ## `deletedId`
 
@@ -90,13 +103,13 @@ Kanal geçmişi tekrarlamaz: bağlanan (ya da yeniden bağlanan) istemci önce a
 
 | `type` | Anlamı | `refId` |
 |---|---|---|
-| `STATUS_CHANGED` | Operasyon başlatıldı, duraklatıldı, devam ettirildi, tamamlandı ya da iptal edildi | `null` |
+| `STATUS_CHANGED` | Operasyon onaya gönderildi, onaylandı, reddedildi, başlatıldı, duraklatıldı, devam ettirildi, tamamlandı ya da iptal edildi | `null` |
 | `DRONE_JOINED`, `DRONE_LEFT` | İHA eklendi, çıkarıldı | `null` |
 | `COMMAND` | İHA'ya komut verildi (operasyon, operatör ya da core tarafından) | Komut |
 | `COMMAND_RESULT` | Komutun sonucu: kabul, ret, başarısız, süresi doldu ya da zaman aşımı. Zaman aşımından sonra gelen geç sonuç ikinci bir olaydır | Komut |
 | `COMMAND_RESULT` | Operasyon değişikliğinde İHA'ya komut gönderilmedi: atlandı, reddedildi ya da ertelendi | `null` |
 | `ALARM` | Alarm oluştu, kritik seviyeye yükseldi, onaylandı ya da kapandı | Alarm |
-| `NOTE` | Not; core yeniden başlayınca süren operasyonlara "Sunucu yeniden başladı" yazılır | `null` |
+| `NOTE` | Not; core yeniden başlayınca süren operasyonlara "Sunucu yeniden başladı" yazılır; saatli operasyonun uçuş öncesi kontrol sonucu ve "zamanı geçti" bilgisi (geçmeyen kontrol `WARN`) | `null` |
 
 **Sistemin bakım komutları.** Core'un kendiliğinden ve tekrar tekrar gönderdiği komutlar (şimdilik otopilot bölgelerini güncel tutan `FENCE_UPLOAD`; REST/WebSocket kaydında `issuedBy` = `"SYSTEM"`) günlüğe yazılmaz: ne `COMMAND` ne de kabul edilen sonucu. Yalnızca başarısız olurlarsa (reddedildi, başarısız, süresi doldu, zaman aşımı) İHA'nın süren operasyonuna `ERROR` önem derecesiyle `COMMAND_RESULT` yazılır. Operatörün ve operasyonun verdiği komutlar (operatörün REST'le gönderdiği `FENCE_UPLOAD` dahil, `issuedBy` `null`) eskisi gibi yazılır. Bu kural mesaj biçimini değiştirmez; yalnızca daha az olay yazılır.
 

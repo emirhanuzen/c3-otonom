@@ -29,6 +29,7 @@ import com.otonomc3.core.mission.persistence.DroneMissionEntity;
 import com.otonomc3.core.mission.persistence.MissionEntity;
 import com.otonomc3.core.mission.persistence.MissionRepository;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
 import org.springframework.stereotype.Service;
 
@@ -59,10 +60,13 @@ public class MissionService {
 	private final SimpMessageSendingOperations messagingTemplate;
 	private final Clock clock;
 	private final MissionMapper mapper;
+	private final ApplicationEventPublisher eventPublisher;
 
 	public MissionService(MissionRepository repository, MissionCodec codec, MissionChecker checker,
 			DroneMissionService droneMissions, CommandService commandService, DroneLiveStateService liveStateService,
-			SimpMessageSendingOperations messagingTemplate, Clock clock, MissionMapper mapper) {
+			SimpMessageSendingOperations messagingTemplate, Clock clock, MissionMapper mapper,
+			ApplicationEventPublisher eventPublisher) {
+		this.eventPublisher = eventPublisher;
 		this.repository = repository;
 		this.codec = codec;
 		this.checker = checker;
@@ -110,6 +114,8 @@ public class MissionService {
 		if (!repository.existsById(id)) {
 			throw new MissionNotFoundException(id);
 		}
+		// Before the delete: it sets the operations' mission_id to null.
+		eventPublisher.publishEvent(new MissionPlanChangedEvent(id, null));
 		repository.deleteById(id);
 		log.info("Mission {} deleted", id);
 		broadcast();
@@ -209,6 +215,7 @@ public class MissionService {
 		CommandDto command = commandService.issue(droneId, CommandType.MISSION_UPLOAD,
 				DroneMissionService.uploadParams(waypoints, entity.isLoop(), 1));
 		if (command.status() != CommandStatus.FAILED) {
+			eventPublisher.publishEvent(new MissionPlanChangedEvent(id, droneId));
 			droneMissions.assign(droneId, id, entity.getUpdatedAt());
 			log.info("Mission {} assigned to drone {} with command {}", id, droneId, command.id());
 			broadcast();
@@ -278,6 +285,11 @@ public class MissionService {
 
 	private MissionDto save(MissionEntity entity, String name, List<MissionWaypointDto> waypoints, boolean loop,
 			Instant now) {
+		boolean edited = entity.getId() != null && !(name.equals(entity.getName()) && loop == entity.isLoop()
+				&& waypoints.equals(codec.read(entity.getWaypoints())));
+		if (edited) {
+			eventPublisher.publishEvent(new MissionPlanChangedEvent(entity.getId(), null));
+		}
 		entity.setName(name);
 		entity.setWaypoints(codec.write(waypoints));
 		entity.setLoop(loop);

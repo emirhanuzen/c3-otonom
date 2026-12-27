@@ -41,6 +41,13 @@ class UiFlightRulesTest {
 		assertThat(read("/static/js/map.js")).doesNotContainPattern("addEventListener\\([^)]*, confirmPendingCommand\\)");
 	}
 
+	/** The auto start switch itself holds the value that is sent, so it cannot show one thing and send another. */
+	@Test
+	void theAutoStartSwitchIsWhatIsSent() throws IOException {
+		assertThat(read("/static/js/operations.js")).contains("autoEl.checked = state.checked;", "auto: autoEl.checked };",
+				"autoStart: auto };");
+	}
+
 	private static String read(String path) throws IOException {
 		try (InputStream in = UiFlightRulesTest.class.getResourceAsStream(path)) {
 			assertThat(in).as(path).isNotNull();

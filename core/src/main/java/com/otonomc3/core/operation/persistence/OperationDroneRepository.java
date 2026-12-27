@@ -14,6 +14,10 @@ public interface OperationDroneRepository extends JpaRepository<OperationDroneEn
 
 	List<OperationDroneEntity> findByOperationIdInOrderByDroneIdAsc(Collection<Long> operationIds);
 
+	List<OperationDroneEntity> findByMissionId(Long missionId);
+
+	List<OperationDroneEntity> findByDroneId(Integer droneId);
+
 	/** A drone that is in another operation. */
 	interface Busy {
 

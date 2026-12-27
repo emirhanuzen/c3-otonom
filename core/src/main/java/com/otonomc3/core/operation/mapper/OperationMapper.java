@@ -3,7 +3,9 @@ package com.otonomc3.core.operation.mapper;
 import java.util.List;
 
 import com.otonomc3.core.operation.dto.OperationDroneDto;
+import com.otonomc3.core.operation.dto.OperationApprovalDto;
 import com.otonomc3.core.operation.dto.OperationDto;
+import com.otonomc3.core.operation.dto.OperationScheduleDto;
 import com.otonomc3.core.operation.dto.OperationEventDto;
 import com.otonomc3.core.operation.persistence.OperationDroneEntity;
 import com.otonomc3.core.operation.persistence.OperationEntity;
@@ -16,7 +18,19 @@ import org.mapstruct.Mapping;
 @Mapper(imports = DroneLabel.class)
 public interface OperationMapper {
 
+	@Mapping(target = "schedule", source = "entity")
+	@Mapping(target = "approval", source = "entity")
 	OperationDto toDto(OperationEntity entity, List<OperationDroneEntity> drones);
+
+	@Mapping(target = "state", source = "scheduleState")
+	@Mapping(target = "preflightFailures", expression = "java(lines(entity.getPreflightFailures()))")
+	OperationScheduleDto toSchedule(OperationEntity entity);
+
+	OperationApprovalDto toApproval(OperationEntity entity);
+
+	default List<String> lines(String text) {
+		return text == null ? List.of() : text.lines().toList();
+	}
 
 	OperationDroneDto toDto(OperationDroneEntity entity);
 
