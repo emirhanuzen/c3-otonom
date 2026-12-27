@@ -7,7 +7,8 @@ import com.otonomc3.core.alarm.rule.AlarmSeverity;
 /**
  * Reads back what an ALARM or STATUS_CHANGED row of the operation log tells: the log keeps it only in the
  * summary text, which {@link OperationEventSummary} writes from the same constants (a round trip test ties
- * the two together). Used by the flight replay for its timeline markers.
+ * the two together). Used by the flight replay for its timeline markers and by the operation report for the
+ * highest severity of an alarm.
  */
 public final class OperationEventKinds {
 
@@ -18,7 +19,8 @@ public final class OperationEventKinds {
 
 	/**
 	 * @param severity the alarm's severity the row tells; null when the row does not say (a pair's alarm
-	 *                 that was raised, an acknowledgement or a clearing)
+	 *                 raised as a WARNING, or before the text told a CRITICAL one; an acknowledgement or a
+	 *                 clearing)
 	 */
 	public record AlarmEvent(AlarmEventKind kind, AlarmSeverity severity) {
 	}
@@ -64,6 +66,9 @@ public final class OperationEventKinds {
 		for (String label : new String[] { OperationEventSummary.COLLISION_LABEL, OperationEventSummary.PAIR_LABEL }) {
 			if (what.equals(label + OperationEventSummary.PAIR_RAISED_SUFFIX)) {
 				return new AlarmEvent(AlarmEventKind.RAISED, null);
+			}
+			if (what.equals(label + OperationEventSummary.PAIR_RAISED_CRITICAL_SUFFIX)) {
+				return new AlarmEvent(AlarmEventKind.RAISED, AlarmSeverity.CRITICAL);
 			}
 			if (what.equals(label + OperationEventSummary.PAIR_ESCALATED_SUFFIX)) {
 				return new AlarmEvent(AlarmEventKind.ESCALATED, AlarmSeverity.CRITICAL);

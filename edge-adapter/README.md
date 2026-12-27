@@ -75,7 +75,7 @@ command_channel  ->  command_schema  ->  command_executor  ->  mavlink_reader ba
 
 Thread yoktur: komutlar da ana döngüde işlenir ve İHA'nın okunduğu bağlantının üzerinden gönderilir.
 
-Başlama sırası önemli değil. Adaptör, açık olmayan İHA'lara 5 saniyede bir, RabbitMQ'ya ise artan aralıklarla (en fazla 30 saniye) yeniden bağlanmayı dener.
+Başlama sırası önemli değil. Adaptör, açık olmayan İHA'lara 5 saniyede bir, RabbitMQ'ya ise artan aralıklarla (en fazla `RABBITMQ_MAX_BACKOFF_S`, varsayılan 5 saniye) yeniden bağlanmayı dener.
 
 ## Konfigürasyon
 
@@ -95,6 +95,11 @@ Değerler ortam değişkenlerinden okunur. Proje kökündeki `.env` dosyası oto
 | `OUTBOX_MAX_MESSAGES` | `6000` | Yerel tamponun kapasitesi; dolunca en eski mesaj atılır |
 | `OUTBOX_FLUSH_BATCH` | `200` | Tek döngüde tampondan gönderilecek en fazla mesaj |
 | `RABBITMQ_MAX_BACKOFF_S` | `5` | RabbitMQ'ya yeniden bağlanma beklemesinin üst sınırı (saniye) |
+| `ADAPTER_ONBOARD_TERRAIN` | `true` | Otopilotun arazi verisi ve takibi (`TERRAIN_ENABLE`, `TERRAIN_FOLLOW`); MAVProxy'siz SITL'de `false` olmalı (aşağıya bakın) |
+| `ADAPTER_BATT_LOW_VOLT` | `10.5` | Düşük batarya koruma gerilimi (V), eve dönüş; 0'dan büyük olmalı |
+| `ADAPTER_BATT_CRT_VOLT` | `10.0` | Kritik batarya koruma gerilimi (V), iniş; düşük eşikten küçük olmalı |
+| `ADAPTER_RTL_ALT_BASE_M` | `100` | IHA-1'in eve dönüş irtifası (m); 20'den büyük olmalı |
+| `ADAPTER_RTL_ALT_STEP_M` | `30` | Her sonraki İHA için eklenen irtifa (m); negatif olamaz |
 
 ## Mesaj formatı
 

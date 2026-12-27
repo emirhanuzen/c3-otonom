@@ -112,8 +112,8 @@ class OperationEventLogTest {
 
 	@BeforeEach
 	void setUp() {
-		when(liveStates.find(anyInt()))
-				.thenReturn(Optional.of(drone().mode("AUTO").armed(true).altRel(100.0).state()));
+		when(liveStates.find(anyInt())).thenAnswer(call -> Optional.of(drone().id(call.getArgument(0)).mode("AUTO")
+				.armed(true).altRel(100.0).state()));
 	}
 
 	@AfterEach
@@ -358,7 +358,7 @@ class OperationEventLogTest {
 		AlarmDto alarm = alarms.raise(MEMBER, OUTSIDER, collision(AlarmSeverity.CRITICAL), Instant.now());
 
 		assertThat(since(first)).extracting(OperationEventDto::droneId, OperationEventDto::summary)
-				.containsExactly(tuple(MEMBER, "IHA-9201 ↔ IHA-9202: Çarpışma riski oluştu: Yakın CRITICAL"));
+				.containsExactly(tuple(MEMBER, "IHA-9201 ↔ IHA-9202: Çarpışma riski oluştu (kritik): Yakın CRITICAL"));
 		assertThat(since(second)).extracting(OperationEventDto::droneId, OperationEventDto::refId)
 				.containsExactly(tuple(OUTSIDER, alarm.id().toString()));
 		// The pair's alarm is one of both drones (peer_drone_id), also in the alarm list.
@@ -370,7 +370,7 @@ class OperationEventLogTest {
 	void theAlarmComesBeforeTheLandItCauses() {
 		long id = running(MEMBER);
 		// Over its home, far from any zone: the critical battery lands it at once (CriticalBatteryLanding).
-		when(liveStates.find(anyInt())).thenReturn(Optional.of(drone().mode("AUTO").armed(true).altRel(100.0)
+		when(liveStates.find(anyInt())).thenReturn(Optional.of(drone().id(MEMBER).mode("AUTO").armed(true).altRel(100.0)
 				.at(0.5, 0.5).home(0.5, 0.5).state()));
 
 		alarms.raise(MEMBER, battery(AlarmSeverity.CRITICAL), Instant.now());

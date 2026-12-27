@@ -49,7 +49,7 @@ Sonuç değiştiğinde günlüğe `NOTE` yazılır (geçmeyen kontrol `WARN`) ve
 - Pencere, İHA'ların operasyonda oldukları aralıklar ve duraklatmalar tekrar (replay) servisinden gelir.
 - Uçulan yol: 1 Hz konum örnekleri arası jeodezik mesafe (PostGIS). 10 sn'den uzun boşluklar ve iki ucu da disarm olan adımlar katılmaz.
 - İrtifa: en yüksek `altRel` ve `altMsl`. Batarya: her katılım aralığında başlangıç − bitiş (en az 0), toplanır.
-- Alarmlar: günlüğe düşen alarmlar, tür ve **son** seviyeye göre. Komutlar: günlüğe düşen komutlar. Zaman çizelgesi: durum değişiklikleri, İHA katılım/ayrılma ve notlar.
+- Alarmlar: günlüğe düşen alarmlar, tür ve ulaştıkları **en yüksek** seviyeye göre (alarm tablosu yalnız son seviyeyi tutar; en yükseği olay günlüğünden çıkarılır). Komutlar: günlüğe düşen komutlar. Zaman çizelgesi: durum değişiklikleri, İHA katılım/ayrılma ve notlar.
 - Yazdırma: tarayıcıdan PDF; yazdırmada her zaman açık tema, A4. "TEKRAR İZLE" → `index.html?replay=<id>`.
 
 ## 4. Kabul edilen kararlar

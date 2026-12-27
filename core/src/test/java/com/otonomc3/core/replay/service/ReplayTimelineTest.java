@@ -134,6 +134,19 @@ class ReplayTimelineTest {
 						tuple(ReplayMarkerType.ALARM_RAISED, AlarmSeverity.CRITICAL, 4));
 	}
 
+	/** The stored severity is the last one: the alarm had fallen back to WARNING before it cleared. */
+	@Test
+	void aPairsAlarmRaisedAsCriticalStaysCriticalThoughItsStoredSeverityFell() {
+		List<EventRow> events = List.of(event(100, OperationEventType.ALARM, 1, "21",
+				"IHA-1 ↔ IHA-2: Çarpışma riski oluştu (kritik): Şu an 30 m yatay"));
+		Map<Long, AlarmRow> alarms = Map.of(21L,
+				new AlarmRow(21, 1, 2, AlarmType.COLLISION_RISK, AlarmSeverity.WARNING));
+
+		assertThat(ReplayTimeline.markers(events, alarms, FROM, TO))
+				.extracting(ReplayMarkerDto::type, ReplayMarkerDto::severity)
+				.containsExactly(tuple(ReplayMarkerType.ALARM_RAISED, AlarmSeverity.CRITICAL));
+	}
+
 	@Test
 	void rowsWellOutsideTheWindowAreNoMarkers() {
 		List<EventRow> events = List.of(event(-60, OperationEventType.ALARM, 1, "5", "IHA-1: Uyarı: x"),

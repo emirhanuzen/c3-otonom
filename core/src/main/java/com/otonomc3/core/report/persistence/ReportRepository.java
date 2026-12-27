@@ -5,13 +5,19 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 import com.otonomc3.core.alarm.rule.AlarmSeverity;
 import com.otonomc3.core.alarm.rule.AlarmType;
 import com.otonomc3.core.command.service.CommandStatus;
 import com.otonomc3.core.command.service.CommandType;
+import com.otonomc3.core.operation.service.OperationEventKinds;
 import com.otonomc3.core.operation.service.OperationEventSeverity;
 import com.otonomc3.core.report.dto.ReportDto;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
@@ -71,16 +77,41 @@ public class ReportRepository {
 						integer(rs, "last_battery"), rs.getLong("samples")));
 	}
 
+	/** An alarm and one row of the operation's log about it. */
+	private record AlarmEventRow(long alarmId, AlarmType type, AlarmSeverity lastSeverity, String summary) {
+	}
+
+	private record AlarmGroup(AlarmType type, AlarmSeverity severity) {
+	}
+
+	/**
+	 * Critical first, then by type. The alarm table keeps an alarm's last severity only, and one that was CRITICAL
+	 * usually falls back to WARNING before it clears; the operation's log tells whether it ever was CRITICAL.
+	 */
 	public List<ReportDto.AlarmCount> alarms(long operationId) {
-		return jdbc.query("""
-				SELECT type, severity, COUNT(*) AS n FROM alarm
-				WHERE id IN (SELECT CAST(ref_id AS bigint) FROM operation_event
-				             WHERE operation_id = :id AND type = 'ALARM' AND ref_id IS NOT NULL)
-				GROUP BY type, severity
-				ORDER BY severity, type
+		List<AlarmEventRow> rows = jdbc.query("""
+				SELECT a.id, a.type, a.severity, e.summary FROM alarm a
+				JOIN operation_event e ON e.ref_id = CAST(a.id AS text)
+				WHERE e.operation_id = :id AND e.type = 'ALARM'
 				""", new MapSqlParameterSource("id", operationId),
-				(rs, i) -> new ReportDto.AlarmCount(AlarmType.valueOf(rs.getString("type")),
-						AlarmSeverity.valueOf(rs.getString("severity")), rs.getLong("n")));
+				(rs, i) -> new AlarmEventRow(rs.getLong("id"), AlarmType.valueOf(rs.getString("type")),
+						AlarmSeverity.valueOf(rs.getString("severity")), rs.getString("summary")));
+
+		Map<Long, AlarmGroup> highest = new HashMap<>();
+		for (AlarmEventRow row : rows) {
+			boolean critical = row.lastSeverity() == AlarmSeverity.CRITICAL || OperationEventKinds.alarm(row.summary())
+					.filter(event -> event.severity() == AlarmSeverity.CRITICAL).isPresent();
+			AlarmGroup group = new AlarmGroup(row.type(), critical ? AlarmSeverity.CRITICAL : AlarmSeverity.WARNING);
+			highest.merge(row.alarmId(), group,
+					(old, now) -> old.severity() == AlarmSeverity.CRITICAL ? old : now);
+		}
+		return highest.values().stream()
+				.collect(Collectors.groupingBy(Function.identity(), Collectors.counting()))
+				.entrySet().stream()
+				.map(entry -> new ReportDto.AlarmCount(entry.getKey().type(), entry.getKey().severity(), entry.getValue()))
+				.sorted(Comparator.comparing((ReportDto.AlarmCount count) -> count.severity() != AlarmSeverity.CRITICAL)
+						.thenComparing(count -> count.type().name()))
+				.toList();
 	}
 
 	public List<CommandRow> commands(long operationId) {

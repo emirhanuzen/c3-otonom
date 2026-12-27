@@ -11,6 +11,7 @@ public final class Telemetry {
 
 	public static final Instant T0 = Instant.parse("2026-12-01T12:00:00Z");
 
+	private int id = 1;
 	private String mode = "AUTO";
 	private Boolean armed;
 	private Double altRel;
@@ -28,6 +29,15 @@ public final class Telemetry {
 
 	public static Telemetry drone() {
 		return new Telemetry();
+	}
+
+	/**
+	 * Whose telemetry it is (default 1). A test with the real database gives its own drone's id: the phase of a drone
+	 * is also read from its commands, and drone 1 of the developer's database has flown.
+	 */
+	public Telemetry id(int value) {
+		id = value;
+		return this;
 	}
 
 	public Telemetry mode(String value) {
@@ -111,7 +121,7 @@ public final class Telemetry {
 				: new TelemetryMessageDto.Status(mode, armed, null, null, missionSeq);
 		TelemetryMessageDto.Battery batteryValue = battery == null ? null
 				: new TelemetryMessageDto.Battery(battery, 11.1);
-		return new TelemetryMessageDto(2, UUID.nameUUIDFromBytes(new byte[] { 1 }), 1, 1L, T0, position, velocity,
+		return new TelemetryMessageDto(2, UUID.nameUUIDFromBytes(new byte[] { 1 }), id, 1L, T0, position, velocity,
 				batteryValue, gpsFix == null ? null : new TelemetryMessageDto.Gps(gpsFix, 10), status, home, null, terrain, null, simFaults);
 	}
 

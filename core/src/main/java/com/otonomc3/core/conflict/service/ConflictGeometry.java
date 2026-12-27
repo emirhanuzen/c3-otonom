@@ -48,6 +48,11 @@ public final class ConflictGeometry {
 			return new Track(lat, lon, altMsl, vn, ve, vUp, velocityKnown, rateRadS, limitRad);
 		}
 
+		/** The same drone with this vertical speed (m/s, positive when climbing). */
+		public Track climbing(double rateUp) {
+			return new Track(lat, lon, altMsl, vn, ve, rateUp, velocityKnown, turnRateRadS, turnLeftRad);
+		}
+
 		/** True while the drone is predicted along an arc. */
 		public boolean isTurning() {
 			return turnRateRadS != 0 && turnLeftRad > 0 && horizontalSpeed() > 0;

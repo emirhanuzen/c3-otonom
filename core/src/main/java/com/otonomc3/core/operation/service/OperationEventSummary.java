@@ -23,6 +23,8 @@ final class OperationEventSummary {
 	static final String RAISED_CRITICAL = "Kritik alarm";
 	static final String RAISED_WARNING = "Uyarı";
 	static final String PAIR_RAISED_SUFFIX = " oluştu";
+	/** A pair's alarm that was CRITICAL from the start; the alarm itself keeps only its last severity. */
+	static final String PAIR_RAISED_CRITICAL_SUFFIX = " oluştu (kritik)";
 	static final String ESCALATED = "Alarm kritik seviyeye yükseldi";
 	static final String PAIR_ESCALATED_SUFFIX = " kritik";
 	static final String ACKNOWLEDGED = "Alarm onaylandı";
@@ -107,7 +109,8 @@ final class OperationEventSummary {
 
 	static String raised(AlarmDto alarm) {
 		if (alarm.peerDroneId() != null) {
-			return alarm(alarm, pairLabel(alarm) + PAIR_RAISED_SUFFIX);
+			return alarm(alarm, pairLabel(alarm) + (alarm.severity() == AlarmSeverity.CRITICAL
+					? PAIR_RAISED_CRITICAL_SUFFIX : PAIR_RAISED_SUFFIX));
 		}
 		return alarm(alarm, alarm.severity() == AlarmSeverity.CRITICAL ? RAISED_CRITICAL : RAISED_WARNING);
 	}

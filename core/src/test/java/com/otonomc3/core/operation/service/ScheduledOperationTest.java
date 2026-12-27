@@ -440,7 +440,7 @@ class ScheduledOperationTest {
 	}
 
 	private void live(Telemetry telemetry, LinkStatus link) {
-		when(liveStates.find(anyInt())).thenReturn(Optional.of(telemetry.state(link)));
+		when(liveStates.find(anyInt())).thenAnswer(call -> Optional.of(telemetry.id(call.getArgument(0)).state(link)));
 	}
 
 	private long create(Instant planned, boolean autoStart) {

@@ -91,7 +91,7 @@ class ReportPersistenceTest {
 		jdbc.update("DELETE FROM operation WHERE id = ?", operation);
 		jdbc.update("DELETE FROM telemetry WHERE drone_id IN (?, ?)", D1, D2);
 		jdbc.update("DELETE FROM command WHERE drone_id IN (?, ?)", D1, D2);
-		jdbc.update("DELETE FROM alarm WHERE id = ?", ALARM);
+		jdbc.update("DELETE FROM alarm WHERE id BETWEEN ? AND ?", ALARM, ALARM + 3);
 	}
 
 	@Test
@@ -120,6 +120,23 @@ class ReportPersistenceTest {
 				"Operasyon duraklatıldı", "Operasyon devam ettirildi", "Operasyon tamamlandı");
 	}
 
+	/**
+	 * The SITL flight of 2026-12-27: every collision alarm had been CRITICAL and fell back to WARNING before it
+	 * cleared, and the report called them all warnings.
+	 */
+	@Test
+	void anAlarmCountsWithTheHighestSeverityItHadNotTheLast() {
+		pairAlarm(ALARM + 1, "Çarpışma riski oluştu (kritik)", null);
+		pairAlarm(ALARM + 2, "Çarpışma riski oluştu", "Çarpışma riski kritik");
+		pairAlarm(ALARM + 3, "Çarpışma riski oluştu", null);
+		jdbc.update("UPDATE alarm SET severity = 'WARNING' WHERE id = ?", ALARM);
+
+		assertThat(service.report(operation).alarms()).containsExactly(
+				new ReportDto.AlarmCount(AlarmType.COLLISION_RISK, AlarmSeverity.CRITICAL, 2),
+				new ReportDto.AlarmCount(AlarmType.LOW_BATTERY, AlarmSeverity.CRITICAL, 1),
+				new ReportDto.AlarmCount(AlarmType.COLLISION_RISK, AlarmSeverity.WARNING, 1));
+	}
+
 	@Test
 	void onlyAnEndedOperationHasAReport() throws Exception {
 		mvc.perform(get("/api/operations/" + operation + "/report")).andExpect(status().isOk())
@@ -128,6 +145,18 @@ class ReportPersistenceTest {
 		jdbc.update("UPDATE operation SET status = 'PAUSED', ended_at = NULL WHERE id = ?", operation);
 		assertThatThrownBy(() -> service.report(operation)).isInstanceOf(ReportNotAvailableException.class);
 		mvc.perform(get("/api/operations/" + operation + "/report")).andExpect(status().isConflict());
+	}
+
+	/** A cleared alarm of the pair whose stored (last) severity is WARNING. */
+	private void pairAlarm(long id, String raised, String escalated) {
+		jdbc.update("INSERT INTO alarm (id, drone_id, peer_drone_id, type, severity, message, raised_at, updated_at, "
+				+ "cleared_at) VALUES (?, ?, ?, 'COLLISION_RISK', 'WARNING', 'Yakın', ?, ?, ?)", id, D1, D2, ts(5),
+				ts(12), ts(15));
+		event(5, "ALARM", D1, Long.toString(id), "IHA-9701 ↔ IHA-9702: " + raised + ": Yakın");
+		if (escalated != null) {
+			event(8, "ALARM", D1, Long.toString(id), "IHA-9701 ↔ IHA-9702: " + escalated + ": Yakın");
+		}
+		event(15, "ALARM", D1, Long.toString(id), "IHA-9701 ↔ IHA-9702: Alarm kapandı (en yakın 18 m / 7 m): Yakın");
 	}
 
 	private void event(int seconds, String type, Integer drone, String ref, String summary) {

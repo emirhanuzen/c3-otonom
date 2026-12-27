@@ -1,19 +1,20 @@
 # İHA'lar Arası Çarpışma Uyarısı — Tasarım Belgesi
 
-Durum: Kararlar verildi (bölüm 10), aşama 1–4 uygulandı. 2026-12-26 SITL kaydının analizinden sonra (bölüm 11) RTL irtifası parametre adı düzeltildi, kapılı dönüş tahmini (3.6) ve komut öncesi çakışma kontrolü (3.7) eklendi; aşama 5 (SITL scripti) sırada
-Dal: `feat/carpisma-uyarisi`
+Durum: Aşama 1–4 uygulandı (kararlar bölüm 10'da). 2026-12-26 SITL kaydının analizinden sonra (bölüm 11) RTL irtifası parametre adı düzeltildi, kapılı dönüş tahmini (3.6) ve komut öncesi çakışma kontrolü (3.7) eklendi. Aşama 5 kısmen yapıldı: üç İHA'lı uçuşta canlı denendi (8.4); tekrarlanabilir SITL script'i (`carpisma_demo.py`) henüz yok.
 
 ## 1. Amaç
 
-Bugünkü alarmlar tek bir İHA'nın durumuna bakıyor: batarya, GPS, irtifa, yasak bölge. Hiçbiri İHA'ların **birbirine** göre nerede olduğuna bakmıyor. Aynı bölgede birden fazla sabit kanatlı uçarken, özellikle şu durumlarda gerçek bir çarpışma riski var:
+Bu özellikten önceki alarmlar tek bir İHA'nın durumuna bakıyordu: batarya, GPS, irtifa, yasak bölge. Hiçbiri İHA'ların **birbirine** göre nerede olduğuna bakmıyordu. Aynı bölgede birden fazla sabit kanatlı uçarken, özellikle şu durumlarda gerçek bir çarpışma riski var:
 
 - İki görevin rotaları kesişiyor ve İHA'lar aynı irtifada.
-- Operasyon iptalinde ya da tamamlanmasında bütün İHA'lara RTL gidiyor. Hepsi aynı `ALT_HOLD_RTL` irtifasında, birbirinden 30 m uzaktaki evlerin çevresinde dönmeye başlıyor (SITL'de `--auto-offset-line 90,30`).
+- Operasyon iptalinde ya da tamamlanmasında bütün İHA'lara RTL gidiyor. Hepsi aynı RTL irtifasında, birbirinden 30 m uzaktaki evlerin çevresinde dönmeye başlıyordu (SITL'de `--auto-offset-line 90,30`); artık irtifalar kademelidir (karar 2).
 - Operatör bir İHA'yı GOTO ile başka bir İHA'nın bulunduğu yere gönderiyor.
 
-Bu özellik havadaki her İHA çifti için önümüzdeki 30 sn'yi tahmin eder. İki İHA'nın tehlikeli biçimde yaklaşacağı görülünce, çift başına tek bir alarm verir. İlk sürüm **yalnızca uyarır**. Otomatik kaçınma manevrası açık bir karar olarak bölüm 10'da duruyor.
+Bu özellik havadaki her İHA çifti için önümüzdeki 30 sn'yi tahmin eder. İki İHA'nın tehlikeli biçimde yaklaşacağı görülünce, çift başına tek bir alarm verir. Sistem **yalnızca uyarır**; otomatik kaçınma manevrası yoktur (karar 1).
 
-## 2. Mevcut durum
+## 2. Dayandığı yapı
+
+Bölüm 2.3, özellikten önceki eksikleri ve nasıl kapatıldıklarını anlatır.
 
 ### 2.1 Alarm motoru (`alarm/service/AlarmEngine`)
 
@@ -34,11 +35,11 @@ Bu özellik havadaki her İHA çifti için önümüzdeki 30 sn'yi tahmin eder. �
 
 ### 2.3 Aynı mantık çiftlere nasıl uygulanır, ne eksik
 
-Sabit hızlı doğrusal tahmin aynen kullanılabilir. Fark, bir İHA'nın sabit bir çokgene değil, **kendisi de hareket eden** başka bir İHA'ya göre denetlenmesi. Bu iki doğrusal yörüngenin göreli hareketine indirgenir (bölüm 3.3). Mevcut yapıda dört eksik var:
+Sabit hızlı doğrusal tahmin aynen kullanılabilir. Fark, bir İHA'nın sabit bir çokgene değil, **kendisi de hareket eden** başka bir İHA'ya göre denetlenmesi. Bu iki doğrusal yörüngenin göreli hareketine indirgenir (bölüm 3.3). Başlangıçta dört eksik vardı; dördü de kapatıldı:
 
-1. **Kurallar tek İHA'lık.** `AlarmRule.evaluate(DroneLiveState)` çift göremez. Gerekenler: filonun tamamına bakan bir kural arayüzü ve çifti tanıyan bir alarm anahtarı.
-2. **Alarm tablosunda tek `drone_id` var.** Çift başına tek alarm için ikinci İHA'nın da tutulması gerekiyor. Bunun için yeni bir migration gerekir (bölüm 4.2).
-3. **`position.heading` gövde yönü (yaw).** Kaynağı `GLOBAL_POSITION_INT.hdg`, yer izi değil. Rüzgârda sabit kanatlı yengeç açısıyla uçar: 22 m/s'de 10 m/s yan rüzgâr yaklaşık 27° sapma demek, 30 sn'de yaklaşık 300 m yanal hata. Yasak bölge tahmininde bu hata tolere ediliyor. Çarpışma için 150 m'lik eşiklerle tolere edilemez. `GLOBAL_POSITION_INT` yer hızını zaten `vx, vy, vz` olarak taşıyor ama adaptör bunları bugün göndermiyor (bölüm 3.1).
+1. **Kurallar tek İHA'lık.** `AlarmRule.evaluate(DroneLiveState)` çift göremez. Filonun tamamına bakan `FleetAlarmRule` ve çifti tanıyan `AlarmKey` eklendi.
+2. **Alarm tablosunda tek `drone_id` vardı.** Çift başına tek alarm için ikinci İHA `peer_drone_id` sütununda tutulur (V13, bölüm 4.2).
+3. **`position.heading` gövde yönü (yaw).** Kaynağı `GLOBAL_POSITION_INT.hdg`, yer izi değil. Rüzgârda sabit kanatlı yengeç açısıyla uçar: 22 m/s'de 10 m/s yan rüzgâr yaklaşık 27° sapma demek, 30 sn'de yaklaşık 300 m yanal hata. Yasak bölge tahmininde bu hata tolere ediliyor. Çarpışma için 150 m'lik eşiklerle tolere edilemez. `GLOBAL_POSITION_INT` yer hızını `vx, vy, vz` olarak taşır; adaptör bunları artık `vn/ve/vd` olarak gönderir (bölüm 3.1).
 4. **Dikey hız.** `velocity.climbRate` (`VFR_HUD.climb`) var. İrtifa için `position.altMsl` kullanılmalı, `altRel` kullanılmamalı: `altRel` her İHA'nın kendi evine göre ölçülüyor ve evler farklı yükseklikte olabilir.
 
 PostGIS gerekmez. Filo küçük: 10 İHA için 45 çift. Hesap birkaç kilometrelik ölçekte yerel düz düzlemde, bellekte yapılır.
@@ -53,8 +54,8 @@ Her İHA için, değerlendirme anında:
 |---|---|---|
 | Konum (enlem, boylam) | `position.lat/lon` | |
 | İrtifa | `position.altMsl` | Bütün İHA'larda aynı referans (MSL) |
-| Yatay yer hızı vektörü (kuzey, doğu) | **Yeni:** `velocity.vn`, `velocity.ve` (m/s; `GLOBAL_POSITION_INT.vx/vy`) | Yoksa `groundSpeed` ve `heading` ile kurulur. Bu durumda rüzgâr hatası kalır (2.3) |
-| Dikey hız | **Yeni:** `velocity.vd` (m/s, aşağı pozitif; `GLOBAL_POSITION_INT.vz`) | Yoksa `climbRate` kullanılır |
+| Yatay yer hızı vektörü (kuzey, doğu) | `velocity.vn`, `velocity.ve` (m/s; `GLOBAL_POSITION_INT.vx/vy`) | Yoksa `groundSpeed` ve `heading` ile kurulur. Bu durumda rüzgâr hatası kalır (2.3) |
+| Dikey hız | `velocity.vd` (m/s, aşağı pozitif; `GLOBAL_POSITION_INT.vz`) | Yoksa `climbRate` kullanılır |
 | Veri yaşı | `DroneLiveState.age` | En fazla 2 sn; daha eskisi zaten canlı değil |
 
 Telemetriye eklenen `vn/ve/vd` alanları isteğe bağlıdır. `terrain` ve `navigation`'da olduğu gibi şema sürümü değişmez, eski adaptörlerde alanlar `null` gelir ve geri dönüş yolu kullanılır. Bu, CLAUDE.md'deki "alan eklemek geriye uyumlu olmalı" kuralına uyar.
@@ -97,7 +98,7 @@ Bu hesap iki eşik çifti için ayrı ayrı yapılır (3.4). Alarm mesajında ve
 
 ### 3.4 Eşikler
 
-Önerilen başlangıç değerleri (22 m/s seyir, SITL ArduPlane için):
+Kullanılan değerler (22 m/s seyir, SITL ArduPlane için):
 
 | Seviye | Yatay | Dikey | Zaman | Anlamı |
 |---|---|---|---|---|
@@ -115,7 +116,7 @@ Not: Görev planlamada İHA'lar arasında 20 m irtifa farkı bırakılıyor (`ar
 
 ### 3.5 Ayarlar
 
-Yeni `@ConfigurationProperties("otonom.conflict")` record'u `ConflictProperties` ve yeni özellik paketi `conflict` (`service`, `dto`, `api`). `application.properties`'e eklenecekler:
+Ayarlar `@ConfigurationProperties("otonom.conflict")` record'u `ConflictProperties`'tedir; özellik paketi `conflict` (`service`, `dto`, `api`). `application.properties` içindeki değerler:
 
 ```properties
 # Collision warning between drones (docs/design/carpisma-uyarisi.md)
@@ -174,6 +175,30 @@ GOTO (haritadan "Noktaya git"; bölgeleri dolaşan ROUTE dahil), görev atama ve
 - **API (geriye uyumlu, hepsi isteğe bağlı):** `POST /api/drones/{id}/route/preview` cevabına `conflicts`; `POST /api/missions/{id}/validate?droneId=` ve `POST /api/missions/validate?droneId=` cevabına `conflicts`; `POST /api/missions/{id}/launch`, `/assign` ve `/reload` gövdesine `altOffsetM` (0–100); yeni `GET /api/operations/{id}/conflicts`; `POST /api/operations/{id}/start` için isteğe bağlı gövde `{"altOffsetsM": {"2": 30}}`. `CommandConflictDto`: `droneId`, `peerDroneId`, `kind` (TARGET / CIRCLE), `distanceM`, `verticalM`, `raiseM`, `raisedClear`, `message`. Komut mesajlarının biçimi değişmez (`docs/contracts/command-v1.md`).
 - **Arayüz:** uyarılar onay metninin hemen altında, her biri bir satır, `--warn-text` renginde ("Çakışma uyarısı: …"; operasyonda İHA adıyla). Eylemin birincil düğmesi yerinde kalır; "+30 M İRTİFAYLA GÖNDER" çerçeveli (ikincil) düğme olarak yanına gelir, VAZGEÇ hayalet kalır. Uyarı yoksa ne satır ne düğme görünür. Kontrol cevap vermezse onay uyarısız açık kalır; kontrol hiçbir zaman komutu bekletmez. Yerler: kartın onay kutusu (GOTO), görev düzenleyicinin ATA ve BAŞLAT onayı, listedeki BAŞLAT satırı, operasyonun BAŞLAT onayı.
 
+### 3.8 Dikey hız yalnız sürüyorsa ileriye uzatılır
+
+**Kayıt (2026-12-27, alarm 15756, IHA-2 ↔ IHA-3, saatler UTC).** IHA-2 ve IHA-3 eve dönmüş, 130 m ve 160 m'de (kademeli RTL irtifası, 30 m ara) daire çiziyordu. Süren operasyon yoktu: 3003 "Harput Gözetleme" 16:36:01'de tamamlanmıştı; alarm bu yüzden hiçbir operasyon günlüğünde yoktur. 16:39:05,7'de IHA-2'ye LAND verildi. Otopilot AUTO'ya geçip iniş dizisine dönerken bir saniyelik bir yunuslama yaptı:
+
+| Değerlendirme | IHA-2 dikey hız | Yatay ayrım | Dikey ayrım | Olan |
+|---|---|---|---|---|
+| 16:39:06,967 | −0,6 m/s | ≈ 194 m | 30,2 m | — |
+| 16:39:07,967 | **+2,25 m/s** | 182 m | 29,3 m | KRİTİK açıldı: "9 sn içinde 3 m yatay, 10 m dikey yaklaşacak" |
+| 16:39:08,967 | −1,6 m/s | ≈ 167 m | 28,7 m | koşul yok; `critical-hold` alarmı KRİTİK tutuyor |
+| 16:39:12,967 | −1,0 m/s | ≈ 135 m (en yakın) | 34,5 m | — |
+| 16:39:17,967 | −1,5 m/s | 243 m | 40 m | UYARI'ya indi |
+
+Gerçekte dikey ayrım **28,7 m'nin altına hiç inmedi** (UYARI yarı yüksekliği 20 m, KRİTİK 15 m). Tek örnekteki +2,25 m/s 30 sn boyunca uzatılınca 30 m'lik ayrım kâğıt üzerinde kapandı.
+
+**Kural (`VerticalRateEstimator`).** İleriye uzatılan dikey hız, bu ve önceki örneğin ikisi de aynı yöndeyse (ikisi de tırmanış ya da ikisi de alçalış) mutlak değeri küçük olanıdır, değilse 0'dır. İlk kez görülen ya da mesajları arasında 3 sn'den uzun boşluk olan İHA kendi değeriyle alınır. Aynı mesaj ikinci kez gelirse bir şey değişmez.
+
+**Gerçek yaklaşma neden gizlenmez:**
+- Şu anki konum ve irtifa her zaman olduğu gibi kullanılır: silindirin içindeki çift, hızlar ne olursa olsun alarmdır.
+- Yatay tahmin (3.3, 3.6) değişmez. Aynı irtifada kesişen iki iniş, 3. İHA 30 m aşağıda varsayılan aynı kayıtla sınanır ve alarm verir.
+- Süren bir alçalış ya da tırmanış ikinci örnekten itibaren kullanılır. Bedeli en çok bir örnek (1 sn) gecikmedir; KRİTİK yine tek değerlendirmede açılır.
+- Yalnız iniş moduna bakan bir istisna **yoktur**: "iniyor" diye eşik gevşetmek gerçek bir yaklaşmayı gizlerdi. Kural her uçuş evresinde aynıdır; ani tırmanış sıçraması kalkışta ve mod değişiminde de olur.
+
+**Kalan sınır:** İki örnekten uzun süren bir manevra (ör. 3 sn'lik tırmanış sonra düzleşme) yine uzatılır. Yatayda dönüş yayı bu kayıtta "3 m" diyordu (gerçekte 135 m); yanlış alarmı önleyen dikey ayrımdır, iki İHA aynı irtifada olsaydı alarm doğru olarak (silindire 150 m'den girdikleri için) çıkardı.
+
 ## 4. Alarm
 
 ### 4.1 Tür
@@ -183,7 +208,7 @@ GOTO (haritadan "Noktaya git"; bölgeleri dolaşan ROUTE dahil), görev atama ve
 ### 4.2 Çift başına tek alarm
 
 - **Çift anahtarı:** `DronePair(low, high)`, küçük id her zaman önde. (1,2) ile (2,1) aynı çifttir.
-- **Şema:** Yeni migration `V13__alarm_peer_drone.sql`. `alarm` tablosuna boş bırakılabilir `peer_drone_id integer` sütunu ve `idx_alarm_peer_cleared (peer_drone_id, cleared_at)` dizini eklenir. Çift alarmında `drone_id = low`, `peer_drone_id = high` olur. Diğer bütün alarmlarda sütun `null` kalır. V2 değiştirilmez.
+- **Şema:** `V13__alarm_peer_drone.sql`. `alarm` tablosuna boş bırakılabilir `peer_drone_id integer` sütunu ve `idx_alarm_peer_cleared (peer_drone_id, cleared_at)` dizini eklenir. Çift alarmında `drone_id = low`, `peer_drone_id = high` olur. Diğer bütün alarmlarda sütun `null` kalır. V2 değiştirilmez.
 - **Motor:** `AlarmKey(droneId, type)` yerine `AlarmKey(droneId, Integer peerDroneId, type)` kullanılır. Tek İHA'lık alarmlar `peerDroneId = null` ile bugünkü gibi çalışır.
 - **Kural arayüzü:** Yeni `FleetAlarmRule`, imzası `Map<DronePair, AlarmCondition> evaluate(List<DroneLiveState> states)`. Motor her değerlendirmede bunları tek İHA'lık kurallardan sonra çalıştırır. `CollisionRiskRule`, hesabı `conflict/service/ConflictDetector`'a bırakır. `GeofenceChecker`'da olduğu gibi, değerlendirmenin sonucu (çatışma listesi) arayüze yayınlanmak üzere saklanır (bölüm 5.1).
 - **Sorgu:** `GET /api/alarms?droneId=2`, `drone_id = 2` **veya** `peer_drone_id = 2` olan alarmları döner. İHA listesindeki en yüksek alarm seviyesi sütunu çift alarmını iki İHA'da da gösterir.
@@ -211,14 +236,14 @@ Genişletilmiş (çıkış) koşulu, çiftten biri dönerken **iki tahminden bir
 
 Çıkış eşiklerinin girişten geniş olması, sınırda uçan bir çiftin (ör. 148–152 m arası salınan) alarmının kapanıp yeniden açılmasını önler. CPA geçildikten sonra `t_cpa = 0` olur ve İHA'lar uzaklaşmaya başlar. Mesafe 187,5 m'yi aşınca 5 sn sayılır, ardından alarm kapanır.
 
-`clear-after` motorda bugün tüm türler için ortak (3 sn). Çift alarmı için türe özgü bir değer gerekiyor. Bunun yerine kural, koşulu genişletilmiş eşikler ve kendi zamanlayıcısıyla raporlamayı sürdürürse motor değişmeden kalır. Bu ikinci yol tercih edilir: motor sade kalır, histerezisin tamamı tek yerde ve test edilebilir olur.
+`clear-after` motorda tüm türler için ortaktır (3 sn). Çift alarmının türe özgü süresi motora eklenmedi; kural, koşulu genişletilmiş eşikler ve kendi zamanlayıcısıyla raporlamayı sürdürür: motor sade kalır, histerezisin tamamı tek yerde ve test edilebilir olur.
 
 ### 4.5 ISA-18.2 uyumu
 
 - **Onay ve kapanma ayrı.** Mevcut `AlarmService` davranışı aynen kullanılır. Onaylanan alarm etkin kalır ve yanıp sönmeyi bırakır. Koşul geçince alarm kapanır, onaylanıp onaylanmadığından bağımsız. KRİTİK'e çıkış onayı siler ve operatörden yeniden onay ister.
 - **Çift başına tek alarm.** Aynı olay için iki ayrı alarm (IHA-1'de ve IHA-2'de) açılmaz. Bu, ISA-18.2'nin aynı kök neden için birden fazla alarm üretmeme (alarm sel/tekrar) ilkesine uyar. Onay iki İHA'dan herhangi birinin kartından ya da alarm yığınından tek sefer verilir.
 - **Öncelik.** KRİTİK, kalkış ve batarya kritikleriyle aynı en üst öncelikte. Yığında süreye göre sıralanır, mevcut kural değişmez.
-- **Kapanmış ama onaylanmamış alarm.** ISA-18.2'deki "normale döndü, onaylanmadı" (RTN unack) durumu. Bugün arayüz kapanan alarmı yığından kaldırıyor. Çarpışma riski 10–20 sn içinde geçip gidebileceği için operatör hiç görmeden kapanabilir. Olay günlüğüne yine de yazılır (bölüm 6). Kapanan ama onaylanmamış KRİTİK çift alarmının yığında soluk, "geçti" etiketiyle onaylanana kadar kalması (mandallı alarm) önerilir; bkz. 10, soru 4.
+- **Kapanmış ama onaylanmamış alarm.** ISA-18.2'deki "normale döndü, onaylanmadı" (RTN unack) durumu. Arayüz diğer türlerde kapanan alarmı yığından kaldırır. Çarpışma riski 10–20 sn içinde geçip gidebileceği için operatör hiç görmeden kapanabilir. Olay günlüğüne yine de yazılır (bölüm 6). Bu yüzden kapanan ama onaylanmamış KRİTİK çift alarmı yığında soluk ve `GEÇTİ` etiketiyle onaylanana kadar kalır (mandallı alarm; bölüm 10, karar 4).
 
 ### 4.6 Hangi İHA'lar hesaba girer
 
@@ -283,14 +308,15 @@ DESIGN.md bölüm 6'ya "Tahmini düşme noktası" maddesinin benzeri olarak bir 
 
 ## 6. Operasyon olay günlüğü
 
-- `OperationEventRecorder` bugün alarmı `alarm.droneId`'nin süren operasyonuna yazıyor. Çift alarmında **iki İHA'nın** süren operasyonlarına yazılır. İkisi aynı operasyondaysa tek satır olur, farklı operasyonlardaysa her birine bir satır.
+- `OperationEventRecorder` tek İHA'lık alarmı `alarm.droneId`'nin süren operasyonuna yazar. Çift alarmında **iki İHA'nın** süren operasyonlarına yazılır. İkisi aynı operasyondaysa tek satır olur, farklı operasyonlardaysa her birine bir satır.
 - `drone_id`, o operasyondaki İHA'dır. İkisi de aynı operasyondaysa küçük id kullanılır. `ref_id` alarmın id'sidir.
 - **Özet (`OperationEventSummary`):**
   - Oluşma: `IHA-1 ↔ IHA-2: Çarpışma riski oluştu: 18 sn içinde 35 m yatay, 5 m dikey yaklaşacak`
+  - Doğrudan KRİTİK açılma: `IHA-1 ↔ IHA-2: Çarpışma riski oluştu (kritik): …`
   - KRİTİK'e çıkış: `IHA-1 ↔ IHA-2: Çarpışma riski kritik: …` (bugünkü gibi alarm başına bir kez)
   - Onay ve kapanma: bugünkü kalıpla. Kapanma satırına çiftin ulaştığı en küçük mesafe eklenir: `… kapandı (en yakın 41 m / 4 m)`. Bu değer, kuralın alarm boyunca tuttuğu en küçük anlık mesafedir ve sonradan inceleme için en değerli bilgi.
 - **Önem:** Olay günlüğünün önemi (INFO/WARN/ERROR) komutlar için tanımlı (V12). Alarm satırları bugünkü gibi INFO yazılır. Kritik bir alarmın günlükte öne çıkması gerekip gerekmediği ayrı bir konudur, bu özellikte değiştirilmez.
-- `docs/contracts/operation-events-v1.md`'ye özet kalıbı eklenir. Yeni bir olay türü gelmez (ALARM kullanılır), bu yüzden değişiklik geriye uyumludur.
+- `docs/contracts/operation-events-v1.md`'ye özet kalıbı eklendi. Yeni bir olay türü gelmedi (ALARM kullanılır), bu yüzden değişiklik geriye uyumludur.
 
 ## 7. Sözleşme ve şema etkileri
 
@@ -327,6 +353,8 @@ DESIGN.md bölüm 6'ya "Tahmini düşme noktası" maddesinin benzeri olarak bir 
 - KRİTİK → UYARI düşüşü `critical-hold` (10 sn) bekler; süre içinde dönen KRİTİK aynı alarmdır. Kapanma `clear-after` bekler.
 - En küçük mesafe alarm boyunca doğru tutulur.
 
+`VerticalRateEstimatorTest` (3.8): tek örneklik yunuslama 0 sayılır; süren alçalışın küçük değeri alınır; aynı mesaj, boşluk ve unutulan İHA; süren bir alçalışla diğerinin üstüne inen İHA yine risktir.
+
 `ConflictPropertiesTest`: hatalı eşik sıralaması ve dönüş/komut öncesi kontrol ayarları açılışta reddedilir.
 
 `TurnRateEstimatorTest` (3.6): sürekli dönüş ikinci örnekten sonra kullanılır; sola dönüş negatif; 3 °/s doğrusal kalır; tek sıçrama yumuşatmayla elenir; yön değişince sayım baştan; kuzeyden geçişte sarma; yavaşlama, 3 sn'lik boşluk ve unutulan İHA sıfırlar; aynı mesaj bir şey değiştirmez.
@@ -335,7 +363,7 @@ DESIGN.md bölüm 6'ya "Tahmini düşme noktası" maddesinin benzeri olarak bir 
 
 `CommandConflictCheckerTest` (3.7): daire 40 m (CIRCLE), hedef 100 m (TARGET), bant dışı ve uzak daireler, +30 m'nin 15 m yukarıdaki İHA'yı kurtarmaması, AUTO'da açık görevin son noktası, döngü ve TERRAIN atlanır, RTL'de home + RTL irtifası, LOITER'de bulunduğu yer, yerdeki/LOST/başka moddaki İHA'lar, bilinmeyen home irtifası, birlikte gönderilen hedefler, kapalı ayar, iyelik eki.
 
-`CollisionReplayTest`: 2026-12-26 kaydının yeniden oynatılması (bölüm 11.3), "tek geçiş tek alarm" doğrulaması dahil.
+`CollisionReplayTest`: 2026-12-26 kaydının yeniden oynatılması (bölüm 11.3), "tek geçiş tek alarm" doğrulaması dahil; 2026-12-27 iniş kaydı (`sitl-2026-12-27-1939.csv`, 3.8): alarm çıkmaz, IHA-3 30 m aşağıda varsayılan aynı kayıtta çıkar.
 
 ### 8.2 Bileşen testleri
 
@@ -348,9 +376,9 @@ DESIGN.md bölüm 6'ya "Tahmini düşme noktası" maddesinin benzeri olarak bir 
 - Arayüz mantığı: yeni `conflict-logic.js` ve `ConflictLogicJsTest` (mevcut `ImpactLogicJsTest` düzeninde). Kapsam: başlık metni, saniye biçimi, "geçiyor", çizimin yalnız etkin alarmda yapılması, bayat gösterim.
 - Ekran: Edge ve Playwright ile başsız ekran görüntüsü. Koyu ve açık temada kart ve harita çizimi, 1366×768.
 
-### 8.3 SITL senaryosu
+### 8.3 SITL senaryosu (plan, script henüz yazılmadı)
 
-Yeni script `sim/missions/carpisma_demo.py`. `arti_ciz.py` gibi pymavlink'le SERIAL2'den bağlanır, ama hareket komutlarını **core üzerinden** (REST, GOTO) verir; böylece zincirin tamamı denenir. `ihalari-baslat.bat` `FLEET_SIZE=2` ile başlatılır.
+Planlanan script `sim/missions/carpisma_demo.py`. `arti_ciz.py` gibi pymavlink'le SERIAL2'den bağlanır, ama hareket komutlarını **core üzerinden** (REST, GOTO) verir; böylece zincirin tamamı denenir. `ihalari-baslat.bat` `FLEET_SIZE=2` ile başlatılır.
 
 1. **Hazırlık:** İki İHA 100 m'ye kalkar. IHA-1 spawn noktasının 1 km batısındaki A noktasında, IHA-2 1 km doğusundaki B noktasında bekleme dairesine girer. Aynı irtifa: 100 m MSL farkı 0.
 2. **Kafa kafaya:** IHA-1 B'nin 1 km ötesine, IHA-2 A'nın 1 km ötesine gönderilir, aynı irtifada. Beklenen akış:
@@ -368,6 +396,17 @@ Yeni script `sim/missions/carpisma_demo.py`. `arti_ciz.py` gibi pymavlink'le SER
 4. **Toplu RTL:** İki İHA'ya aynı anda Eve dön verilir. Evler 30 m aralıklı. Karar 2'den önce irtifalar aynıydı ve beklenen KRİTİK'ti. Kademeli RTL irtifasıyla (100 m / 130 m) dikey ayrım 30 m olduğundan alarm beklenmez; bu, kararın SITL'deki doğrulamasıdır.
 5. **Kabul ölçütü:** Script, telemetri tablosundan iki İHA'nın gerçek en küçük yatay ve dikey mesafesini ve zamanını hesaplar, ilk UYARI ve KRİTİK alarmların açıldığı anlarla karşılaştırır. İlk UYARI gerçek CPA'dan en az 25 sn, ilk KRİTİK en az 12 sn önce açılmalı. Tahmin edilen ile gerçekleşen CPA mesafesi arasındaki fark raporlanır. Rüzgârsız SITL'de bu fark 10 m altında olmalı. `SIM_WIND_SPD=10` ile bir tur daha koşulur ve `vn/ve` kullanımıyla `heading` geri dönüşü karşılaştırılır.
 
+### 8.4 Canlı uçuş gözlemi (2026-12-27)
+
+Üç İHA'lı "Harput Gözetleme" operasyonunda (100, 140 ve 180 m'de ayrı rotalar) görülenler:
+
+- **Eş zamanlı kalkış:** evler 30 m aralıklı olduğundan üç çiftin üçünde de `COLLISION_RISK` açıldı ve KRİTİK oldu (ikisi doğrudan KRİTİK açıldı, IHA-1 ↔ IHA-3 altı saniye sonra yükseldi); en yakın geçiş 18 m yatay / 7 m dikeydi. İHA'lar ayrılınca 30–46 sn'de kapandılar. Uyarı doğrudur ama her toplu kalkışta beklenmelidir; kalkışları aralıklı yapmak açık bir iştir.
+- **Görev sırasında** çarpışma alarmı açılmadı.
+- **Toplu RTL:** operasyon tamamlanınca üç İHA 100, 130 ve 160 m'ye geçti ve evin çevresinde dönerken (yaklaşık 3 dk) çarpışma alarmı açılmadı (karar 2'nin doğrulaması).
+- **İnişe geçiş:** IHA-2'ye 130 m'de `LAND` verilince İHA kısa süre 2 m/s ile tırmandı; bu tırmanma 30 sn ileri taşınınca 160 m'deki IHA-3 ile UYARI açıldı (19:39:07), İHA alçalınca 16 sn sonra kapandı. Gerçek dikey ayrım 29 m'nin altına inmedi: kısa dikey hız sıçramasından doğan bir yanlış alarm. Dikey hız yumuşatılmıyor; bu da açık bir iştir.
+
+Ölçülmeyenler: kafa kafaya ve kesişen geçişlerde uyarının ne kadar erken geldiği, rüzgârlı koşu, bağlantı kopması sırasında yaklaşma (8.3).
+
 ## 9. Uygulama aşamaları
 
 | Aşama | İçerik | Bitti sayılması için |
@@ -376,14 +415,12 @@ Yeni script `sim/missions/carpisma_demo.py`. `arti_ciz.py` gibi pymavlink'le SER
 | 2. Hesap | `conflict` paketi, `ConflictProperties`, `ConflictGeometry`, `ConflictDetector` | 8.1 hesap testleri geçer; henüz alarm yok |
 | 3. Alarm | V13, `AlarmKey` çift desteği, `FleetAlarmRule`, `CollisionRiskRule`, histerezis, sorgu, `AlarmDto.peerDroneId`, olay günlüğü | 8.1 kural ve 8.2 core testleri geçer; mevcut alarm testlerinin hepsi değişmeden geçer |
 | 4. Arayüz | `/topic/conflicts`, `GET /api/conflicts`, alarm kartı, harita, liste ve kart satırı, DESIGN.md güncellemesi | JS testleri, Playwright görüntüleri, DESIGN.md kabul listesi |
-| 5. SITL doğrulama | `carpisma_demo.py`, senaryolar, eşik ayarı | 8.3 kabul ölçütleri, sonuçlar bu belgeye eklenir |
-| 6. Kaçınma (karara bağlı) | Bölüm 10, soru 1'deki seçime göre | Ayrı tasarım eki |
+| 5. SITL doğrulama (**kısmen**, 8.4) | `carpisma_demo.py`, senaryolar, eşik ayarı | 8.3 kabul ölçütleri, sonuçlar bu belgeye eklenir |
+| 6. Kaçınma (yapılmadı) | Bölüm 10, karar 1'deki B seçeneği | Ayrı tasarım eki |
 
-Her aşama tek başına çalışır durumda kalır. 1 ve 2 kullanıcıya bir şey göstermez ama hiçbir şeyi de bozmaz.
+Aşama 1–4 bitti.
 
-## 10. Açık sorular (senin kararın)
-
-### Kararlar (2026-12-26)
+## 10. Kararlar (2026-12-26)
 
 | Soru | Karar | Uygulamadaki karşılığı |
 |---|---|---|
@@ -395,14 +432,13 @@ Her aşama tek başına çalışır durumda kalır. 1 ve 2 kullanıcıya bir şe
 | 6. Dönüşteki İHA'lar | İlk sürümde doğrusal tahmindi. **2026-12-26 kaydından sonra: kapılı dönüş hızı tahmini** | Yumuşatılmış yön değişim hızı, ardışık 2 örnekte 5 °/s üstü, en çok 180° yay, sonra düz; kapı açılmazsa doğrusal tahmin yedektir; `otonom.conflict.turn-prediction` ile kapatılabilir (3.6, 11.3) |
 | 7. Kapsam dışı kalanlar | **Kapsam dışı** | Havadaki–yerdeki İHA ve insanlı trafik (ADS-B) yok |
 | 8. Bayat veriyle tahmin | **Hayır** | Bayat veriyle yeni alarm açılmaz; etkin alarm motorun dondurma kuralıyla tutulur (4.6) |
-
 | 9. Komut öncesi kontrol (B) | **Uyarı, engel yok; +30 m seçeneği** | Hedef ya da bekleme dairesi havadaki başka bir İHA'nınkine aynı irtifa bandında 150 m'den yakınsa onay metninde uyarı ve "+30 M İRTİFAYLA GÖNDER" (3.7) |
 | 10. +30 m görevde | **Tüm görev +30 m, tek sefer** | Görev, başlatma ve operasyon başlatmada uyarı alan İHA'nın görevindeki bütün noktalar yalnız bu gönderimde yükselir; kayıtlı görev değişmez (`altOffsetM`, `altOffsetsM`) |
 | 11. Döngülü görev | **Hedef/daire yok, atla** | Döngülü görev ne gönderilen ne de havadaki İHA olarak karşılaştırılır; yalnız bekleme dairesiyle biten hedefler (GOTO, ROUTE, açık görevin son noktası, RTL'de home, LOITER) |
 
-Bölüm 3.4 ve 3.5'teki dikey UYARI eşiği bu karar gereği 30 m değil 20 m'dir (çıkış eşiği 25 m).
+Bölüm 3.4 ve 3.5'teki dikey UYARI eşiği karar 3 gereği 30 m değil 20 m'dir (çıkış eşiği 25 m).
 
-**1. Yalnız uyarı mı, otomatik kaçınma da mı?**
+### Karar 1'in seçenekleri
 
 | Seçenek | Ne yapar | Artısı | Eksisi |
 |---|---|---|---|
@@ -411,21 +447,7 @@ Bölüm 3.4 ve 3.5'teki dikey UYARI eşiği bu karar gereği 30 m değil 20 m'di
 | C. Core'dan otomatik manevra | KRİTİK ve `t_los` ≤ N sn iken operatör bir şey yapmadıysa core B'deki komutları kendisi gönderir (`otonom.conflict.auto-avoid=false` varsayılan). Projede `BingoReturn` ve kritik batarya inişi gibi örnekleri var | En hızlı tepki | Komut gecikmesi ve 10 sn ömür; bağlantı kopukken çalışmaz; yanlış alarmda gereksiz manevra; iki İHA'ya giden komutlardan biri reddedilirse yarım manevra kalır; sertifikasyonu ve test yükü en ağır olan |
 | D. Otopilotun kendi kaçınması | Adaptör diğer İHA'ların konumlarını her otopilota `ADSB_VEHICLE` olarak besler, ArduPilot'un `AP_Avoidance` (`AVD_*`) özelliği karar verir | Karar uçakta verilir, core'un gecikmesi yok | Yine adaptörün bağlantısına bağlı; `AVD_*` davranışının ArduPlane SITL'de doğrulanması gerekir (bu belge için denenmedi); core ve otopilot aynı anda farklı karar verebilir |
 
-**Önerim:** Önce A ile başla (aşama 1–5). SITL'de ölçülen tepki sürelerine bakarak B'yi aşama 6 olarak ekle. C'yi yalnız B SITL'de güvenilir çıkarsa ve bayrak arkasında düşün. D, bitirme projesi kapsamında ayrı bir araştırma konusu olarak değerli ama ilk sürüm için önerilmez.
-
-**2. Toplu RTL çakışması.** Operasyon iptal ya da tamamlanınca bütün İHA'lar aynı irtifada evlerine dönüyor ve evler 30 m aralıklı. Bu özellik bunu doğru biçimde KRİTİK olarak gösterecek, ama kök nedeni çözmez. RTL irtifaları İHA başına kademelendirilsin mi (ör. `ALT_HOLD_RTL` + 30 m × sıra)? Bu, bu özellikten bağımsız ama daha önce yapılması gereken bir iş olabilir.
-
-**3. Dikey UYARI eşiği.** 30 m mi (20 m planlı ayrımı olan kesişen İHA'lara UYARI verir), yoksa 20 m mi (planlı ayrımı "güvenli" sayar)?
-
-**4. Kapanmış ama onaylanmamış KRİTİK** (ISA-18.2 RTN unack). Yığında soluk ve "geçti" etiketiyle onaylanana kadar kalsın mı (önerim), yoksa diğer alarmlar gibi kapanınca gitsin mi? Kalırsa bu yalnız çift alarmına mı, bütün KRİTİK alarmlara mı uygulanmalı?
-
-**5. Başlıktaki saniye.** CPA'ya kalan süre mi (`t_cpa`, haritadaki ◇ ile tutarlı; önerim), yoksa koruma silindirine girişe kalan süre mi (`t_los`, birkaç saniye daha erken)?
-
-**6. Dönüşteki İHA'lar.** İlk sürümde doğrusal tahmin yeterli mi? Bekleme dairesindeki ya da yol noktası dönüşündeki İHA'lar için sabit dönüş hızı modeli (yön değişim hızından) ya da bir sonraki yol noktasına göre tahmin istenir mi? Bu, yanlış alarm oranını SITL'de ölçtükten sonra karar verilecek bir konu olabilir.
-
-**7. Kapsam dışında kalanlar.** Havadaki İHA ile yerdeki İHA (iniş yaklaşması) ve İHA ile insanlı trafik (gerçek ADS-B) bu sürümde yok. İleride istenir mi?
-
-**8. Bayat veriyle tahmin.** STALE (3–10 sn) bir İHA'nın konumu son hızıyla ileri taşınarak (dead reckoning) **yeni** alarm açılabilsin mi? Şu anki proje kuralı (bayat veri kural motoruna girmez) bunu yasaklıyor. Değiştirmek bilinçli bir istisna olur.
+Seçilen A'dır. B, SITL'de ölçülecek tepki sürelerine göre aşama 6 olarak eklenebilir. C ancak B güvenilir çıkarsa ve ayar arkasında düşünülür. D ayrı bir araştırma konusudur.
 
 ## 11. 2026-12-26 SITL kaydının analizi (22:47–22:51)
 
@@ -467,4 +489,4 @@ Sonuç: 5903'ün uyarısı belirgin biçimde erken gelir, 5904'ün ayrı yanlı�
 
 Kalan nokta: aynı alarmın içinde seviye 19:47:54.8'de UYARI'ya inip 5 sn sonra yeniden KRİTİK'e çıkıyor. Bu, ilk tahmindeki 10 sn'lik KRİTİK'ten sonraki 5 sn'lik boşluk; `critical-hold` 15 sn yapılırsa kalkar.
 
-Toplu RTL'deki 5905 kök nedenle (aynı 100 m) ilgilidir; kademeli RTL irtifası artık 4.8'de de uygulandığı için SITL'de 100/130/160 m ile yeniden denenmeli (8.3, adım 4).
+Toplu RTL'deki 5905 kök nedenle (aynı 100 m) ilgilidir; kademeli RTL irtifası artık 4.8'de de uygulanıyor ve 2026-12-27'de üç İHA'yla denendi: 100/130/160 m'deki toplu RTL'de çarpışma alarmı açılmadı (8.4; sonraki iniş komutunda yanlış bir alarm açıldı, 3.8).

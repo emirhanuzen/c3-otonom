@@ -43,8 +43,11 @@ class OperationEventKindsTest {
 		for (AlarmType type : new AlarmType[] { AlarmType.COLLISION_RISK, AlarmType.LOW_ALTITUDE }) {
 			AlarmDto pair = alarm(4, type, AlarmSeverity.CRITICAL, "18 sn: 35 m / 5 m");
 
-			// A pair's "raised" text does not say the severity.
 			assertThat(OperationEventKinds.alarm(OperationEventSummary.raised(pair)))
+					.contains(new AlarmEvent(AlarmEventKind.RAISED, AlarmSeverity.CRITICAL));
+			// The text of a pair's WARNING, and of every pair's alarm logged before "(kritik)", does not say it.
+			assertThat(OperationEventKinds.alarm(OperationEventSummary.raised(
+					alarm(4, type, AlarmSeverity.WARNING, "18 sn: 35 m / 5 m"))))
 					.contains(new AlarmEvent(AlarmEventKind.RAISED, null));
 			assertThat(OperationEventKinds.alarm(OperationEventSummary.escalated(pair)))
 					.contains(new AlarmEvent(AlarmEventKind.ESCALATED, AlarmSeverity.CRITICAL));

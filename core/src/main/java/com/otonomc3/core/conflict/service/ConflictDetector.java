@@ -38,7 +38,8 @@ import org.springframework.stereotype.Component;
  * different moments are compared at the same moment. The horizontal velocity is the NED ground velocity
  * (velocity.vn / ve) when known, else ground speed along the heading (which misses the wind's crab angle);
  * below {@link #MIN_PREDICTION_SPEED} it counts as 0. The vertical one is -velocity.vd, else climbRate, else 0.
- * When either drone of a pair has no horizontal velocity at all, only the distance now is checked.
+ * When either drone of a pair has no horizontal velocity at all, only the distance now is checked. Only a vertical
+ * speed held over two samples is carried on ({@link VerticalRateEstimator}, section 3.8).
  *
  * <p>Turns (section 3.6, otonom.conflict.turn-prediction): every evaluation feeds each predicted drone's course to a
  * {@link TurnRateEstimator}. A drone whose gated turn rate is not 0 is predicted along an arc for at most
@@ -58,6 +59,7 @@ public class ConflictDetector {
 	/** Drones logged as airborne without altMsl, until they have one again. */
 	private final Set<Integer> unknownAltitude = ConcurrentHashMap.newKeySet();
 	private final TurnRateEstimator turns;
+	private final VerticalRateEstimator climbs = new VerticalRateEstimator();
 
 	public ConflictDetector(ConflictProperties properties) {
 		this.properties = properties;
@@ -95,9 +97,11 @@ public class ConflictDetector {
 					track = track.turning(rate, Math.toRadians(properties.turnLimitDeg()));
 				}
 			}
+			track = track.climbing(climbs.update(state.droneId(), state.message().timestamp(), track.vUp()));
 			tracks.put(state.droneId(), track.after(ageS(state)));
 		}
 		turns.retain(turnSampled);
+		climbs.retain(tracks.keySet());
 		return tracks;
 	}
 

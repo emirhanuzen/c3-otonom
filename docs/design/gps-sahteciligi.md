@@ -1,11 +1,10 @@
 # GPS Sahteciliği (Spoofing) Tespiti — Tasarım Belgesi
 
 Durum: Uygulandı (core kuralı, adaptör alanları, arayüz rozeti, sim düğmesi). SITL'de elle deneme bekliyor (bölüm 8).
-Dal: `feat/gps-sahteciligi`
 
 ## 1. Amaç
 
-GPS sahteciliğinde alıcı, sahte uydu sinyallerine kilitlenir ve yanlış bir konum, hız ya da irtifa bildirir. Kaba bir saldırıda konum bir anda sıçrar. Dikkatli bir saldırıda ise konum, hızla tutarlı biçimde yavaşça kaydırılır. Bugünkü `GPS_DEGRADED` alarmı yalnızca **zayıf** GPS'e bakar (fix tipi, uydu sayısı). Sahte GPS ise genellikle **güçlü** görünür: 3D fix, bol uydu.
+GPS sahteciliğinde alıcı, sahte uydu sinyallerine kilitlenir ve yanlış bir konum, hız ya da irtifa bildirir. Kaba bir saldırıda konum bir anda sıçrar. Dikkatli bir saldırıda ise konum, hızla tutarlı biçimde yavaşça kaydırılır. `GPS_DEGRADED` alarmı yalnızca **zayıf** GPS'e bakar (fix tipi, uydu sayısı). Sahte GPS ise genellikle **güçlü** görünür: 3D fix, bol uydu.
 
 Bu özellik, havadaki her ONLINE İHA'da GPS'in başka kaynaklarla (hava hızı, barometre, EKF'nin kendi tutarlılık testi) çelişip çelişmediğine bakar. Çelişkileri tek bir `GPS_SPOOFING` alarmında toplar. **Otomatik eylem yok.** Ne yapılacağına operatör karar verir: konumu başka kaynakla doğrular, gerekirse modu değiştirir.
 
@@ -122,13 +121,13 @@ otonom.gps-spoofing.hdop-jump=1.0
 - **Adaptör testleri:** `GPS_RAW_INT`/`EKF_STATUS_REPORT`/`WIND` eşlemesi ve şema; `FAULT_GPS_SPOOF` hem `SIM_GPS1_GLTV_*` hem `SIM_GPS1_GLTCH_*` hem `SIM_GPS_GLITCH_*` için; `FAULT_RESET`; arıza durumu okuması.
 - **Arayüz mantığı** (GraalJS): rozet metni/seviyesi/tooltip, sim düğmesi.
 - **Başsız tarayıcı:** test sayfası ve harita sayfası sahte veriyle konsol hatasız açılır.
-- **SITL'de elle deneme:** rapordaki adımlar (bu belgeyi yazan oturumda SITL çalıştırılmadı; eşikler gerçek uçuşla doğrulanmalı).
+- **SITL'de elle deneme: yapılmadı.** Test sayfasındaki "GPS sahteciliği" düğmesi uçan bir İHA'da açılıp belirtilerin, UYARI'nın ve KRİTİK'in gelişi izlenmeli; eşikler buna göre doğrulanmalı.
 
 ## 9. Açık sorular
 
 1. **Eşikler** SITL'de doğrulanmadı. Özellikle EKF varyansının `GLTV` ile ne kadar yükseldiği ve 0,8'in yerinde olup olmadığı ilk denemede ölçülmeli.
 2. **Rüzgâr:** EKF'nin rüzgâr tahmini sahteciliği emer. Rüzgârın kalkıştaki ya da yavaş süzülmüş bir tabanını kullanmak belirti 2'yi güçlendirir; ilk sürümde yok.
 3. **Barometre:** `EK3_SRC1_POSZ` ≠ 1 olan uçakta `position.altMsl` barometrik değildir. Ham barometre için `SCALED_PRESSURE` + kalkışta yer basıncı kullanılabilir.
-4. **Kayıt:** yeni ham alanlar `telemetry` tablosuna yazılmıyor. Olay sonrası inceleme isteniyorsa yeni bir migration ile (`V14__…`) sütun eklenmeli.
+4. **Kayıt:** yeni ham alanlar `telemetry` tablosuna yazılmıyor. V14 yalnız tekrarın gerektirdiği sütunları ekledi. Olay sonrası inceleme isteniyorsa yeni bir migration ile sütun eklenmeli.
 5. **Eylem:** ileride KRİTİK'te operatöre "GPS'siz uçuşa geç" (ör. `EK3_SRC` değiştirme, LOITER/dead-reckoning) önerisi düşünülebilir. Şimdilik bilerek yok.
 6. **Birden çok GPS:** ArduPilot'ta ikinci alıcı varsa iki alıcının farkı güçlü bir belirtidir (`GPS2_RAW`). Filoda tek alıcı olduğu için ilk sürümde yok.

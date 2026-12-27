@@ -26,8 +26,9 @@ public record ReportDto(long operationId, String name, String objective, Operati
 			Integer batteryUsedPercent) {
 	}
 
-	/** The alarms in the operation's log, by type and their last severity. */
-	public record AlarmCount(AlarmType type, AlarmSeverity severity, long count) {
+	/** The alarms in the operation's log, by type and the highest severity they had. */
+	public record AlarmCount(AlarmType type, @Schema(description = "Alarmın ulaştığı en yüksek seviye") AlarmSeverity severity,
+			long count) {
 	}
 
 	public record Command(Instant at, int droneId, CommandType type,

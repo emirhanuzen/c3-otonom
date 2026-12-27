@@ -62,13 +62,23 @@ class CollisionReplayTest {
 	/** When IHA-2 passed closest to IHA-3 (35 m, the same altitude), by the 10 Hz telemetry. */
 	private static final Instant CLOSEST_PASS = Instant.parse("2026-12-26T19:48:08.500Z");
 
+	/** The landing of 2026-12-27: the alarm 15756 was raised at 16:39:07.967 UTC (3.8). */
+	private static final String LANDING = "/conflict/sitl-2026-12-27-1939.csv";
+	private static final Instant ALARM_15756 = Instant.parse("2026-12-27T16:39:07.967Z");
+
 	private static Map<Instant, List<DroneLiveState>> evaluations;
+	private static Map<Instant, List<DroneLiveState>> landing;
 
 	@BeforeAll
-	static void readRecording() throws IOException {
-		evaluations = new LinkedHashMap<>();
+	static void readRecordings() throws IOException {
+		evaluations = read(RECORDING);
+		landing = read(LANDING);
+	}
+
+	private static Map<Instant, List<DroneLiveState>> read(String recording) throws IOException {
+		Map<Instant, List<DroneLiveState>> result = new LinkedHashMap<>();
 		try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-				CollisionReplayTest.class.getResourceAsStream(RECORDING), StandardCharsets.UTF_8))) {
+				CollisionReplayTest.class.getResourceAsStream(recording), StandardCharsets.UTF_8))) {
 			long seq = 0;
 			String line;
 			while ((line = reader.readLine()) != null) {
@@ -87,10 +97,11 @@ class CollisionReplayTest {
 						new TelemetryMessageDto.Status(f[14], "t".equals(f[15]), null, null), null, null, null, null);
 				LinkStatus link = age.compareTo(Duration.ofSeconds(3)) < 0 ? LinkStatus.ONLINE
 						: age.compareTo(Duration.ofSeconds(10)) <= 0 ? LinkStatus.STALE : LinkStatus.LOST;
-				evaluations.computeIfAbsent(eval, key -> new ArrayList<>())
+				result.computeIfAbsent(eval, key -> new ArrayList<>())
 						.add(new DroneLiveState(message, received, age, link));
 			}
 		}
+		return result;
 	}
 
 	/** From the first warning of the pass to the end of the circling side by side (both went to RTL at 19:48:50). */
@@ -165,6 +176,46 @@ class CollisionReplayTest {
 		}
 	}
 
+	/**
+	 * IHA-2 began its landing 30 m below IHA-3, which circled in RTL, and pitched up for a second on the way into
+	 * it: 2.25 m/s of climb, carried on for 30 s, "closed" the 30 m. The pair never came within 28 m vertically.
+	 */
+	@Test
+	void aPitchUpOnTheWayIntoTheLandingRaisesNoAlarm() {
+		assertThat(replay(ConflictProperties.defaults(), landing)).isEmpty();
+	}
+
+	/** The same flight with IHA-3 30 m lower, at IHA-2's height: now the horizontal approach is a real one. */
+	@Test
+	void theSameLandingAtTheSameHeightStillRaisesTheAlarm() {
+		List<Event> events = replay(ConflictProperties.defaults(), lowered(landing, 3, 30));
+
+		assertThat(events).first().satisfies(event -> {
+			assertThat(event.kind()).isEqualTo(Kind.RAISED);
+			assertThat(event.pair()).isEqualTo(PAIR);
+			assertThat(event.at()).isBeforeOrEqualTo(ALARM_15756);
+		});
+	}
+
+	/** The recording with one drone this many metres lower. */
+	private static Map<Instant, List<DroneLiveState>> lowered(Map<Instant, List<DroneLiveState>> recording,
+			int droneId, double metres) {
+		Map<Instant, List<DroneLiveState>> result = new LinkedHashMap<>();
+		recording.forEach((at, states) -> result.put(at, states.stream().map(state -> {
+			if (state.droneId() != droneId) {
+				return state;
+			}
+			TelemetryMessageDto m = state.message();
+			TelemetryMessageDto.Position p = m.position();
+			TelemetryMessageDto message = new TelemetryMessageDto(m.schemaVersion(), m.sessionId(), m.droneId(),
+					m.seq(), m.timestamp(), new TelemetryMessageDto.Position(p.lat(), p.lon(),
+							p.altMsl() - metres, p.altRel() - metres, p.heading()),
+					m.velocity(), m.battery(), m.gps(), m.status(), null, null, null, null, null);
+			return new DroneLiveState(message, state.lastSeenAt(), state.age(), state.linkStatus());
+		}).toList()));
+		return result;
+	}
+
 	/** The alarm's severity at this moment (null: none). */
 	private static AlarmSeverity severityAt(List<Event> events, Instant at) {
 		AlarmSeverity severity = null;
@@ -186,6 +237,11 @@ class CollisionReplayTest {
 
 	/** What happened to the COLLISION_RISK alarms over the recording with these settings, in order. */
 	private static List<Event> replay(ConflictProperties conflictProperties) {
+		return replay(conflictProperties, evaluations);
+	}
+
+	private static List<Event> replay(ConflictProperties conflictProperties,
+			Map<Instant, List<DroneLiveState>> evaluations) {
 		ReplayClock clock = new ReplayClock();
 		DroneLiveStateService live = mock(DroneLiveStateService.class);
 		AlarmService alarms = mock(AlarmService.class);

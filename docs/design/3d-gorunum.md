@@ -1,13 +1,12 @@
 # 3D Görünüm ve Uçuş Tekrarı — Tasarım Belgesi
 
-Durum: **Onaylandı** (2026-12-27); kararlar bölüm 10'da. Dört aşama da uygulandı.
-Önerilen dal: `feat/3d-gorunum`
+Durum: **Onaylandı** (2026-12-27); kararlar bölüm 10'da. Dört aşama da uygulandı. Kararların kısa gerekçesi: [ADR-002](../adr/0002-cesiumjs-ve-arazi-kaynagi.md), [ADR-005](../adr/0005-tekrar-orneklemesi.md).
 
 ## 1. Amaç ve kapsam
 
-İki yetenek eklenecek:
+Belge iki yeteneği anlatır:
 
-1. **3D görünüm.** Mevcut Leaflet haritası olduğu gibi kalır. Haritanın sağ üstündeki bir `2D | 3D` geçişiyle aynı veriler CesiumJS ile 3D olarak gösterilir. 3D'de gerçek arazi ve uydu görüntüsü kullanılır. Gösterilecekler:
+1. **3D görünüm.** Leaflet haritası olduğu gibi kaldı. Haritanın sağ üstündeki bir `2D | 3D` geçişiyle aynı veriler CesiumJS ile 3D olarak gösterilir. 3D'de gerçek arazi ve uydu görüntüsü kullanılır. Gösterilenler:
    - İHA'lar kendi irtifasında, sabit kanatlı uçak modeli (glTF) olarak. Model yön, yunuslama ve yatışla döner; dönüşte yatış görünür. Uzaklaşınca model ikona dönüşür (bölüm 4.7, K12). İHA'dan yere inen irtifa çizgisi de çizilir.
    - Geçilen yol ve planlı rota
    - Hacim olarak geofence'ler (taban ve tavan irtifası)
@@ -22,7 +21,9 @@ Durum: **Onaylandı** (2026-12-27); kararlar bölüm 10'da. Dört aşama da uygu
 
 Kapsam dışı olanlar bölüm 9'da.
 
-## 2. Mevcut durum
+## 2. Başlangıç durumu ve eklenenler
+
+Bu bölüm tasarım yazılırken (2026-12-27, V13 sonrası) yapılan incelemedir. Eksik bulunan alanlar sonradan V14 ve V15 ile eklendi; her alt bölüm sonucu söyler.
 
 ### 2.1 Telemetri kaydı
 
@@ -48,9 +49,9 @@ Kaydedilen alanlar:
 
 İndeksler `(drone_id, ts)` ve `GIST(position)`. Tekrar sorgusu için `(drone_id, ts)` indeksi yeterli.
 
-### 2.2 Telemetride olup veritabanına yazılmayanlar
+### 2.2 Telemetride olup o gün veritabanına yazılmayanlar
 
-Bunlar `TelemetryMessageDto` şema v2'de var ama tabloya yazılmıyor:
+Bunlar `TelemetryMessageDto` şema v2'de vardı ama tabloya yazılmıyordu. "Evet" yazanlar ve `terrainHeight` V14'ten beri yazılıyor; diğerleri hâlâ yazılmıyor:
 
 | Alan | Kaynak | Tekrar için gerekli mi? |
 |---|---|---|
@@ -61,7 +62,7 @@ Bunlar `TelemetryMessageDto` şema v2'de var ama tabloya yazılmıyor:
 | `navigation.xtrackError/wpDist` | NAV_CONTROLLER_OUTPUT | Gerekmez. |
 | `status.missionSeq` | MISSION_CURRENT | **Evet.** Rotada aktif bacak (düz), tamamlanan (soluk) ve gelecek (kesikli) bacak ayrımı için. |
 | `status.fenceBreached/Count` | FENCE_STATUS | Alarm olayı zaten var. Gerekmez. |
-| `simFaults.rtlAltitudeM` | SITL parametresi | RTL irtifası için. Gerçek sistemde yok, bkz. 2.6. |
+| `simFaults.rtlAltitudeM` | SITL parametresi | RTL irtifası için. Yalnız simülasyonda vardı; şimdi `status.rtlAltitudeM` gerçek sistemde de gelir (2.6). |
 | `gps.lat/lon/altMsl/hdop`, `ekf`, `wind` | GPS_RAW_INT, EKF, WIND | Tekrarda gerekmez. GPS sahteciliği incelemesi için ileride değerli olabilir. |
 
 ### 2.3 Olayların zaman damgaları
@@ -73,10 +74,10 @@ Bunlar `TelemetryMessageDto` şema v2'de var ama tabloya yazılmıyor:
 | `command` | `issued_at`, `completed_at`; ayrıca `params` (jsonb) | `ROUTE` ve `MISSION_UPLOAD` komutlarının `params.waypoints` alanı yüklenen rotanın o anki **kopyası**. Planlı rota buradan kurulur (2.6). |
 | `operation` | `started_at`, `ended_at`, `created_at`, `updated_at` | Tekrarın zaman aralığı. Duraklatma ve devam anları `operation_event` içinde. |
 | `operation_drone` | `joined_at` | Çıkarılan İHA'nın satırı silinir. Üyelik aralıkları `DRONE_JOINED/LEFT` olaylarından çıkarılır. |
-| `geofence` | `created_at`, `valid_from`, `valid_until` | Silme **kalıcı** (`deleteGeofence`). Sonradan silinmiş bir bölge tekrarda görünmez (risk R6). İrtifa sütunu **yok**. |
+| `geofence` | `created_at`, `valid_from`, `valid_until` | V15'ten beri `floor_m`, `ceiling_m`, `altitude_ref` ve `deleted_at` de var: silme yumuşaktır, silinmiş bölge eski uçuşun tekrarında görünür (önceden silme kalıcıydı, risk R6). |
 | `mission` | `created_at`, `updated_at` | Görev düzenlenebiliyor. Geçmiş sürüm saklanmıyor, bu yüzden tekrarda rota görevden değil komuttan alınır. |
 
-### 2.4 Mevcut uçlar
+### 2.4 Tekrardan önceki uçlar
 
 WebSocket (STOMP, `map.js` sonunda abone olunuyor):
 
@@ -93,24 +94,24 @@ Tekrarla ilgili REST uçları:
 
 - `index.html` kütüphaneleri sabit sürümle CDN'den yükler: Leaflet 1.9.4 (unpkg), STOMP 7.0.0 ve milsymbol 2.2.0 (jsDelivr). Derleme adımı yok.
 - Harita OSM karoları kullanıyor (`tile.openstreetmap.org`).
-- `map.js` 2694 satır ve Leaflet'e doğrudan bağlı. Canlı durum, çizim ve kart aynı dosyada. `geofences.js` ve `missions.js` de Leaflet katmanı çiziyor.
+- `map.js` (o gün 2694 satır) Leaflet'e doğrudan bağlı. Canlı durum, çizim ve kart aynı dosyada. `geofences.js` ve `missions.js` de Leaflet katmanı çiziyor.
 - Saf mantık dosyaları (`*-logic.js`) GraalJS'te test ediliyor: `core/src/test/java/com/otonomc3/core/web/*JsTest.java` ve `src/test/resources/js/*.test.js`.
 - İzler: varsayılan 10 dk, en az 5 m aralık, İHA başına en fazla 20 000 nokta, zaman dilimlerine bölünmüş polyline.
-- Sağ üstte alarm yığını (`.alarm-stack`) var. 2D/3D geçişi buraya konulacağı için yığın biraz aşağı kayar (6.1).
+- Sağ üstte alarm yığını (`.alarm-stack`) var. 2D/3D geçişi buraya konulduğu için yığın biraz aşağıdan başlar (6.1).
 
-### 2.6 Tekrar için eksikler ve migration önerisi
+### 2.6 Eklenenler: V14, V15 ve sözleşme alanı
 
-1. **`V14__telemetry_replay_fields.sql`.** `telemetry` tablosuna boş bırakılabilir (nullable) sütunlar eklenir: `vn`, `ve`, `vd`, `roll`, `pitch`, `home_lat`, `home_lon`, `home_alt_msl`, `terrain_height`, `mission_seq`.
+1. **`V14__telemetry_replay_fields.sql`.** `telemetry` tablosuna boş bırakılabilir (nullable) sütunlar ekledi: `vn`, `ve`, `vd`, `roll`, `pitch`, `home_lat`, `home_lon`, `home_alt_msl`, `terrain_height`, `mission_seq`, `rtl_altitude_m`.
    - Varsayılanı olmayan nullable sütun eklemek PostgreSQL'de yalnız katalog değişikliği; 1,8 milyon satırı yeniden yazmaz.
    - **`roll` ve `pitch` zorunlu olarak bu migration'dadır (K12).** Model tekrarda da yatar ve yunuslar.
    - Satır başına yaklaşık +80 B (yaklaşık %20 disk) gelir. Eski satırlarda değerler `null` kalır ve tekrar onları "bilinmiyor" olarak gösterir: yön çizgisi yok, rota bacağı ayrımı yok, model düz (yatışsız) çizilir ve ipucunda "yatış bilinmiyor" yazar.
-   - `TelemetryRecord` ve eşleme kodu genişler. Mevcut migration'lara dokunulmaz.
-2. **RTL irtifası.** Core bunu yalnız simülasyonda `simFaults.rtlAltitudeM` ile biliyor. Gerçek sistemde RTL halkası çizilemez.
-   - Öneri: telemetri şemasına geriye uyumlu `status.rtlAltitudeM` alanı. Adaptör kademeli RTL kurulumunda bu değeri zaten okuyor.
-   - Aynı alan `V14`'e `rtl_altitude_m` olarak eklendi (bölüm 10, K6).
-3. **Geofence irtifası.** Yeni migration `V15__geofence_altitude.sql`: `floor_m`, `ceiling_m` (nullable) ve `altitude_ref` (`AGL`/`MSL`).
+   - Yazma `TelemetryEntity` ve `TelemetryMapper` ile yapılır. Eski migration'lara dokunulmadı.
+2. **RTL irtifası.** Core bunu önceden yalnız simülasyonda `simFaults.rtlAltitudeM` ile biliyordu.
+   - Telemetri şemasına geriye uyumlu `status.rtlAltitudeM` eklendi; adaptör, otopilottan okuduğu son değeri gönderir. Eski adaptörde `simFaults.rtlAltitudeM` kullanılır.
+   - Değer `rtl_altitude_m` sütununa yazılır (bölüm 10, K6).
+3. **Geofence irtifası.** `V15__geofence_altitude.sql`: `floor_m`, `ceiling_m` (nullable) ve `altitude_ref` (`AGL`/`MSL`).
    - `null` taban "yerden", `null` tavan "sınırsız" anlamına gelir.
-   - Aynı migration'da kalıcı silme yerine `deleted_at` (yumuşak silme) uygulanır; tekrarın silinmiş bölgeyi gösterebilmesi bunu gerektirir (K2).
+   - Aynı migration kalıcı silme yerine `deleted_at` (yumuşak silme) getirdi; tekrarın silinmiş bölgeyi gösterebilmesi bunu gerektirir (K2).
 4. **Planlı rota.** Migration gerekmez. Bir İHA'nın t anındaki rotası, t'den önceki son kabul edilmiş (`ACCEPTED`) `ROUTE`/`MISSION_UPLOAD` komutunun `params.waypoints` alanıdır. `GOTO` için tek hedef nokta kullanılır.
 5. **Alarm seviye geçişleri.** `operation_event` (`ALARM`) yeterli. Operasyona bağlı olmayan alarmlar (`alarm` tablosu) yalnız oluşma ve kapanma aralığıyla gösterilir.
 6. **Çarpışma ve düşme noktası geometrisi** kaydedilmiyor.
@@ -154,7 +155,7 @@ Sonuç: ham 10 Hz tek seferde gönderilemez. Sabit kanatlı bir uçak 22 m/s hı
   2. Oynatma için, oynatma başının etrafında 5 dakikalık 2 Hz parçalar yüklenir: önünde 2 parça, arkasında 1. Bellekte en fazla 8 parça tutulur.
   3. ×10'da bir parça 30 sn'de tükenir. Bu yüzden ön yükleme mesafesi hızla birlikte büyür.
 - **Süren operasyon.** Oynatma başı sona 30 sn'den yakınsa son parça 5 sn'de bir yenilenir. `CANLIYA DÖN` düğmesi tekrar modundan çıkar.
-- Kimlik doğrulama yok (mevcut uçlar gibi).
+- **Yetki.** Uçlar oturum ister; en düşük rol IZLEYICI'dir ([yetkilendirme.md](yetkilendirme.md)).
 
 ### 3.4 Yanıt biçimi (sütunlu)
 
@@ -217,7 +218,7 @@ Sonuç: ham 10 Hz tek seferde gönderilemez. Sabit kanatlı bir uçak 22 m/s hı
 
 | Seçenek | Arazi | Görüntü | Gerekli | Not |
 |---|---|---|---|---|
-| A. ion (önerilen varsayılan) | Cesium World Terrain (`Cesium.Terrain.fromWorldTerrain()`) | ion uydu görüntüsü (ion varsayılan katmanı) | ion token'ı, internet | En gerçekçi seçenek. Kota ion hesabına bağlı (S1). |
+| A. ion (varsayılan) | Cesium World Terrain (`Cesium.Terrain.fromWorldTerrain()`) | ion uydu görüntüsü (ion varsayılan katmanı) | ion token'ı, internet | En gerçekçi seçenek. Kota ion hesabına bağlı (S1). |
 | B. Tokensiz, çevrimiçi | `EllipsoidTerrainProvider` (düz) | OSM (`OpenStreetMapImageryProvider`) | İnternet | Arazi yok: İHA'lar "home zemini + altRel" yüksekliğinde çizilir (4.4). OSM karo kullanım politikası ağır kullanıma izin vermez ve 3D perspektif 2D'den çok karo ister (risk R4). |
 | C. Tamamen çevrimdışı | Ellipsoid | Cesium ile gelen NaturalEarthII (`TileMapServiceImageryProvider`, `Assets/Textures/NaturalEarthII`) | Hiçbir şey | Düşük çözünürlüklü, ama hiçbir dış bağımlılığı yok. Sahada yedek olarak kullanılır. |
 | D. Kendi arazimiz (sonra) | Elazığ çevresi için SRTM/Copernicus DEM'den üretilmiş quantized-mesh karoları, core'dan servis edilir (`CesiumTerrainProvider.fromUrl`) | B ya da C | Önceden üretilmiş karolar (depo dışı) | Sahada internetsiz gerçek arazi. Üretim aracı ve DEM lisansı ayrıca seçilir. |
@@ -229,9 +230,9 @@ Sonuç: ham 10 Hz tek seferde gönderilemez. Sabit kanatlı bir uçak 22 m/s hı
 
 ### 4.4 Yükseklik dayanağı (önemli)
 
-Cesium yükseklikleri **WGS84 elipsoidine** göre ölçer. Telemetrideki `alt_msl` ise **ortalama deniz seviyesine** (geoit) göredir. Aradaki fark (geoit yüksekliği) Elazığ'da yaklaşık **+30 m** mertebesindedir; kesin değer EGM96 tablosuyla doğrulanacak (S3). Düzeltilmezse İHA'lar 30 m alçakta çizilir ve kalkıştaki İHA arazinin içinde görünür.
+Cesium yükseklikleri **WGS84 elipsoidine** göre ölçer. Telemetrideki `alt_msl` ise **ortalama deniz seviyesine** (geoit) göredir. Aradaki fark (geoit yüksekliği) Elazığ'da yaklaşık **+30 m** mertebesindedir; kesin değer EGM96 tablosuyla doğrulanmadı (S3). Düzeltilmezse İHA'lar 30 m alçakta çizilir ve kalkıştaki İHA arazinin içinde görünür.
 
-Öneri: **home'a göre yükseklik.**
+Uygulanan yöntem: **home'a göre yükseklik** (K13).
 
 ```
 h_elipsoit = zemin_elipsoit(home) + alt_rel
@@ -240,7 +241,7 @@ h_elipsoit = zemin_elipsoit(home) + alt_rel
 - `zemin_elipsoit(home)`, home konumunda Cesium arazisinden bir kez örneklenir (`sampleTerrainMostDetailed`) ve İHA başına saklanır. Home değişirse yeniden örneklenir.
 - Bu yöntem kalkış noktasını araziyle tam oturtur. Uzakta İHA'nın kendi arazi verisi ile Cesium arazisi arasındaki birkaç metrelik fark kabul edilir.
 - Düz arazide (B ve C) `zemin = 0` olur ve görüntü kendi içinde tutarlıdır.
-- Kontrol: `alt_msl + N(geoit) − h_elipsoit` farkı 20 m'yi aşarsa seçili İHA kartında soluk bir "irtifa dayanağı uyuşmuyor" notu çıkar.
+- Henüz yok: `alt_msl + N(geoit) − h_elipsoit` farkı 20 m'yi aşınca kartta soluk bir "irtifa dayanağı uyuşmuyor" notu. S3 doğrulandıktan sonra eklenecek.
 - Görev noktaları:
   - `altitude-frame=TERRAIN` (araziye göre) ise yükseklik = nokta altındaki arazi (örneklenir) + `alt`.
   - `RELATIVE` ise yükseklik = home zemini + `alt`.
@@ -255,7 +256,7 @@ h_elipsoit = zemin_elipsoit(home) + alt_rel
   - Yalnız World Terrain ve görüntü varlıklarına izin verilir.
   - "Allowed URLs" listesine yalnız `http://localhost:8080` (ve sahadaki adres) yazılır.
 - Token loglara, hata mesajlarına ve Swagger örneklerine yazılmaz.
-- Actuator'ın `env` ve `configprops` uçları açık değil (şu an hiçbir `management.endpoints` ayarı yok). Bu durum korunur; bunu bir test doğrular.
+- Actuator'ın `env` ve `configprops` uçları açık değildir (`management.endpoints` ayarı yok) ve `/actuator/**` ayrıca YONETICI ister. Bunu bir test doğrular.
 
 ### 4.6 Leaflet ile aynı sayfada; bellek
 
@@ -266,7 +267,7 @@ h_elipsoit = zemin_elipsoit(home) + alt_rel
   - Gizli kaldığı süre 10 dk'yı aşarsa `viewer.destroy()` çağrılır ve sonraki geçişte yeniden kurulur.
 - **Bellek tahmini (doğrulanacak):** Cesium motoru, arazi ve görüntü önbelleği tarayıcıya yaklaşık 300–600 MB ekler. Önbellek `tileCacheSize` ile sınırlanır.
   - Leaflet tarafı değişmez.
-  - Aşama 3'te Edge görev yöneticisiyle 1 saatlik ölçüm yapılır. Kabul ölçütü: 3D'de bir saat sonra bellek 1 GB'ı aşmaz.
+  - Edge görev yöneticisiyle 1 saatlik ölçüm hâlâ yapılmadı. Kabul ölçütü: 3D'de bir saat sonra bellek 1 GB'ı aşmaz.
 - Leaflet bu sürede de canlı veriyle güncellenmeye devam eder (görünmez ama günceldir). İzler ve durum ortak kaynakta tutulur; iki görünüm arasında geçmiş kaybolmaz.
 
 ### 4.7 Uçak modeli (glTF) ve yönelim (K12)
@@ -279,8 +280,8 @@ h_elipsoit = zemin_elipsoit(home) + alt_rel
 - Lisans: deponun `LICENSE.md` dosyası CesiumJS'i **Apache-2.0** ("Copyright 2011-2026 CesiumJS Contributors") ile lisanslar. Ayrı lisanslı içerikler "Third-Party Code" ve örnek uygulama verisi bölümlerinde tek tek listelenir.
   - `CesiumAir` bu listelerde **yok**, yani depo lisansı olan Apache-2.0 kapsamında. Değiştirmeye ve yeniden dağıtmaya izin verir; telif ve lisans bildirimi korunur.
 - npm paketinde (`Build/`) bu dosya bulunmuyor. Bu yüzden CDN'den yüklenmez: dosya `core/src/main/resources/static/models/ucak.glb` olarak depoya konur. Yanına `static/models/KAYNAK.md` eklenir: kaynak adresi, commit, lisans adı, "Apache-2.0, CesiumJS Contributors" bildirimi ve yapılan değişiklikler.
-- **Görünüm koşulu (DESIGN bölüm 8):** Model, gerçek bir şirketin logosunu ya da renk kimliğini taşımamalı. Aşama 3'te model dokusu incelenir. Üzerinde Cesium logosu ya da marka boyası varsa doku nötr tek renge (açık gri) çevrilir; Apache-2.0 değişikliğe izin verir ve değişiklik `KAYNAK.md`'ye yazılır (R11).
-- **Yedek seçenek:** Model uygun çıkmazsa, Khronos `glTF-Sample-Assets` deposunda lisansı modelin kendi README'sinde CC0 ya da Apache-2.0 olarak yazan bir sabit kanatlı model seçilir. Ya da Blender'da basit, dokusuz bir sabit kanatlı model yapılıp bizim tarafımızdan CC0 olarak eklenir. Hangisi seçilirse kaynağı ve lisansı aynı `KAYNAK.md`'ye yazılır.
+- **Görünüm koşulu (DESIGN bölüm 8):** Model, gerçek bir şirketin logosunu ya da renk kimliğini taşımamalı. Aşama 3'te dokuda Cesium logosu ve marka boyası bulundu; doku kaldırıldı ve gövde nötr açık gri yapıldı. Apache-2.0 değişikliğe izin verir, değişiklik `KAYNAK.md`'de yazılıdır (R11).
+- **Yedek seçenek (gerekmedi):** Model uygun çıkmasaydı, Khronos `glTF-Sample-Assets` deposunda lisansı modelin kendi README'sinde CC0 ya da Apache-2.0 olarak yazan bir sabit kanatlı model seçilir. Ya da Blender'da basit, dokusuz bir sabit kanatlı model yapılıp bizim tarafımızdan CC0 olarak eklenir. Hangisi seçilirse kaynağı ve lisansı aynı `KAYNAK.md`'ye yazılır.
 
 **Yönelim:**
 
@@ -319,7 +320,7 @@ Hedef donanım: RTX 3050 dizüstü bilgisayar, Edge, 1366×768 ve 1920×1080.
 |---|---|
 | Kare hızı | Serbest kamerada ≥ 30 fps; 1080p'de hedef 60 fps |
 | Çizim modu | `requestRenderMode: true`: yalnız veri ya da kamera değişince çizilir. Canlıda 5 Hz (`/topic/drones` 200 ms), tekrar oynarken her kare. Dizüstünde ısıyı ve pili korur. |
-| İHA | En fazla 20 (FLEET_SIZE varsayılanı 10). İHA başına: model, simge ve nokta (uzaklığa göre yalnız biri çizilir), etiket, irtifa çizgisi, hız vektörü, iz, home işareti, RTL halkası. |
+| İHA | En fazla 20 (FLEET_SIZE varsayılanı 10). İHA başına: model, simge ve nokta (uzaklığa göre yalnız biri çizilir), etiket, irtifa çizgisi, iz, home işareti, RTL halkası. |
 | Model | Tek glb (586 KB), bir kez yüklenir ve bütün İHA'lar paylaşır. Dokusuz ya da düşük dokulu; 20 örnek RTX 3050'de sorun değil. Modelin yönelimi (quaternion) yalnız yeni veri gelince hesaplanır, her karede değil. |
 | İz | Varsayılan son 5 dk (2D'de 10 dk). 1 sn ya da 5 m'de bir nokta, İHA başına en fazla 3000 nokta. Soluklaşma için 10 parçalı `PolylineCollection` kullanılır; entity başına bir parça değil. |
 | Rota | İHA başına en fazla 100 nokta (sözleşme sınırı). Tek polyline ve numaralı küçük noktalar. |
@@ -341,7 +342,7 @@ Hedef donanım: RTX 3050 dizüstü bilgisayar, Edge, 1366×768 ve 1920×1080.
 
 - **`2D | 3D` geçişi** haritanın sağ üst köşesinde, iki parçalı bir düğmedir: 32 px yükseklik, büyük harf 12 px/700, seçili parça `--bg-2` zemin ve `--accent` alt çizgi. Alarm yığını bunun altından başlar (+40 px). Kısayol `V` (K8).
 - **Zaman çubuğu** (yalnız tekrar modunda) haritanın alt kenarında, ray hariç tam genişliktedir; 56 px yüksekliğinde, `--bg-1` %92 zemin ve 1 px `--line` kenarlıkla çizilir. Seçili İHA kartı çubuğun üstüne kayar.
-  - 1366×768'de üst şerit, çubuk ve kart sonrası harita yüksekliği yaklaşık %80 kalır, %70 kuralı korunur. Bu, Edge'de ölçülerek doğrulanacak.
+  - 1366×768'de üst şerit, çubuk ve kart sonrası harita yüksekliği yaklaşık %80 kalır, %70 kuralı korunur. Ölçülen: tekrar açık, çekmece ve kart kapalıyken %77 (bölüm 8, Aşama 2).
 - **Tekrar modu belli olur:**
   - Üst şeritte süren operasyon etiketinin yanında vurgu rozeti (`--accent-strong` zemin, beyaz metin) `TEKRAR`, yanında mono saat `21:14:32 · T+00:14:32`.
   - Haritanın üstünde ince bir şerit: "Tekrar: Şafak Operasyonu — canlı veri değil". Yanında hayalet düğme `CANLIYA DÖN`.
@@ -430,17 +431,17 @@ Haritaya tıklama gerektiren eylemlerden GOTO hedefi seçme ve görev noktası e
 
 | # | Risk | Etki | Önlem |
 |---|---|---|---|
-| R1 | `map.js` 2694 satır ve Leaflet'e sıkı bağlı. Canlı/tekrar kaynak ayrımı ve 3D çizimci için yeniden düzenleme gerekiyor. | Gerileme (regresyon) | Aşama 2'de yalnız **veri kaynağı** soyutlaması yapılır; Leaflet çizim kodu taşınmaz. Mevcut Edge kontrolleri her aşamada yeniden çalıştırılır. |
+| R1 | `map.js` uzun ve Leaflet'e sıkı bağlı; canlı/tekrar ayrımı ve 3D çizimci onu değiştirdi. | Gerileme (regresyon) | Aşama 2'de yalnız **veri kaynağı** soyutlandı; Leaflet çizim kodu taşınmadı. |
 | R2 | Geoit/elipsoit farkı (yaklaşık 30 m) | İHA arazinin içinde ya da havada görünür | Home'a göre yükseklik (4.4) ve uyuşmazlık notu |
 | R3 | ion kotası ya da internet kesintisi | 3D'de arazi kaybolur | Otomatik B/C'ye düşüş, kalıcı "Arazi yok" uyarısı, ileride seçenek D |
 | R4 | OSM karo politikası (3D çok karo ister) | Erişim engeli | B yalnız yedek; varsayılan A ya da C. Kendi karo sunucusu kapsam dışı. |
 | R5 | Uzun operasyonda veri boyutu (4 sa, 10 İHA, 10 Hz = 1,44 milyon satır) | Yavaş yanıt, bellek | 2 Hz parçalar, örnek sınırı, `(drone_id, ts)` indeksi. Aşama 1'de ölçüldü: 5 dk'lık parça İHA başına 14 ms, 10 İHA için ≈ 150 ms (hedef < 300 ms; bölüm 8). |
-| R6 | Geofence kalıcı siliniyor, görev düzenlenebiliyor | Tekrar geçmişi yanlış gösterir | `deleted_at` (V15, K2); rota görevden değil komuttan |
+| R6 | Geofence kalıcı siliniyordu, görev düzenlenebiliyor | Tekrar geçmişi yanlış gösterir | Kapandı: `deleted_at` (V15, K2); rota görevden değil komuttan |
 | R7 | Telemetri saklama politikası yok (722 MB / 2 ay) | Disk dolar; tekrar eski veriye bağlı | Sonraki iş (K14, bölüm 9) |
 | R8 | Dizüstünde tümleşik GPU seçilmesi, yazılımla çizim | 3D kullanılamaz ya da yavaş | 5. bölümdeki algılama ve uyarılar |
 | R9 | Başsız Edge'de WebGL yazılımla çizilir | 3D testleri gerçek GPU'yu temsil etmez | Başsız testte bir test bayrağı (`?gl=software`) ile yazılım çizimine izin verilir; donanım-kapalı yolu da ayrıca test edilir. Performans elle ölçülür. |
 | R10 | Cesium aylık sürüm çıkarıyor, API değişebiliyor | Yükseltmede kırılma | Sürüm sabit; yükseltme ayrı bir iş, kontrol listesiyle |
-| R11 | `Cesium_Air` dokusunda marka logosu ya da boya olabilir (DESIGN bölüm 8) | Marka kimliği kullanımı | Aşama 3'te doku incelenir; gerekirse nötr tek renge çevrilir (Apache-2.0 izin verir) ya da yedek modele geçilir (4.7) |
+| R11 | `Cesium_Air` dokusunda marka logosu ve boya vardı (DESIGN bölüm 8) | Marka kimliği kullanımı | Kapandı: doku kaldırıldı, gövde nötr açık gri (4.7) |
 | R12 | Yön, yatış ya da yunuslama işareti ters (eksen düzeltmesi hatası) | Uçak ters yatar ya da ters yöne bakar; operatör yanlış okur | Düzeltme tek yerde (`scene-logic.js`) ve bilinen açılarla GraalJS testinde sabit; SITL'de bilinen bir dönüşle elle karşılaştırma |
 
 ### Açık sorular (doğrulanacak bilgiler)
@@ -451,7 +452,9 @@ Haritaya tıklama gerektiren eylemlerden GOTO hedefi seçme ve görev noktası e
 - **S4.** Sahadaki ağ: internet yoksa seçenek D'nin (kendi arazimiz) önceliği.
 - **S5.** Telemetri saklama ve özetleme politikası: K14 ile sonraki işe bırakıldı.
 
-## 8. Aşamalı uygulama planı
+## 8. Uygulama aşamaları
+
+Dört aşama da bitti. Aşağıdaki listeler planın kendisidir; uygulamada değişenler bölüm 10'daki "netleşenler" başlıklarındadır.
 
 Her aşama kendi başına çalışır, test edilir ve ayrı commit'lenebilir. Her aşamanın sonunda `./mvnw test`, ilgili `*JsTest` dosyaları ve başsız Edge kontrolü çalıştırılır, DESIGN kontrol listesi raporlanır.
 
@@ -468,9 +471,9 @@ Her aşama kendi başına çalışır, test edilir ve ayrı commit'lenebilir. He
   - `ReplayPersistenceTest` (gerçek PostGIS, İHA 9501–9504, sonunda silinir): özet (üyelik aralıkları, duraklatma, alarm işaretleri ve seviyeleri, pencere kenarına konan "tamamlandı" işareti, rotalar, home değişimi); 2 Hz'de kova başına en yeni satır; 10 sn'lik boşluğun doldurulmaması; ardışık pencerelerin aynı kovaları vermesi; İHA'nın yalnız üyelik aralığında görünmesi; HTTP üzerinden 200/400/404/409 ve Türkçe `detail`; `TelemetryListener.onBatch` doğrudan çağrılarak yeni sütunların yazılması (sağ dönüşte `roll = +25`) ve eski mesajda `null` kalması.
   - `ReplayTimelineTest`, `ReplayFormatTest` (birim), `OperationEventKindsTest` (özet üreticiyle gidiş-dönüş), `TelemetryMapperTest`'e üç yeni test.
   - Sorgu süresi gerçek tabloda ölçüldü (1,78 milyon satır, `EXPLAIN ANALYZE`, salt okunur işlem): 1 İHA'nın 1 saati 2 Hz'de 87 ms (36 003 satır okunur, 7 200 döner); 5 dakikalık parça İHA başına 14 ms. 10 İHA'lık 5 dk parça ≈ 150 ms, R5 hedefinin (< 300 ms) altında. Sentetik 1,44 milyon satır ayrıca üretilmedi: gerçek tablo daha büyük ve aynı indeksi kullanıyor.
-- **Kullanılabilirlik:** API Swagger'dan denenebilir. Arayüz değişmez. Tekrar özetinde bölgeler (`zones`) yok; Aşama 4'te V15 ile gelir.
+- **Kullanılabilirlik:** API Swagger'dan denenebilir. Arayüz bu aşamada değişmedi. Tekrar özetindeki bölgeler (`zones`) Aşama 4'te V15 ile geldi.
 
-### Aşama 2 — 2D'de tekrar
+### Aşama 2 — 2D'de tekrar — uygulandı (2026-12-27)
 
 - **Değişecek dosyalar:**
   - Yeni `js/replay-logic.js` (saf mantık): saat (oynat, duraklat, hız, sarma, sınırlar), sütunlu izde ikili arama ve ara değerleme (yön için en kısa yay), parça planı, işaret birleştirme, tekrar zamanına göre bayatlık
@@ -487,7 +490,7 @@ Her aşama kendi başına çalışır, test edilir ve ayrı commit'lenebilir. He
   - `js/map.js` iki kaynak tutar (`live`, `replayed`). Canlı kaynak tekrar sırasında da güncellenir ama gizlidir; çıkınca harita konumu, yakınlaştırma ve seçili İHA da geri gelir.
   - Tekrarda kapalı olanlar: İHA komutları, görev başlatma ve atama, operasyon durum düğmeleri ("Tekrar modunda komut verilemez — CANLIYA DÖN"), bölge çizme/değiştirme/silme. Görev düzenleme ve canlı alarmı onaylama açıktır.
   - Canlı alarm kartları tekrarda `CANLI` rozeti taşır; başlığına tıklamak tekrarı kapatıp İHA'nın canlı konumuna gider.
-  - Bölgeler Aşama 4'e (V15) kadar bugünkü hâliyle çizilir; şerit bunu söyler. Yerden yükseklik, GPS, hava hızı ve otopilot bölgeleri kaydedilmediği için kartta "—" görünür; çarpışma satırı "tekrarda tahmin yok" der.
+  - Bölgeler Aşama 4'ten (V15) beri tekrar edilen andaki hâliyle çizilir. Yerden yükseklik, GPS, hava hızı ve otopilot bölgeleri kaydedilmediği için kartta "—" görünür; çarpışma satırı "tekrarda tahmin yok" der.
   - Alarmın onayı ve kapanışı çubukta işaretlenmez (olay günlüğünde vardır). Birleşen işaret, en yüksek seviyeli olayın 5 sn öncesine gider.
   - Süren operasyonda oynatma başı son kayda gelince durmaz, yeni kayıtları bekler. Biten operasyonun sonunda durur; `OYNAT` baştan başlatır.
   - Ölçüm: 1366×768'de tekrar açık, çekmece ve kart kapalıyken harita ekranın %77'si.
@@ -505,7 +508,7 @@ Her aşama kendi başına çalışır, test edilir ve ayrı commit'lenebilir. He
   - `SceneLogicJsTest` (GraalJS); yönelim testleri 4.7'de: kuzeye burun, 30° sağ yatışta sağ kanat aşağı, tırmanmada burun yukarı, 359°→1° geçişinde ters dönmeme, açılar `null` iken düz model; uzaklık eşiklerinde doğru gösterim.
   - `UiConfigControllerTest`: token boşken `terrainSource` düz; token loglarda yok; actuator `env` kapalı.
   - Başsız Edge kontrolü: donanım-kapalı yolda 3D düğmesi pasif ve sebepli; test bayrağıyla yazılım çiziminde 3D açılır, `view3d.stats()` beklenen sayıda varlık döner, yakın kamerada model, uzak kamerada simge sayılır, modelin yatışı ve yunuslaması canlı `attitude` ile değişir, 2D↔3D geçişinde seçili İHA korunur, yıldız alanı yok, konsolda hata yok.
-  - Elle (RTX 3050): 1366×768 ve 1080p'de fps ve bir saatlik bellek ölçümü, sonuçlar belgeye eklenir.
+  - Elle (RTX 3050): 1366×768 ve 1080p'de fps ve bir saatlik bellek ölçümü (hâlâ yapılmadı).
 
 ### Aşama 4 — 3D güvenlik katmanları ve 3D'de tekrar — uygulandı (2026-12-27)
 
@@ -540,7 +543,7 @@ Her aşama kendi başına çalışır, test edilir ve ayrı commit'lenebilir. He
 | K3 | V14 telemetri sütunları | `vn, ve, vd, roll, pitch, home_lat, home_lon, home_alt_msl, terrain_height, mission_seq, rtl_altitude_m`. Disk artışı (yaklaşık %20) kabul edildi. |
 | K4 | Oynatma örneklemesi | Oynatma 2 Hz + ara değerleme. Genel bakış 1 / 0,2 Hz; 10 Hz yalnız istekle. Gzip sıkıştırması (`server.compression`) açılır (öneriyle kapatıldı; ayrıca sorulmadı). |
 | K5 | Alarm işaretine tıklama | Olaydan 5 sn önceye git ve duraklat. |
-| K6 | Gerçek sistemde RTL irtifası | Telemetri sözleşmesine geriye uyumlu `status.rtlAltitudeM` eklenir; adaptör `RTL_ALTITUDE`/`ALT_HOLD_RTL`'yi zaten okuyor. V14'teki `rtl_altitude_m` Aşama 1'den itibaren simülasyonda `simFaults.rtlAltitudeM`'den dolar. Adaptörün alanı yayınlaması, core'un okuması ve `edge-adapter/README.md` sözleşme güncellemesi Aşama 4'tedir. |
+| K6 | Gerçek sistemde RTL irtifası | Telemetri sözleşmesine geriye uyumlu `status.rtlAltitudeM` eklenir; adaptör `RTL_ALTITUDE`/`ALT_HOLD_RTL`'yi zaten okuyor. V14'teki `rtl_altitude_m` Aşama 1'den itibaren simülasyonda `simFaults.rtlAltitudeM`'den dolar. Aşama 4'ten beri adaptör alanı yayınlar, core okur; alan `edge-adapter/README.md` ve komut sözleşmesinde yazılıdır. |
 | K7 | Arazi arkasındaki İHA | Soluk ama görünür, `(arazi arkasında)` etiketiyle. |
 | K8 | Kısayollar | `V` 2D/3D, `C` kamera, tekrarda `P` oynat/duraklat, `←/→` ±10 sn (`Shift` ±60 sn), `[ ]` hız. `Space` canlı alarm onayında kalır. |
 | K9 | Tahmini düşme noktası tekrarda | İlk sürümde yok (öneriyle kapatıldı; ayrıca sorulmadı). İstenirse `HOME_UNREACHABLE` alarmına nokta yazılması ayrı bir iştir. |
@@ -555,8 +558,8 @@ Not: K4'teki sıkıştırma, K9, K10 ve K11 sorularda ayrıca sorulmadı; belged
 ### Aşama 1'de uygulanırken netleşenler
 
 - **Alarm işaretinin türü.** `operation_event` ALARM satırları türü (oluştu, kritiğe yükseldi, onaylandı, kapandı) ayrı bir alanda tutmuyor; özet metninde tutuyor. Özeti üreten `OperationEventSummary`, bu metinden türü geri çıkaran bir çözümleyici de sunar. İkisi aynı sınıfta durur ve gidiş-dönüş testiyle birbirine bağlıdır. Böylece şema ve sözleşme değişmez.
-  - Oluşma işaretinin seviyesi: tek İHA'lı alarmda özetten ("Kritik alarm" / "Uyarı") okunur. İki İHA'lı alarmda, sonradan kritiğe yükselme olayı varsa UYARI, yoksa alarmın kayıtlı seviyesi kullanılır.
-- **Tekrarın bölgeleri** (`zones`) Aşama 4'e, V15 ile birlikte taşındı. Bölgeleri tekrarda doğru göstermek `deleted_at` ve irtifa sütunları gerektiriyor (K2). Aşama 1 özeti bölge içermez.
+  - Oluşma işaretinin seviyesi: tek İHA'lı alarmda özetten ("Kritik alarm" / "Uyarı") okunur. İki İHA'lı alarmda "oluştu (kritik)" KRİTİK demektir; bunu söylemeyen satırda (uyarı olarak açılan ya da bu ek gelmeden yazılmış alarm), sonradan kritiğe yükselme olayı varsa UYARI, yoksa alarmın kayıtlı seviyesi kullanılır.
+- **Tekrarın bölgeleri** (`zones`) Aşama 4'e, V15 ile birlikte taşındı ve orada uygulandı. Bölgeleri tekrarda doğru göstermek `deleted_at` ve irtifa sütunları gerektiriyor (K2). Aşama 1 özeti bölge içermez.
 
 ### Aşama 3'te uygulanırken netleşenler
 
@@ -564,10 +567,10 @@ Not: K4'teki sıkıştırma, K9, K10 ve K11 sorularda ayrıca sorulmadı; belged
 - **Arazi ile görüntü ayrı ayrı düşer.** ion görüntüsü gelmezse arazi yine ion'dan kullanılır. ion arazisi, tek bir noktanın yüksekliği gerçekten okunabildiyse kullanılır; 10 sn'de okunamazsa düz araziye geçilir. ion'un hata metinleri token'lı adres taşıyabildiği için loglanmaz.
 - **`/api/ui/config` alınamazsa** 3D tokensız gibi açılır ve sebebi yazar.
 - **Kısayollar** `layout.js`'te değil `view3d.js`'tedir. Takip kamerası açıkken `Esc` önce takibi bırakır.
-- **Görev düzenleme** de 3D'de pasiftir. Bölge çizimi, açık görev düzenleyici ya da tekrar varken 3D düğmesi sebebiyle pasiftir; 3D'deyken tekrar başlatılırsa 2D'ye dönülür (Aşama 4'e kadar).
-- **Bölgeler ve uyarı çizgileri** Aşama 4'e kadar 3D'de çizilmez; ekranda kalıcı not bunu söyler. Hız vektörü de 3D'de yoktur.
+- **Görev düzenleme** de 3D'de pasiftir. Aşama 4'ten beri tekrar 3D'de de izlenir, hedef seçilir ve görev noktası eklenir; Aşama 3'te bunlar 3D'yi kapatıyordu.
+- **Bölgeler ve uyarı çizgileri** Aşama 4'te eklendi. Hız vektörü 3D'de hâlâ yoktur.
 - **Kalkış noktası bilinmeyen İHA** ilk görülen konumunun zeminine göre çizilir ve ekranda "yükseklik yaklaşık" notu çıkar.
-- **Ölçülmeyenler.** Gerçek ion arazisi, RTX 3050'de fps ve bir saatlik bellek ölçümü elle yapılacak.
+- **Ölçülmeyenler.** RTX 3050'de fps ve bir saatlik bellek ölçümü yapılmadı. Gerçek ion arazisi ve uydu görüntüsü 2026-12-27'de üç İHA'lı canlı uçuşta, tümleşik GPU'da (Intel UHD) görüldü; README'deki 3D kareler oradandır.
 
 ### Aşama 4'te uygulanırken netleşenler
 

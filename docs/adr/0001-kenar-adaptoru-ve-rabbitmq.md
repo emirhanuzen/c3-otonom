@@ -7,17 +7,17 @@ Kabul edildi (2026-10-22)
 ## Bağlam
 
 - İHA'lar (ArduPlane SITL) ikili (binary) MAVLink protokolüyle haberleşir.
-- Çekirdek sistem Java 21 ve Spring Boot ile yazılacak.
+- Çekirdek sistem Java 21 ve Spring Boot ile yazılır.
 - MAVLink için referans kütüphane Python'daki pymavlink'tir. `experiments/` altındaki deneylerde 10 İHA'lık bir filodan eş zamanlı telemetri başarıyla okundu.
 - Hedef yük 10 İHA x 10 Hz, yani yaklaşık 100 mesaj/saniyedir. İleride gerçek uçak verisi (ADS-B) gibi başka kaynaklar da eklenecek.
 - Bir bileşen çöktüğünde telemetri kaybolmamalı, bileşenler birbirinden bağımsız olarak yeniden başlatılabilmelidir.
 
 ## Karar
 
-- MAVLink'i okuyan, Python ile yazılmış bir **kenar adaptörü** olacak. Adaptör MAVLink mesajlarını versiyonlu bir JSON şemasına (`schemaVersion` alanı içeren) çevirip RabbitMQ'ya yayınlayacak.
-- Spring Boot çekirdeği bu mesajları Spring AMQP ile RabbitMQ'dan tüketecek. Çekirdek MAVLink'ten habersiz olacak.
-- Komutlar ters yönde aynı yoldan akacak: çekirdek → RabbitMQ → adaptör → İHA.
-- İHA kimliği MAVLink System ID'sinden alınacak ve aynı İHA'ya ait mesajların sırası korunacak.
+- MAVLink'i okuyan, Python ile yazılmış bir **kenar adaptörü** vardır. Adaptör MAVLink mesajlarını versiyonlu bir JSON şemasına (`schemaVersion` alanı içeren) çevirip RabbitMQ'ya yayınlar.
+- Spring Boot çekirdeği bu mesajları Spring AMQP ile RabbitMQ'dan tüketir. Çekirdek MAVLink'ten habersizdir. Aynı akış iki kuyruğa düşer: `core.telemetry` (kayıt) ve `core.live` (yalnız güncel veri).
+- Komutlar ters yönde aynı yoldan akar: çekirdek → RabbitMQ → adaptör → İHA.
+- İHA kimliği MAVLink System ID'sinden alınır ve aynı İHA'ya ait mesajların sırası korunur.
 
 ## Teslim garantileri
 
@@ -32,10 +32,10 @@ Kabul edildi (2026-10-22)
 - Tampon sınırlıdır (varsayılan 6000 mesaj, 10 İHA x 10 Hz ile yaklaşık 1 dakika). Taşarsa en eski mesajlar atılır; çünkü taze telemetri eskisinden değerlidir. Atılan mesajlar tüketicide ilgili İHA'nın `seq` dizisinde boşluk olarak görünür, böylece kayıp fark edilir.
 - **Bilinen sınırlama:** Tampon yalnızca bellektedir. Adaptör süreci çökerse henüz onaylanmamış mesajlar kaybolur.
 
-### Tüketici tarafı (ileride Spring Boot)
+### Tüketici tarafı (Spring Boot)
 
 - En az bir kez teslim, aynı mesajın birden fazla gelebileceği anlamına gelir (örneğin onay yolda kaybolup mesaj yeniden gönderildiğinde).
-- Tüketici **manuel ack** kullanır: mesajı ancak işleyip kaydettikten sonra onaylar. Çökme durumunda onaylanmamış mesaj kuyrukta kalır ve yeniden teslim edilir.
+- Tüketici mesajları toplu alır ve **ancak kaydettikten sonra** onaylar (Spring AMQP `AUTO` ack: dinleyici dönünce onay, hata verirse kuyruğa geri). Çökme durumunda onaylanmamış mesaj kuyrukta kalır ve yeniden teslim edilir.
 - İşleme **tekrar edilebilir** (idempotent) olur: benzersizlik `(droneId, sessionId, seq)` üçlüsü üzerinden yapılır; `seq` yeniden başlatmada sıfırlandığı için tek başına `(droneId, seq)` yetmez. Daha önce işlenmiş bir üçlü geldiğinde mesaj yok sayılır ve yalnızca onaylanır.
 
 ### Geç gelen telemetri
