@@ -335,6 +335,43 @@ globalThis.tests = {
 		assertEqual(Logic.sourceText('ION', 'ION', null).terrain, 'Arazi: gerçek (Cesium ion)', 'real');
 	},
 
+	// --- Terrain color ---
+
+	'the terrain color is natural unless muted was stored'() {
+		assertEqual(Logic.terrainColorOf('muted'), 'muted', 'muted');
+		assertEqual(Logic.terrainColorOf('natural'), 'natural', 'natural');
+		[null, undefined, '', 'MUTED', 'toString'].forEach((value) =>
+			assertEqual(Logic.terrainColorOf(value), 'natural', `stored ${value}`));
+	},
+
+	'natural keeps the colors of the picture and is at most a little darker in the dark theme'() {
+		assertEqual(Logic.imageryLook('natural', 'light'), { saturation: 1, brightness: 1, contrast: 1, alpha: 1 }, 'light');
+		const { brightness, ...rest } = Logic.imageryLook('natural', 'dark');
+		assertEqual(rest, { saturation: 1, contrast: 1, alpha: 1 }, 'dark');
+		assertEqual(brightness >= 0.8 && brightness <= 1, true, `dark brightness ${brightness}`);
+	},
+
+	'muted is the dim look from before the choice'() {
+		assertEqual(Logic.imageryLook('muted', 'dark'),
+			{ saturation: 0.2, brightness: 0.45, contrast: 0.9, alpha: 0.6 }, 'dark');
+		assertEqual(Logic.imageryLook('muted', 'light'),
+			{ saturation: 0.45, brightness: 1.05, contrast: 0.9, alpha: 0.85 }, 'light');
+	},
+
+	'lines have a contour only over the natural terrain'() {
+		assertEqual(Logic.lineContourPx('natural') > 0, true, 'natural');
+		assertEqual(Logic.lineContourPx('muted'), 0, 'muted');
+	},
+
+	'only an effective temporary zone gets a wider edge, and only over the natural terrain'() {
+		const width = (terrainColor, kind, effective = true, selected = false) =>
+			Logic.zoneLineWidth(terrainColor, { kind, effective }, selected);
+		assertEqual([width('natural', 'TEMPORARY'), width('natural', 'TEMPORARY', true, true)], [3, 4.5], 'temporary');
+		assertEqual([width('natural', 'TEMPORARY', false), width('natural', 'PERMANENT'), width('natural', 'MISSION')],
+			[2, 2, 2], 'others');
+		assertEqual([width('muted', 'TEMPORARY'), width('muted', 'TEMPORARY', true, true)], [2, 3.5], 'muted');
+	},
+
 	// --- Speed ---
 
 	'below 20 frames a second for ten seconds is too slow'() {

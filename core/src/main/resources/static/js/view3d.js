@@ -54,12 +54,7 @@ window.OtonomView3d = (() => {
 	const ENTER_PITCH = -50;
 	const FOCUS_PITCH = -35;
 	const FOCUS_RANGE_M = 1500;
-	/** Imagery under the symbols, as --tile-filter does for the 2D tiles: dim and nearly gray. alpha lets the
-	 * globe's base color (--bg-2) through, which gives the slight blue gray tone. */
-	const IMAGERY_LOOK = {
-		dark: { saturation: 0.2, brightness: 0.45, contrast: 0.9, alpha: 0.6 },
-		light: { saturation: 0.45, brightness: 1.05, contrast: 0.9, alpha: 0.85 },
-	};
+	const TERRAIN_COLOR_KEY = 'otonom.terrainColor';
 	/** DESIGN.md 6: the active leg solid, the coming ones dashed, the flown ones faded. */
 	const LEG_STYLES = {
 		active: { width: 2.5, opacity: 0.95 },
@@ -89,6 +84,28 @@ window.OtonomView3d = (() => {
 	const APPROACH_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">'
 		+ '<path d="M8 1.5 L14.5 8 L8 14.5 L1.5 8 Z"/></svg>';
 	const CAMERAS = ['free', 'follow', 'top'];
+	const DASH_PX = 14;
+	const CONTOUR_OPACITY = 0.75;
+	/**
+	 * A line with a dark contour on both sides, and a fainter one in the gaps when it is dashed (dashLength 0: solid). Cesium's own line
+	 * materials have either an outline or dashes. The contour fades with the line's color. The declaration of
+	 * v_polylineAngle has to stay as it is: Cesium looks for it in the text.
+	 */
+	const CONTOUR_MATERIAL = 'OtonomContourLine';
+	const CONTOUR_SOURCE = `
+		in float v_width;
+		in float v_polylineAngle;
+		czm_material czm_getMaterial(czm_materialInput materialInput) {
+			czm_material material = czm_getDefaultMaterial(materialInput);
+			float fromEdge = (0.5 - abs(materialInput.st.t - 0.5)) * v_width;
+			float along = cos(v_polylineAngle) * gl_FragCoord.x - sin(v_polylineAngle) * gl_FragCoord.y;
+			bool gap = dashLength > 0.0 && fract(along / (dashLength * czm_pixelRatio)) >= 0.6;
+			float inside = gap ? 0.0 : smoothstep(contourPx - 0.5, contourPx + 0.5, fromEdge);
+			vec4 shown = czm_gammaCorrect(mix(vec4(contourColor.rgb, contourColor.a * color.a * (gap ? 0.45 : 1.0)), color, inside));
+			material.emission = shown.rgb;
+			material.alpha = shown.a;
+			return material;
+		}`;
 
 	const NO_GPU = '3D kullanılamıyor: tarayıcıda donanım hızlandırma kapalı (Edge → Ayarlar → Sistem → '
 		+ 'Grafik hızlandırmayı kullan)';
@@ -183,6 +200,7 @@ window.OtonomView3d = (() => {
 		const cameraButtons = [...document.querySelectorAll('[data-camera]')];
 		const lowQualityEl = document.querySelector('.view3d-low-quality');
 		const guardsEl = document.querySelector('.view3d-guards');
+		const terrainColorButtons = [...document.querySelectorAll('[data-terrain-color]')];
 		const infoEl = document.querySelector('.view3d-info');
 
 		const { reason: gpuProblem, gpu } = probeGpu();
@@ -199,6 +217,8 @@ window.OtonomView3d = (() => {
 		let lowQuality = false;
 		/** The low quality is switched on by itself once; the operator may switch it off again. */
 		let qualityWarned = false;
+		/** "natural" or "muted" (Logic.imageryLook); kept in localStorage. */
+		let terrainColor = readTerrainColor();
 
 		// --- Opening and closing -------------------------------------------------------------------------
 
@@ -439,15 +459,27 @@ window.OtonomView3d = (() => {
 		const token = (name, alpha) => color(Ui.color(name), alpha);
 		const solid = (c) => Cesium.Material.fromType('Color', { color: c });
 		const dashed = (c) => Cesium.Material.fromType('PolylineDash', { color: c, gapColor: Cesium.Color.TRANSPARENT,
-			dashLength: 14 });
+			dashLength: DASH_PX });
+
+		/** { width, material } of a line over the terrain; over the natural picture with a contour, which widens it. */
+		function stroke(c, width, isDashed = false) {
+			const contourPx = Logic.lineContourPx(terrainColor);
+			if (contourPx === 0) {
+				return { width, material: (isDashed ? dashed : solid)(c) };
+			}
+			return { width: width + 2 * contourPx, material: new Cesium.Material({ fabric: { type: CONTOUR_MATERIAL,
+				uniforms: { color: c, contourColor: token('--ink', CONTOUR_OPACITY), contourPx, dashLength: isDashed ? DASH_PX : 0 },
+				source: CONTOUR_SOURCE } }) };
+		}
 		const at = (lat, lon, height) => Cesium.Cartesian3.fromDegrees(lon, lat, height);
 
+		/** The colors of the theme and of the terrain color; what is drawn with them is drawn anew (stroke). */
 		function applyTheme(w) {
 			w.theme = window.OtonomTheme.get();
 			w.scene.backgroundColor = token('--bg-0');
 			w.scene.globe.baseColor = token('--bg-2');
 			if (w.imagery.layer) {
-				Object.assign(w.imagery.layer, IMAGERY_LOOK[w.theme]);
+				Object.assign(w.imagery.layer, Logic.imageryLook(terrainColor, w.theme));
 			}
 			w.routes.forEach((route) => removeRoute(w, route));
 			w.routes.clear();
@@ -797,7 +829,7 @@ window.OtonomView3d = (() => {
 			updateRtl(w, d, known && ground !== null ? { home, ground, altitude: rtlAltitudeM ?? null } : null);
 		}
 
-		const line3d = (w, positions, width, material) => w.lines.add({ positions, width, material });
+		const line3d = (w, positions, look) => w.lines.add({ positions, ...look });
 
 		const closed = (points) => [...points, points[0]];
 
@@ -824,10 +856,10 @@ window.OtonomView3d = (() => {
 			const { home, ground, altitude } = rtl;
 			const top = ground + altitude;
 			const uav = color(hooks.droneColor(d.droneId), RTL_OPACITY);
-			d.rtl.push(line3d(w, [at(home.lat, home.lon, ground), at(home.lat, home.lon, top)], 1, solid(uav)));
+			d.rtl.push(line3d(w, [at(home.lat, home.lon, ground), at(home.lat, home.lon, top)], stroke(uav, 1)));
 			if (radius !== null) {
 				const ring = Logic.circlePoints(home, radius).map((p) => at(p.lat, p.lon, top));
-				d.rtl.push(line3d(w, closed(ring), 1.5, solid(uav)));
+				d.rtl.push(line3d(w, closed(ring), stroke(uav, 1.5)));
 			}
 			d.rtlTop = { position: at(home.lat, home.lon, top), text: `RTL ${Math.round(altitude)} m`, key };
 		}
@@ -877,9 +909,9 @@ window.OtonomView3d = (() => {
 				const drawn = w.conflicts.get(id);
 				const tone = conflict.severity === 'CRITICAL' ? '--crit' : '--warn';
 				const fade = conflict.stale ? 0.5 : 1;
-				const line = drawn?.line ?? line3d(w, [], 1.5, solid(Cesium.Color.WHITE.clone()));
+				const line = drawn?.line ?? line3d(w, [], stroke(Cesium.Color.WHITE.clone(), 1.5));
 				const dash = (old) => {
-					const wantedDash = old ?? (conflict.approach ? line3d(w, [], 1.5, dashed(Cesium.Color.WHITE.clone())) : null);
+					const wantedDash = old ?? (conflict.approach ? line3d(w, [], stroke(Cesium.Color.WHITE.clone(), 1.5, true)) : null);
 					if (wantedDash) {
 						wantedDash.show = conflict.approach !== null;
 						wantedDash.material.uniforms.color = token(tone, 0.85 * fade);
@@ -900,7 +932,7 @@ window.OtonomView3d = (() => {
 				return new Cesium.Cartesian3(radius * Math.sin(angle), radius * Math.cos(angle), z);
 			});
 			const c = token(tone, 0.9 * fade);
-			[-halfHeight, halfHeight].forEach((z) => edges.add({ positions: ring(z), width: 1.5, material: isDashed ? dashed(c) : solid(c) }));
+			[-halfHeight, halfHeight].forEach((z) => edges.add({ positions: ring(z), ...stroke(c, 1.5, isDashed) }));
 			const body = fill === 0 ? null : w.scene.primitives.add(new Cesium.Primitive({
 				geometryInstances: new Cesium.GeometryInstance({
 					geometry: new Cesium.CylinderGeometry({ length: 2 * halfHeight, topRadius: radius, bottomRadius: radius, slices: 64,
@@ -1005,8 +1037,8 @@ window.OtonomView3d = (() => {
 				.map((p) => at(p.lat, p.lon, drawnGround(w, p, ground) + GROUND_LIFT_M));
 			d.impact = {
 				end,
-				line: line3d(w, [d.position, end], 2, dashed(token('--crit', 0.9 * fade))),
-				ring: line3d(w, closed(ring), 1.5, dashed(token('--crit', 0.8 * fade))),
+				line: line3d(w, [d.position, end], stroke(token('--crit', 0.9 * fade), 2, true)),
+				ring: line3d(w, closed(ring), stroke(token('--crit', 0.8 * fade), 1.5, true)),
 			};
 		}
 
@@ -1070,11 +1102,9 @@ window.OtonomView3d = (() => {
 			const { properties } = feature;
 			const tone = properties.effective ? ZONE_TONES[properties.kind] ?? ZONE_TONES.TEMPORARY : '--text-3';
 			const fill = token(tone, properties.effective ? ZONE_FILL : ZONE_PASSIVE_FILL);
-			const edge = (isTop) => {
-				const c = token(tone, isTop ? 0.9 : 1);
-				return properties.effective && properties.kind === 'PERMANENT' ? solid(c) : dashed(c);
-			};
-			const width = selected ? 3.5 : 2;
+			const width = Logic.zoneLineWidth(terrainColor, properties, selected);
+			const edge = (isTop) => stroke(token(tone, isTop ? 0.9 : 1), width,
+				!(properties.effective && properties.kind === 'PERMANENT'));
 			const lines = [];
 			const geometries = [];
 			let unplaced = false;
@@ -1089,19 +1119,19 @@ window.OtonomView3d = (() => {
 				if (reached.every((span) => span === null)) {
 					// The sea level is not known, or all of it is under the ground: only the outline on the ground.
 					unplaced ||= sea === null;
-					lines.push(line3d(w, closed(points.map((p, i) => at(p.lat, p.lon, own[i] + GROUND_LIFT_M))), width, edge(false)));
+					lines.push(line3d(w, closed(points.map((p, i) => at(p.lat, p.lon, own[i] + GROUND_LIFT_M))), edge(false)));
 					return null;
 				}
 				open = spans[0].open;
 				const raised = spans.map((span, i) => span.bottom > own[i] + 1);
 				const bottom = points.map((p, i) => at(p.lat, p.lon, spans[i].bottom + (raised[i] ? 0 : GROUND_LIFT_M)));
 				const top = points.map((p, i) => at(p.lat, p.lon, spans[i].top));
-				lines.push(line3d(w, closed(bottom), width, edge(false)));
+				lines.push(line3d(w, closed(bottom), edge(false)));
 				if (!open) {
-					lines.push(line3d(w, closed(top), width, edge(true)));
+					lines.push(line3d(w, closed(top), edge(true)));
 				}
 				if (points.filter((p) => p.corner).length <= ZONE_MAX_UPRIGHTS) {
-					points.forEach((p, i) => p.corner && lines.push(line3d(w, [bottom[i], top[i]], 1, solid(token(tone, 0.5)))));
+					points.forEach((p, i) => p.corner && lines.push(line3d(w, [bottom[i], top[i]], stroke(token(tone, 0.5), 1))));
 				}
 				geometries.push(new Cesium.WallGeometry({
 					positions: closed(top), maximumHeights: closed(spans.map((span) => span.top)),
@@ -1164,8 +1194,9 @@ window.OtonomView3d = (() => {
 			if (fence) {
 				let i = 0;
 				w.fence = { key: fence.key, lines: rings.map((points) => line3d(w,
-					closed(points.map((p) => at(p.lat, p.lon, grounds[i++] + GROUND_LIFT_M))), 1.5,
-					Cesium.Material.fromType('PolylineDash', { color: token('--fence-line'), gapColor: token('--bg-0'), dashLength: 10 }))) };
+					closed(points.map((p) => at(p.lat, p.lon, grounds[i++] + GROUND_LIFT_M))), { width: 1.5,
+						material: Cesium.Material.fromType('PolylineDash', { color: token('--fence-line'), gapColor: token('--bg-0'),
+							dashLength: 10 }) })) };
 			}
 		}
 
@@ -1514,12 +1545,12 @@ window.OtonomView3d = (() => {
 				const { width, opacity, dash, tone } = LEG_STYLES[kind];
 				const positions = along.map((p, i) => at(p.lat, p.lon, height(offset + i, p.alt)));
 				offset += along.length;
-				return w.routeLines.add({ positions, width, material: (dash ? dashed : solid)(tone ? token(tone, opacity) : color(uav, opacity)) });
+				return w.routeLines.add({ positions, ...stroke(tone ? token(tone, opacity) : color(uav, opacity), width, dash) });
 			});
 			const marks = route.points.map((p, i) => {
 				const top = at(p.lat, p.lon, height(i, p.alt));
-				lines.push(w.routeLines.add({ positions: [top, at(p.lat, p.lon, grounds[i])], width: 1,
-					material: solid(color(uav, 0.35)) }));
+				lines.push(w.routeLines.add({ positions: [top, at(p.lat, p.lon, grounds[i])],
+					...stroke(color(uav, 0.35), 1) }));
 				const mark = w.billboards.add({ position: top, disableDepthTestDistance: 5000 });
 				const text = selected ? String(i + 1) : '';
 				setImage(mark, `waypoint|${text}|${uav}|${w.theme}`, () => waypointImage(text, uav));
@@ -1806,6 +1837,37 @@ window.OtonomView3d = (() => {
 			}
 		}
 
+		// --- Terrain color ----------------------------------------------------------------------------------------------
+
+		function readTerrainColor() {
+			try {
+				return Logic.terrainColorOf(localStorage.getItem(TERRAIN_COLOR_KEY));
+			} catch {
+				// Storage may be unavailable (private mode, blocked site data).
+				return Logic.terrainColorOf(null);
+			}
+		}
+
+		function setTerrainColor(value) {
+			terrainColor = Logic.terrainColorOf(value);
+			try {
+				localStorage.setItem(TERRAIN_COLOR_KEY, terrainColor);
+			} catch {
+				// See readTerrainColor().
+			}
+			renderTerrainColor();
+			if (world) {
+				applyTheme(world);
+				world.slowAt = -Infinity;
+			}
+		}
+
+		function renderTerrainColor() {
+			terrainColorButtons.forEach((button) => {
+				button.setAttribute('aria-checked', String(button.dataset.terrainColor === terrainColor));
+			});
+		}
+
 		// --- Controls ---------------------------------------------------------------------------------------------------
 
 		function renderControls() {
@@ -1864,6 +1926,10 @@ window.OtonomView3d = (() => {
 			qualityWarned = true;
 			setLowQuality(lowQualityEl.checked);
 		});
+
+		terrainColorButtons.forEach((button) => button.addEventListener('click',
+			() => setTerrainColor(button.dataset.terrainColor)));
+		renderTerrainColor();
 
 		guardsEl.addEventListener('change', () => {
 			if (world) {

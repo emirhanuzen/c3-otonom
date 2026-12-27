@@ -381,7 +381,7 @@ Hedef donanım: RTX 3050 dizüstü bilgisayar, Edge, 1366×768 ve 1920×1080.
 - **Sahne zemini.** DESIGN bölüm 8 "yıldız alanı dokusu" yasaklıyor; Cesium'un varsayılan gökyüzü kutusu ise yıldız alanıdır.
   - `skyBox: false`, `sun`/`moon` kapalı, `skyAtmosphere` kapalı ya da çok soluk.
   - Arka plan `--bg-0`. Işık ve gölge efekti yok.
-- **Görüntü katmanı.** Koyu temada `ImageryLayer` doygunluk/parlaklık ayarlarıyla soluklaştırılır (yaklaşık saturation 0,35, brightness 0,6). Bu, 2D'deki CSS filtrenin karşılığıdır: uydu görüntüsü semboloji ile yarışmamalı.
+- **Görüntü katmanı.** Koyu temada `ImageryLayer` doygunluk/parlaklık ayarlarıyla soluklaştırılır (yaklaşık saturation 0,35, brightness 0,6). Bu, 2D'deki CSS filtrenin karşılığıdır: uydu görüntüsü semboloji ile yarışmamalı. **Sonradan değişti:** bu görünüm artık Katmanlar'daki "Arazi rengi" seçiminin `SÖNÜK` seçeneğidir; varsayılan `DOĞAL` görüntüyü kendi renkleriyle gösterir (DESIGN bölüm 6).
 - **İHA:**
   - Yakında sabit kanatlı glTF modeli kullanılır; model yön, yunuslama ve yatışla döner (4.7, K12).
   - 3 km'den uzakta 2D'deki milsymbol (APP-6) simgesi billboard olarak gösterilir ("Basit ikon" seçimi de geçerli); 30 km'den uzakta İHA renginde nokta. Uzakta da 2D ile aynı simge kullanılır (ilke 7).

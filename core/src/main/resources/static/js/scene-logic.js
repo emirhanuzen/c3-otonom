@@ -34,6 +34,23 @@
 	const MIN_FPS = 20;
 	const FPS_WINDOW_MS = 10_000;
 	const FPS_MIN_FRAMES = 20;
+	/** "Arazi rengi" of the "Katmanlar" drawer; the first is the default. */
+	const TERRAIN_COLORS = ['natural', 'muted'];
+	/**
+	 * Cesium's ImageryLayer settings by terrain color and theme. natural: the picture's own colors, in the dark theme only
+	 * a little darker. muted: dim and nearly gray, as --tile-filter does for the 2D tiles; its alpha lets the globe's base
+	 * color (--bg-2) through, which gives the slight blue gray tone. Every look sets every value, so each replaces the other.
+	 */
+	const IMAGERY_LOOK = {
+		natural: {
+			dark: { saturation: 1, brightness: 0.85, contrast: 1, alpha: 1 },
+			light: { saturation: 1, brightness: 1, contrast: 1, alpha: 1 },
+		},
+		muted: {
+			dark: { saturation: 0.2, brightness: 0.45, contrast: 0.9, alpha: 0.6 },
+			light: { saturation: 0.45, brightness: 1.05, contrast: 0.9, alpha: 0.85 },
+		},
+	};
 
 	const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 	const mod360 = (deg) => ((deg % 360) + 360) % 360;
@@ -363,6 +380,22 @@
 
 	const isTooSlow = (frames) => (medianFps(frames) ?? Infinity) < MIN_FPS;
 
+	// --- Terrain color ----------------------------------------------------------------------------
+
+	/** The stored choice, or the default for anything that is not one. */
+	const terrainColorOf = (value) => (TERRAIN_COLORS.includes(value) ? value : TERRAIN_COLORS[0]);
+
+	const imageryLook = (terrainColor, theme) => IMAGERY_LOOK[terrainColor][theme];
+
+	/** The dark contour on each side of a line (px): only the natural picture has colors a line can get lost in. */
+	const lineContourPx = (terrainColor) => (terrainColor === 'natural' ? 1.5 : 0);
+
+	/** A zone's edge without its contour (px). A temporary one's yellow dashes are close to dry soil: wider on it. */
+	function zoneLineWidth(terrainColor, { kind, effective }, selected) {
+		const width = selected ? 3.5 : 2;
+		return terrainColor === 'natural' && effective && kind === 'TEMPORARY' ? width + 1 : width;
+	}
+
 	root.OtonomSceneLogic = {
 		DRAW_DELAY_MS,
 		FPS_WINDOW_MS,
@@ -397,5 +430,9 @@
 		sourceText,
 		medianFps,
 		isTooSlow,
+		terrainColorOf,
+		imageryLook,
+		lineContourPx,
+		zoneLineWidth,
 	};
 })(typeof window !== 'undefined' ? window : globalThis);

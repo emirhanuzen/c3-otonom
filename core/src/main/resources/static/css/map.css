@@ -81,7 +81,8 @@
 	--zone-temp: #d29922;
 	--zone-mission: #a371f7;
 
-	/* Text on the lime label and on a --warn or --crit fill: the dark theme's --bg-0 in both themes. */
+	/* Text on the lime label and on a --warn or --crit fill, and the contour of the 3D lines over the natural
+	   terrain: the dark theme's --bg-0 in both themes. */
 	--ink: #111418;
 	/* Text on an --accent-strong fill. */
 	--on-accent: #ffffff;
@@ -419,6 +420,11 @@ body {
 	margin: 0;
 	font-size: 13px;
 	cursor: pointer;
+}
+
+.control-row.terrain-color {
+	margin-top: 8px;
+	cursor: default;
 }
 
 .switch {

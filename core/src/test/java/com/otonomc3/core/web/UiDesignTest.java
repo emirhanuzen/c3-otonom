@@ -83,6 +83,19 @@ class UiDesignTest {
 				"{ f: 'fleet', g: 'missions', b: 'zones', o: 'operations', a: 'alarms' }");
 	}
 
+	/** DESIGN.md 6: both choices are in the drawer, and the 2D tiles keep their own filter. */
+	@Test
+	void theTerrainColorOf3dCanBeChosen() throws IOException {
+		String page = read("/static/index.html");
+		String layers = page.substring(page.indexOf("data-pane=\"layers\""));
+
+		assertThat(layers).containsSubsequence("Arazi rengi", "data-terrain-color=\"natural\"", ">DOĞAL</button>",
+				"data-terrain-color=\"muted\"", ">SÖNÜK</button>");
+		assertThat(read("/static/css/map.css")).contains(
+				"--tile-filter: invert(1) grayscale(1) brightness(0.62) contrast(0.72) sepia(0.3) hue-rotate(180deg);",
+				"--tile-filter: grayscale(0.8) contrast(0.85) brightness(1.02);");
+	}
+
 	private static double[] color(String css, String token) {
 		Matcher value = Pattern.compile("(?m)^\\s*" + token + ": #([0-9a-f]{6});").matcher(css);
 		assertThat(value.find()).as(token).isTrue();

@@ -224,7 +224,12 @@ Satır başına tek olay, üç sütun: mono zaman (`14:32:07`), İHA etiketi (mo
 - 3D'de bölgeler tabandan tavana hacimdir: bölge renginde %18 dolgu, kenarlar 2D'deki çizgiyle. Tavanı olmayan bölge 1500 m'ye kadar çizilir, üst kenarı yoktur ve etiketi `Tavan yok` der.
 - 3D'de çarpışma riskinde, yalnız alarm varken, iki İHA'nın çevresinde koruma silindiri: UYARI'da `--warn`; KRİTİK'te içte `--crit`, dıştaki kesikli; dolgu %8. Katmanlar'daki "Koruma silindirleri: her zaman" (varsayılan kapalı) alarmsızken nötr `--text-3` kenar çizer, dolgu yok.
 - 3D'de RTL: home'dan RTL irtifasına soluk çizgi ve o irtifada bekleme yarıçapında halka, İHA renginde %40, etiket `RTL 130 m`. Bilinmiyorsa halka yok, kartta `RTL bilinmiyor`.
-- Koyu temada harita karoları soluk, düşük kontrastlı ve nötr ya da hafif mavi-gri tonlu olmalı (2D'de CSS filtresi `--tile-filter`, 3D'de `IMAGERY_LOOK`); açık temada da doygunluk düşüktür; haritadaki renkler semboloji ile yarışmamalı.
+- 2D'de koyu temada harita karoları soluk, düşük kontrastlı ve nötr ya da hafif mavi-gri tonlu olmalı (CSS filtresi `--tile-filter`); açık temada da doygunluk düşüktür; haritadaki renkler semboloji ile yarışmamalı.
+- 3D'de görüntünün rengini operatör seçer: Katmanlar'da "Arazi rengi: `DOĞAL` | `SÖNÜK`" (değerler `scene-logic.js` `IMAGERY_LOOK`). Seçim tarayıcıda hatırlanır; 2D karoları etkilemez.
+  - `DOĞAL` (varsayılan): görüntü kendi renkleriyle; açık temada hiç değiştirilmez, koyu temada yalnız parlaklığı biraz düşer (0,85). Gerekçe: 3D, araziyi tanımak için açılır; orman, su, tarla ve yerleşim en çabuk gerçek renginden ayırt edilir.
+  - `SÖNÜK`: doygunluğu ve kontrastı düşük, zemin rengine karışan görüntü. Gerekçe: ISA-101'in kontrol odası yaklaşımında zemin sönük kalır, renk anormal duruma ayrılır; uzun süreli izlemede uyarı ve kritik renkleri araziyle yarışmaz.
+  - `DOĞAL`'da bölge, rota, RTL, çarpışma ve düşme çizgileri iki yandan 1,5 px koyu konturludur (`--ink`, %75, iki temada da koyu); kesikli çizginin boşluklarında kontur daha soluktur, çizginin rengi baskın kalır. Etkin geçici bölgenin kenarı ayrıca 1 px kalındır. Gerekçe: `--warn` sarısı kuru toprakla, İHA renkleri tarlayla karışır; kontur çizginin rengini, yani anlamını değiştirmeden ayırır. `SÖNÜK`'te kontur yoktur.
+  - Renkler ve semboller iki seçenekte de aynıdır. Etiketler kendi zeminini taşır, okunurlukları arazinin rengine bağlı olmaz.
 
 ## 7. Etkileşim ve hareket
 
