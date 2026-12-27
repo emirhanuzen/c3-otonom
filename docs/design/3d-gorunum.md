@@ -1,6 +1,6 @@
 # 3D Görünüm ve Uçuş Tekrarı — Tasarım Belgesi
 
-Durum: **Onaylandı** (2026-12-27); kararlar bölüm 10'da. Aşama 1 ve 2 uygulandı, Aşama 3–4 sırada.
+Durum: **Onaylandı** (2026-12-27); kararlar bölüm 10'da. Aşama 1, 2 ve 3 uygulandı, Aşama 4 sırada.
 Önerilen dal: `feat/3d-gorunum`
 
 ## 1. Amaç ve kapsam
@@ -288,7 +288,7 @@ h_elipsoit = zemin_elipsoit(home) + alt_rel
   - `h` telemetri `heading` (0 = kuzey, saat yönünde)
   - `p` telemetri `attitude.pitch` (burun yukarı pozitif)
   - `r` telemetri `attitude.roll` (sağ kanat aşağı pozitif)
-- Modelin kendi ekseni (glTF'te ileri yön) ile Cesium'un yerel doğu-kuzey-yukarı çerçevesi arasındaki sabit düzeltme **tek bir yerde**, `scene-logic.js`'te yapılır. Cesium örneklerinde bu düzeltme yön − 90° olarak bekleniyor; Aşama 3'te doğrulanır.
+- Modelin kendi ekseni (glTF'te ileri yön) ile Cesium'un yerel doğu-kuzey-yukarı çerçevesi arasındaki sabit düzeltme **tek bir yerde**, `scene-logic.js`'te yapılır. Cesium örneklerinde bu düzeltme yön − 90° olarak bekleniyordu; Aşama 3'te Cesium'da çizdirilerek doğrulandı (yunuslama ve yatış işaretleri telemetriyle aynı).
 - Bu düzeltme GraalJS testiyle sabitlenir. Testler:
   - Kuzeye uçan model burnunu kuzeye vermeli.
   - 30° sağa yatışta sağ kanat aşağıda olmalı.
@@ -492,7 +492,7 @@ Her aşama kendi başına çalışır, test edilir ve ayrı commit'lenebilir. He
   - Süren operasyonda oynatma başı son kayda gelince durmaz, yeni kayıtları bekler. Biten operasyonun sonunda durur; `OYNAT` baştan başlatır.
   - Ölçüm: 1366×768'de tekrar açık, çekmece ve kart kapalıyken harita ekranın %77'si.
 
-### Aşama 3 — 3D temel görünüm (canlı)
+### Aşama 3 — 3D temel görünüm (canlı) — uygulandı (2026-12-27)
 
 - **Değişecek dosyalar:**
   - Yeni `config/UiProperties`, `api/UiConfigController` (`/api/ui/config`: token ve çarpışma eşikleri)
@@ -556,3 +556,14 @@ Not: K4'teki sıkıştırma, K9, K10 ve K11 sorularda ayrıca sorulmadı; belged
 - **Alarm işaretinin türü.** `operation_event` ALARM satırları türü (oluştu, kritiğe yükseldi, onaylandı, kapandı) ayrı bir alanda tutmuyor; özet metninde tutuyor. Özeti üreten `OperationEventSummary`, bu metinden türü geri çıkaran bir çözümleyici de sunar. İkisi aynı sınıfta durur ve gidiş-dönüş testiyle birbirine bağlıdır. Böylece şema ve sözleşme değişmez.
   - Oluşma işaretinin seviyesi: tek İHA'lı alarmda özetten ("Kritik alarm" / "Uyarı") okunur. İki İHA'lı alarmda, sonradan kritiğe yükselme olayı varsa UYARI, yoksa alarmın kayıtlı seviyesi kullanılır.
 - **Tekrarın bölgeleri** (`zones`) Aşama 4'e, V15 ile birlikte taşındı. Bölgeleri tekrarda doğru göstermek `deleted_at` ve irtifa sütunları gerektiriyor (K2). Aşama 1 özeti bölge içermez.
+
+### Aşama 3'te uygulanırken netleşenler
+
+- **Model dokusu.** Gövde dokusunda kuyrukta ve burunda Cesium logosu ile marka boyası vardı. Doku kaldırıldı, gövde nötr açık gri oldu (`static/models/KAYNAK.md`). R11 kapandı.
+- **Arazi ile görüntü ayrı ayrı düşer.** ion görüntüsü gelmezse arazi yine ion'dan kullanılır. ion arazisi, tek bir noktanın yüksekliği gerçekten okunabildiyse kullanılır; 10 sn'de okunamazsa düz araziye geçilir. ion'un hata metinleri token'lı adres taşıyabildiği için loglanmaz.
+- **`/api/ui/config` alınamazsa** 3D tokensız gibi açılır ve sebebi yazar.
+- **Kısayollar** `layout.js`'te değil `view3d.js`'tedir. Takip kamerası açıkken `Esc` önce takibi bırakır.
+- **Görev düzenleme** de 3D'de pasiftir. Bölge çizimi, açık görev düzenleyici ya da tekrar varken 3D düğmesi sebebiyle pasiftir; 3D'deyken tekrar başlatılırsa 2D'ye dönülür (Aşama 4'e kadar).
+- **Bölgeler ve uyarı çizgileri** Aşama 4'e kadar 3D'de çizilmez; ekranda kalıcı not bunu söyler. Hız vektörü de 3D'de yoktur.
+- **Kalkış noktası bilinmeyen İHA** ilk görülen konumunun zeminine göre çizilir ve ekranda "yükseklik yaklaşık" notu çıkar.
+- **Ölçülmeyenler.** Gerçek ion arazisi, RTX 3050'de fps ve bir saatlik bellek ölçümü elle yapılacak.

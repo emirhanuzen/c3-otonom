@@ -189,6 +189,8 @@ window.OtonomMissions = (() => {
 	 * hooks.droneState(id): the drone's live state (DroneStateResponseDto) or null, for the progress lines.
 	 * hooks.commandBlock(): why no command can be given to any drone now (a flight replay is open), or null; after it
 	 * changed map.js calls refreshBlock().
+	 * hooks.editBlock(): why no mission can be opened in the editor now (the 3D view is open), or null; refreshBlock() too.
+	 * hooks.focusPlaces(corners): shows the box of these { lat, lon } in the 3D view; false when that is not open.
 	 * hooks.onMissions(): after the list of missions (list()) changed.
 	 * hooks.obscuredRightPx(), hooks.obscuredLeftPx(): how much of the map's right and left edges the
 	 * panels over it cover, kept free when fitting.
@@ -312,8 +314,10 @@ window.OtonomMissions = (() => {
 		const infoEl = sectionEl.querySelector('.mission-info');
 
 		const newEl = sectionEl.querySelector('.mission-new');
+		const importEl = sectionEl.querySelector('.mission-import');
+		const importTitle = importEl.title;
 		newEl.addEventListener('click', () => guardDirty(() => openEditor(null)));
-		sectionEl.querySelector('.mission-import').addEventListener('click', () => guardDirty(() => fileEl.click()));
+		importEl.addEventListener('click', () => guardDirty(() => fileEl.click()));
 		fileEl.addEventListener('change', () => importFile(fileEl.files[0]));
 		sectionEl.querySelector('.mission-close').addEventListener('click', () => guardDirty(closeEditor));
 		nameEl.addEventListener('input', () => {
@@ -398,6 +402,11 @@ window.OtonomMissions = (() => {
 		}
 
 		function renderList() {
+			const editBlock = hooks.editBlock();
+			newEl.disabled = editBlock !== null;
+			newEl.title = editBlock ?? '';
+			importEl.disabled = editBlock !== null;
+			importEl.title = editBlock ?? importTitle;
 			if (missions.length === 0) {
 				listEl.innerHTML = '<li class="empty">Kayıtlı görev yok</li>';
 				updatePrimary();
@@ -406,7 +415,7 @@ window.OtonomMissions = (() => {
 			listEl.replaceChildren(...missions.flatMap((mission) => {
 				const item = document.createElement('li');
 				item.classList.toggle('selected', editor?.id === mission.id);
-				item.title = 'Görevi çiz ve düzenle (harita yerinde kalır)';
+				item.title = editBlock ?? 'Görevi çiz ve düzenle (harita yerinde kalır)';
 				const name = document.createElement('span');
 				name.className = 'name';
 				name.textContent = mission.name;
@@ -438,7 +447,7 @@ window.OtonomMissions = (() => {
 					item.append(progressRow(a.droneId));
 				});
 				item.addEventListener('click', () => {
-					if (editor?.id !== mission.id) {
+					if (editor?.id !== mission.id && hooks.editBlock() === null) {
 						guardDirty(() => openEditor(mission));
 					}
 				});
@@ -689,6 +698,28 @@ window.OtonomMissions = (() => {
 			return `${error.message}${parts.length ? `: ${parts.join('; ')}` : ''}. Önce "Otomatik düzelt" kullanın.`;
 		}
 
+		/**
+		 * The index of the leg the drone flies (assignedLegs), or null without a known item. Leg i goes from waypoint i
+		 * to i + 1 (a loop's last leg back to the first); the drone flying to item seq is on leg seq - 2, or on the
+		 * closing leg when it flies back to the first waypoint after a lap.
+		 */
+		function activeLeg(mission, assignment, state) {
+			const n = mission.waypoints.length;
+			const seq = state?.status?.missionSeq ?? assignment.lastSeq ?? null;
+			if (seq != null && seq >= 2 && seq <= n) {
+				return seq - 2;
+			}
+			return seq != null && mission.loop && (seq > n || (seq === 1 && (state?.missionLap ?? 1) > 1)) ? n - 1 : null;
+		}
+
+		/** The mission's legs as [{ from, to, kind }], kind being 'done', 'active' or 'next' (DESIGN.md 6). */
+		function assignedLegs(mission, assignment, state) {
+			const n = mission.waypoints.length;
+			const active = activeLeg(mission, assignment, state);
+			return Array.from({ length: mission.loop ? n : n - 1 }, (_, i) => ({ from: i, to: (i + 1) % n,
+				kind: active === null || i > active ? 'next' : (i === active ? 'active' : 'done') }));
+		}
+
 		/** droneId -> the "seq|lap" its assigned mission was last drawn with, so it is redrawn only when that changes. */
 		const assignedKeys = new Map();
 
@@ -714,10 +745,8 @@ window.OtonomMissions = (() => {
 		}
 
 		/**
-		 * DESIGN.md 6: the active leg solid, the coming legs dashed, the flown legs faded. Leg i goes from
-		 * waypoint i to i + 1 (a loop's last leg back to the first); the drone flying to item seq is on leg
-		 * seq - 2, or on the closing leg when it flies back to the first waypoint after a lap. Without a
-		 * known item every leg is dashed.
+		 * DESIGN.md 6: the active leg solid, the coming legs dashed, the flown legs faded. Without a known item every
+		 * leg is dashed.
 		 */
 		function drawAssigned(assignment) {
 			const drawn = assignedKeys.get(assignment.droneId);
@@ -731,28 +760,16 @@ window.OtonomMissions = (() => {
 			}
 			const state = hooks.droneState(assignment.droneId);
 			const points = mission.waypoints.map((p) => L.latLng(p.lat, p.lon));
-			const n = points.length;
-			const legCount = mission.loop ? n : n - 1;
-			const seq = state?.status?.missionSeq ?? assignment.lastSeq ?? null;
-			let active = null;
-			if (seq != null && seq >= 2 && seq <= n) {
-				active = seq - 2;
-			} else if (seq != null && mission.loop && (seq > n || (seq === 1 && (state?.missionLap ?? 1) > 1))) {
-				active = n - 1;
-			}
+			const styles = {
+				next: { weight: 1.5, opacity: 0.8, dashArray: '6 4' },
+				active: { weight: 2.5, opacity: 0.95, dashArray: null },
+				done: { weight: 1.5, opacity: 0.3, dashArray: null },
+			};
 			const color = hooks.droneColor(assignment.droneId);
 			const layer = L.layerGroup().addTo(assignedLayer);
-			for (let i = 0; i < legCount; i++) {
-				let style;
-				if (active === null || i > active) {
-					style = { weight: 1.5, opacity: 0.8, dashArray: '6 4' };
-				} else if (i === active) {
-					style = { weight: 2.5, opacity: 0.95, dashArray: null };
-				} else {
-					style = { weight: 1.5, opacity: 0.3, dashArray: null };
-				}
-				L.polyline([points[i], points[(i + 1) % n]], { ...style, color, interactive: false }).addTo(layer);
-			}
+			assignedLegs(mission, assignment, state).forEach(({ from, to, kind }) => {
+				L.polyline([points[from], points[to]], { ...styles[kind], color, interactive: false }).addTo(layer);
+			});
 			assignedKeys.set(assignment.droneId, { key: assignedKey(assignment), layer });
 		}
 
@@ -799,6 +816,9 @@ window.OtonomMissions = (() => {
 		// --- Editor --------------------------------------------------------------------
 
 		function openEditor(mission) {
+			if (hooks.editBlock() !== null) {
+				return;
+			}
 			hooks.onEditStart();
 			stopMoving();
 			if (!editor) {
@@ -846,7 +866,7 @@ window.OtonomMissions = (() => {
 
 		function fitWaypoints(waypoints, extra = []) {
 			const bounds = Logic.boundsOf(waypoints, extra);
-			if (bounds) {
+			if (bounds && !hooks.focusPlaces(bounds.map(([lat, lon]) => ({ lat, lon })))) {
 				const options = Logic.fitOptions(hooks.obscuredRightPx());
 				const left = hooks.obscuredLeftPx?.() ?? 0;
 				options.paddingTopLeft = [options.paddingTopLeft[0] + left, options.paddingTopLeft[1]];
@@ -1730,6 +1750,17 @@ window.OtonomMissions = (() => {
 			updateProgress,
 			launchLabel,
 			isEditing: () => editor !== null,
+			/** The assigned missions for the 3D view (hooks.routes of view3d.js). */
+			assignedRoutes: () => [...assignments.values()].flatMap((assignment) => {
+				const mission = missions.find((m) => m.id === assignment.missionId);
+				if (!mission) {
+					return [];
+				}
+				const state = hooks.droneState(assignment.droneId);
+				return [{ id: `mission-${assignment.droneId}`, key: `${JSON.stringify(mission.waypoints)}|${mission.loop}|${assignedKey(assignment)}`,
+					droneId: assignment.droneId, points: mission.waypoints, legs: assignedLegs(mission, assignment, state),
+					frame: Logic.altitudeFrame(settings.altitudeFrame, state), numbered: true }];
+			}),
 			/** The assigned missions' lines, which are about the live drones, on or off the map. */
 			setMapVisible: (visible) => {
 				if (visible) {

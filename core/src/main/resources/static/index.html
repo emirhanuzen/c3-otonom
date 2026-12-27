@@ -96,6 +96,30 @@
 
 	<div id="map"></div>
 
+	<!-- The 3D view (view3d.js) in the map's place; CesiumJS fills it when it is opened for the first time. -->
+	<section id="map3d" aria-label="3D görünüm">
+		<div class="view3d-canvas"></div>
+		<div class="view3d-marks"></div>
+		<div class="view3d-notes">
+			<div class="view3d-terrain-note" hidden></div>
+			<div class="view3d-zone-note">Yasak bölgeler ve uyarı çizgileri yalnız 2D'de çizilir</div>
+			<div class="view3d-home-note" hidden></div>
+		</div>
+		<div class="view3d-credits"></div>
+	</section>
+
+	<div class="view-controls">
+		<div class="segmented view-switch" role="radiogroup" aria-label="Harita görünümü">
+			<button type="button" role="radio" data-view="2d" title="2D harita (V)">2D</button>
+			<button type="button" role="radio" data-view="3d">3D</button>
+		</div>
+		<div class="segmented camera-switch" role="radiogroup" aria-label="Kamera" hidden>
+			<button type="button" role="radio" data-camera="free">SERBEST</button>
+			<button type="button" role="radio" data-camera="follow">TAKİP</button>
+			<button type="button" role="radio" data-camera="top">TEPEDEN</button>
+		</div>
+	</div>
+
 	<section class="replay-bar" aria-label="Uçuş tekrarı" hidden>
 		<button type="button" class="replay-play primary"><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>OYNAT</span></button>
 		<button type="button" class="ghost" data-seek="-10000" title="10 sn geri (←), Shift ile 60 sn">−10 SN</button>
@@ -130,6 +154,7 @@
 				<ul class="drone-list replay-list" hidden></ul>
 				<p class="pane-hint">Kısayollar: <kbd>1</kbd>-<kbd>9</kbd> İHA seçer · <kbd>F</kbd> filo · <kbd>G</kbd> görevler ·
 					<kbd>B</kbd> bölgeler · <kbd>O</kbd> operasyonlar · <kbd>A</kbd> alarmlar · <kbd>Space</kbd> kritik alarmı onaylar · <kbd>Esc</kbd> kapatır</p>
+				<p class="pane-hint">3D görünüm: <kbd>V</kbd> 2D/3D · <kbd>C</kbd> kamera · <kbd>Esc</kbd> takibi bırakır</p>
 				<p class="pane-hint">Uçuş tekrarında: <kbd>P</kbd> oynatır/duraklatır · <kbd>←</kbd> <kbd>→</kbd> 10 sn
 					(<kbd>Shift</kbd> ile 60 sn) · <kbd>[</kbd> <kbd>]</kbd> hız</p>
 			</section>
@@ -177,6 +202,20 @@
 					<button type="button" class="ghost trail-clear">İZLERİ TEMİZLE</button>
 				</div>
 				<div class="pane-group">
+					<h3 class="pane-group-title">3D GÖRÜNÜM</h3>
+					<div class="segmented" role="radiogroup" aria-label="3D kamera">
+						<button type="button" role="radio" data-camera="free">SERBEST</button>
+						<button type="button" role="radio" data-camera="follow">TAKİP</button>
+						<button type="button" role="radio" data-camera="top">TEPEDEN</button>
+					</div>
+					<label class="control-row switch" title="Daha kaba arazi ve düşük çözünürlük; yavaş bilgisayarda kendiliğinden açılır">
+						<span>Düşük kalite</span>
+						<input type="checkbox" class="view3d-low-quality" role="switch">
+						<span class="switch-track" aria-hidden="true"></span>
+					</label>
+					<div class="view3d-info"></div>
+				</div>
+				<div class="pane-group">
 					<h3 class="pane-group-title">UÇUŞ TEKRARI</h3>
 					<label class="control-row switch" title="Operasyondaki İHA'lara verilen komutlar, zaman çubuğunda nötr çentikler">
 						<span>Komut işaretlerini göster</span>
@@ -219,6 +258,8 @@
 	<script src="js/gps-spoof-logic.js"></script>
 	<script src="js/replay-logic.js"></script>
 	<script src="js/replay.js"></script>
+	<script src="js/scene-logic.js"></script>
+	<script src="js/view3d.js"></script>
 	<script src="js/map.js"></script>
 </body>
 </html>

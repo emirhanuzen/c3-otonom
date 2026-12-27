@@ -99,7 +99,8 @@ Durum renkleri açık zeminde metin olarak 4.5:1 kontrastı tutturamaz; metin ol
 │ ÜST ŞERİT: OTONOM-C3 · [ŞAFAK] T+00:14:32 · UTC/yerel saat · │
 │            SİMÜLASYON · bağlantı · alarm rozeti               │
 ├────┬─────────────────────────────────────────────────────────┤
-│ R  │                                         ┌──────────────┐ │
+│ R  │                                             [2D | 3D]    │
+│    │                                         ┌──────────────┐ │
 │ A  │ ┌ çekmece ┐                             │ alarm yığını │ │
 │ Y  │ │ (340px) │          HARİTA             └──────────────┘ │
 │    │ └─────────┘                                              │
@@ -110,6 +111,7 @@ Durum renkleri açık zeminde metin olarak 4.5:1 kontrastı tutturamaz; metin ol
 - 8 px ızgara; boşluklar 2/4/8/12/16/24/32.
 - Köşe yarıçapı: 4 px (rozet, etiket), 6 px (giriş kutusu), 8 px (buton, açılır liste), 12 px (kart, çekmece, alarm kartı).
 - Panel arka planı `--bg-1` %92 opaklık + `backdrop-filter: blur(8px)`, 1 px `--line` kenarlık. Gölge yok.
+- Haritanın sağ üstünde parçalı `2D | 3D` geçişi, 3D'de altında kamera seçici durur; alarm yığını bunların altından başlar.
 - Ekran genişliği 1366 px'te her şey sığmalı; 1920 px'te ferah görünmeli.
 
 ## 5. Bileşenler
@@ -164,6 +166,11 @@ Kayıtlı bir operasyon canlı haritanın yerinde oynatılır; canlıyla karış
 - Komut veren düğmeler pasiftir: `Tekrar modunda komut verilemez — CANLIYA DÖN`. Canlı alarmlar görünmeye ve onaylanmaya devam eder, kartları nötr `CANLI` rozeti taşır.
 - Kaydedilmeyen değer `—`. Bayatlık tekrarın kendi saatine göredir; 10 sn'den uzun boşlukta `veri yok: 24 sn`. Tekrardaki alarm yanıp sönmez.
 
+### 3D görünüm
+- `2D | 3D` ve `SERBEST | TAKİP | TEPEDEN` parçalı düğmelerdir: seçili parça `--bg-2` zemin ve `--accent` alt çizgi, dolgu yok. Pasif parça sebebini söyler.
+- 3D yalnız gösterim içindir. Haritaya tıklama isteyen işler (bölge çizimi, hedef seçimi, görev düzenleme) pasiftir ve 2D'de yapıldığını söyler; diğer komutlar çalışır.
+- 3D'nin göstermediği her şey sol üstte kalıcı, soluk bir notla yazılır: `Arazi yok: irtifalar home'a göre`, çizilmeyen katmanlar, bilinmeyen kalkış noktası.
+
 ### Giriş kutuları
 `--bg-0` zemin, 1 px `--line` kenarlık, 6 px köşe, 13 px metin, iç boşluk 6px 10px. Odakta 2 px `--accent` halka.
 
@@ -179,13 +186,14 @@ Satır başına tek olay, üç sütun: mono zaman (`14:32:07`), İHA etiketi (mo
 - Tahmini düşme noktası: yalnız İHA eve ulaşamazken (core `returnBattery.impactPoint`). İHA'dan noktaya `--crit` kesikli çizgi, noktada `--crit` X, kesikli belirsizlik dairesi (çok düşük dolgu) ve mono etiket `Tahmini düşme ±300 m`; seçili İHA'da etiket mesafe, süre ("yaklaşık 2 dk 10 sn sonra") ve içine düştüğü yasak bölgeyi de söyler. "Tahmini" kelimesi hiç düşmez. Normal durumda hiçbir şey çizilmez.
 - Çarpışma riski: yalnız iki İHA'nın etkin çarpışma riski alarmı varken (core `/topic/conflicts`). İki İHA arasında seviye renginde (`--warn` / `--crit`) 1,5 px düz çizgi, ortasında mono etiket `790 m · Δ6 m` (anlık yatay mesafe ve irtifa farkı). En yakın yaklaşmaya daha varken her İHA'dan tahmini konumuna seviye renginde kesikli çizgi, iki tahmini konumun ortasında içi boş eşkenar dörtgen (◇; düşme noktasının X'iyle karışmasın diye) ve mono etiket `Tahmini yaklaşma 18 sn · 35 m / 5 m`. Yaklaşma geçilince kesikli çizgiler ve ◇ kalkar, yalnız iki İHA arasındaki çizgi kalır. Bayat veride çizim soluklaşır ve etikete `son veri: 6 sn önce` eklenir. Yanıp sönme, dolgu ve animasyon yok. "Tahmini" kelimesi hiç düşmez. Normal durumda hiçbir şey çizilmez.
 - Rota ve görev: aktif bacak düz, gelecek bacaklar kesikli, tamamlanan bacaklar soluk. Yol noktaları numaralı küçük daireler.
+- 3D'de aynı semboller ve etiketler kullanılır. Yakında (3 km altı) İHA nötr gri uçak modelidir: çevresinde İHA renginde 1 px, seçiliyken 2 px `--accent` çizgi. Uzakta askerî sembol, 30 km'den sonra nokta. İHA'dan yere ince dikey çizgi iner. Arazi arkasındaki İHA %50 soluk sembolle ve etikette `(arazi arkasında)` ile görünür. Yıldız, güneş, atmosfer ve gölge yok; zemin `--bg-0`.
 - Koyu temada harita karoları soluk, düşük kontrastlı ve hafif mor-gri tonlu olmalı (CSS filtre); haritadaki renkler semboloji ile yarışmamalı.
 
 ## 7. Etkileşim ve hareket
 
 - Animasyon sadece durum geçişi için: 120-180 ms, `ease-out`. Kayan, zıplayan, parlayan efekt yok.
 - Her etkileşimli öğenin görünür odak halkası var (`--accent`, 2 px).
-- Klavye: `Esc` mod/çekmece kapat, `1-9` İHA seç, `F` filo, `G` görevler, `B` bölgeler, `O` operasyonlar, `A` alarmlar, `Space` seçili kritik alarmı onayla. Yalnız uçuş tekrarında: `P` oynat/duraklat, `←`/`→` 10 sn (`Shift` ile 60 sn), `[`/`]` hız.
+- Klavye: `Esc` mod/çekmece kapat, `1-9` İHA seç, `F` filo, `G` görevler, `B` bölgeler, `O` operasyonlar, `A` alarmlar, `Space` seçili kritik alarmı onayla, `V` 2D/3D. Yalnız 3D'de: `C` sıradaki kamera, `Esc` takibi bırakır. Yalnız uçuş tekrarında: `P` oynat/duraklat, `←`/`→` 10 sn (`Shift` ile 60 sn), `[`/`]` hız.
 - Harita üzerindeki paneller tıklama ve kaydırmayı haritaya geçirmez.
 
 ## 8. Yapılmayacaklar

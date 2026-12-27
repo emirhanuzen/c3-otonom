@@ -289,11 +289,22 @@
 	let operations = null;
 	/** Set last (replay.js: the time bar and the replay's data). */
 	let replay = null;
+	/** Set after replay (view3d.js: the 3D view of the live drones). */
+	let view3d = null;
+	/** What needs clicks on the 2D map is off in 3D (docs/design/3d-gorunum.md 4.2). */
+	const mapClickBlock = () => (view3d?.isOpen() ? "Bölge çizimi ve hedef seçimi 2D'de yapılır" : null);
+	const focusPlaces = (corners) => view3d?.focusPlaces(corners) ?? false;
 
 	const geofences = window.OtonomGeofences.attach(map, {
 		// A click on a zone picks the GOTO target, or adds a mission waypoint, instead of opening the zone's panel.
 		isMapBusy: () => pickingTarget || Boolean(missions?.isEditing()),
-		onDrawStart: () => cancelPendingCommand(),
+		onDrawStart: () => {
+			cancelPendingCommand();
+			queueMicrotask(() => view3d?.refreshBlock());
+		},
+		onDrawEnd: () => view3d?.refreshBlock(),
+		drawBlock: mapClickBlock,
+		focusPlaces,
 		controlEl: document.querySelector('.zone-body'),
 		obscuredLeftPx: () => window.OtonomLayout.coveredLeftPx(map.getContainer()),
 		// The zones go to the autopilots, whose live state is off the screen during a replay.
@@ -364,7 +375,7 @@
 	let pickingTarget = false;
 	/** A drone this close (m) to its GOTO target has reached it: target and route leave the map. */
 	const ARRIVAL_RADIUS_M = 100;
-	/** droneId -> { marker, line, commandId } of the drone's last GOTO target and its route. */
+	/** droneId -> { marker, line, commandId, path } of the drone's last GOTO target and its route; path has the altitudes. */
 	const gotoTargets = new Map();
 	// Elements of the selected drone card's command bar, set by setupCommandControls() while
 	// the card is built, which happens before the Commands section below runs.
@@ -968,8 +979,11 @@
 			geofences.cancelDrawing();
 			// The editor lives in the "Görevler" drawer.
 			Layout.open('missions');
+			queueMicrotask(() => view3d?.refreshBlock());
 		},
-		onEditEnd: () => {},
+		onEditEnd: () => view3d?.refreshBlock(),
+		editBlock: () => (view3d?.isOpen() ? "Görev düzenleme 2D'de yapılır" : null),
+		focusPlaces,
 		drones: () => [...drones.values()].map((entry) => ({
 			droneId: entry.state.droneId,
 			label: label(entry.state.droneId),
@@ -1029,9 +1043,73 @@
 		alarmTypeLabel: (type) => ALARM_TYPE_LABELS[type] ?? type,
 	});
 
+	/** The symbol of the 2D map as an image for the 3D view, drawn at twice its size to stay sharp. */
+	function symbolImage(state) {
+		const color = droneColor(state.droneId);
+		const stale = isStale(state);
+		if (symbology === 'military' && window.ms) {
+			const { svg, anchor, width, key } = militarySymbol(color, stale);
+			const height = Number(/ height="([\d.]+)"/.exec(svg)[1]);
+			return {
+				key: `military|${key}`,
+				url: svgUrl(svg.replace(/ width="[\d.]+"/, ` width="${width * 2}"`).replace(/ height="[\d.]+"/, ` height="${height * 2}"`)),
+				width, height, offsetX: width / 2 - anchor.x, offsetY: height / 2 - anchor.y, turns: false,
+			};
+		}
+		const lost = state.linkStatus === 'LOST';
+		const edge = Ui.color(lost ? '--text-3' : '--bg-0');
+		return {
+			key: `simple|${color}|${lost}|${edge}`,
+			url: svgUrl('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="56" height="56">'
+				+ `<path d="${PLANE_PATH}" fill="${lost ? Ui.color('--bg-2') : color}" stroke="${edge}" stroke-width="${lost ? 1.5 : 1}" `
+				+ 'stroke-linejoin="round"/></svg>'),
+			width: 28, height: 28, offsetX: 0, offsetY: 0, turns: true,
+		};
+	}
+
+	const svgUrl = (svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+
+	view3d = window.OtonomView3d.attach({
+		entries: () => [...drones.values()],
+		routes: () => [...missions.assignedRoutes(), ...gotoRoutes()],
+		trail: () => ({ visible: live.root.hasLayer(live.trailLayer), durationMs: trailDurationMs }),
+		droneColor: (droneId) => droneColor(droneId),
+		droneLabel: (droneId) => label(droneId),
+		markerText: (state) => markerLabel(state),
+		ageText: (state) => formatAge(state.ageMs),
+		isStale: (state) => isStale(state),
+		hasCritical: (droneId) => highestAlarm(alarms, droneId) === 'CRITICAL',
+		symbol: symbolImage,
+		selectedId: () => selectedDroneId,
+		select: (droneId) => selectDrone(droneId),
+		mapView: () => {
+			const { lat, lng } = map.getCenter().wrap();
+			return { lat, lon: lng, zoom: map.getZoom() };
+		},
+		setMapView: ({ lat, lon, zoom }) => map.setView([lat, lon], zoom, { animate: false }),
+		block: () => {
+			if (replay.isOpen()) {
+				return "Uçuş tekrarı şimdilik yalnız 2D'de";
+			}
+			if (geofences.isDrawing()) {
+				return 'Önce bölge çizimini bitirin veya vazgeçin';
+			}
+			return missions.isEditing() ? 'Önce açık görevi kapatın' : null;
+		},
+		onChange: (open) => {
+			if (open && pickingTarget) {
+				cancelPendingCommand();
+			}
+			updateCommandControls();
+			missions.refreshBlock();
+			geofences.refreshBlock();
+		},
+		toast: (kind, title, status, detail, ms) => showToast(kind, title, status, detail, ms),
+	});
+
 	// Esc ends a map mode first (its own handler does that); only then does it close the drawer.
 	Layout.setEscapeGuard(() => pendingCommand !== null || pickingTarget || geofences.isDrawing() || missions.isEditing()
-		|| operations.ownsEscape());
+		|| operations.ownsEscape() || view3d.ownsEscape());
 
 	const CONNECTION_STATES = {
 		connecting: { text: 'Sunucuya bağlanıyor…', kind: 'pending' },
@@ -1120,6 +1198,9 @@
 	}
 
 	function focusDrone(droneId) {
+		if (view3d.focusDrones([droneId])) {
+			return;
+		}
 		const entry = view.drones.get(droneId);
 		if (!entry?.marker) {
 			return;
@@ -1162,6 +1243,7 @@
 			} else {
 				entry.marker.setLatLng(latLng);
 			}
+			view3d.push(state);
 			addTrailPoint(entry, latLng);
 		}
 
@@ -1617,7 +1699,8 @@
 		commandTargetEl.title = targetText;
 		const online = replayBlock === null && isOnline(selectedDroneId);
 		commandButtons.forEach((button) => {
-			const reason = online ? blockReason(selectedDroneId, button.dataset.command) : null;
+			const reason = online ? blockReason(selectedDroneId, button.dataset.command)
+				?? (button.dataset.command === 'GOTO' ? mapClickBlock() : null) : null;
 			button.disabled = !online || pendingCommand !== null || reason !== null;
 			// A disabled button says why on hover; an enabled one gives its full name.
 			const pendingReason = pendingCommand !== null ? 'Önce bekleyen komutu gönderin veya vazgeçin' : null;
@@ -1686,6 +1769,9 @@
 			return;
 		}
 		if (type === 'GOTO') {
+			if (mapClickBlock() !== null) {
+				return;
+			}
 			startPickingTarget(droneId);
 		} else if (type === 'TAKEOFF') {
 			const alt = takeoffAltitude();
@@ -1866,7 +1952,10 @@
 			if (targetMarker) {
 				// The core planned the route again; a ROUTE answer carries the waypoints it sends.
 				const waypoints = command.type === 'ROUTE' ? command.params.waypoints : [[params.lat, params.lon]];
-				setGotoTarget(droneId, targetMarker, drawRoute(droneId, waypoints, false), command.id);
+				const { lat, lon, altRel } = drones.get(droneId)?.state.position ?? {};
+				const path = [...(lat == null || altRel == null ? [] : [{ lat, lon, alt: altRel }]),
+					...waypoints.map(([y, x, alt]) => ({ lat: y, lon: x, alt: alt ?? command.params.alt ?? params.alt }))];
+				setGotoTarget(droneId, targetMarker, drawRoute(droneId, waypoints, false), command.id, path);
 			}
 			handleCommandEvent(command);
 		} catch (error) {
@@ -1896,14 +1985,22 @@
 	}
 
 	/** One target per drone: a new GOTO replaces the previous one. */
-	function setGotoTarget(droneId, marker, line, commandId) {
+	function setGotoTarget(droneId, marker, line, commandId, path) {
 		removeGotoTarget(droneId);
-		gotoTargets.set(droneId, { marker, line, commandId });
+		gotoTargets.set(droneId, { marker, line, commandId, path });
 		// The result may already have arrived over STOMP before the POST answered.
 		const status = commandStatuses.get(commandId);
 		if (status) {
 			removeFailedGotoTarget(commandId, status);
 		}
+	}
+
+	/** The routes to the GOTO targets for the 3D view; their altitudes are above the home (command-v1.md). */
+	function gotoRoutes() {
+		return [...gotoTargets].map(([droneId, { commandId, path }]) => ({
+			id: `goto-${droneId}`, key: commandId, droneId, points: path, frame: 'RELATIVE', numbered: false,
+			legs: path.slice(1).map((_, i) => ({ from: i, to: i + 1, kind: 'goto' })),
+		}));
 	}
 
 	/** The target of a GOTO that did not succeed is taken off the map. */
@@ -2559,6 +2656,9 @@
 
 	/** Both drones of a pair in view; the one alone when the other has no position. */
 	function focusPair(droneId, peerDroneId) {
+		if (view3d.focusDrones([droneId, peerDroneId])) {
+			return;
+		}
 		const a = view.drones.get(droneId)?.marker;
 		const b = view.drones.get(peerDroneId)?.marker;
 		if (!a || !b) {
@@ -2609,6 +2709,8 @@
 	const trailClearEl = document.querySelector('.trail-clear');
 
 	function enterReplay(session) {
+		// The replay is drawn on the 2D map only; first, because leaving 3D moves that map.
+		view3d.close();
 		if (view === live) {
 			savedView = { center: map.getCenter(), zoom: map.getZoom(), droneId: selectedDroneId };
 			cancelPendingCommand();
@@ -2670,6 +2772,7 @@
 		missions.refreshBlock();
 		operations.refreshBlock();
 		geofences.refreshBlock();
+		view3d.refreshBlock();
 	}
 
 	/** The playhead moved. full: also what need not follow every frame (symbols, list, trails, routes, card). */
@@ -2821,7 +2924,8 @@
 		const segment = entry.segments.at(-1);
 		const last = segment?.points.at(-1);
 		if (!last || last.latLng.distanceTo(latLng) >= TRAIL_MIN_DISTANCE_M) {
-			const point = { latLng, time: now };
+			// The altitude is for the 3D view, which draws the same trail.
+			const point = { latLng, altRel: entry.state.position.altRel ?? null, time: now };
 			if (!segment || now - segment.startedAt >= TRAIL_SEGMENT_MS) {
 				// The new piece starts at the previous piece's last point, so the trail stays connected.
 				startSegment(entry, last ? [last, point] : [point], now);

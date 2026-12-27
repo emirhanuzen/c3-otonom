@@ -118,6 +118,8 @@
 	/* What an open flight replay takes from the map: the strip above it and the time bar below it (body.replay). */
 	--strip-h: 0px;
 	--bar-h: 0px;
+	/* The 2D / 3D switch above the alarm stack; in 3D also the camera's (body.view-3d). */
+	--view-h: 40px;
 	--gap: 8px;
 	--radius-badge: 4px;
 	--radius-field: 6px;
@@ -260,7 +262,7 @@ body {
  * Buttons (DESIGN.md 5): outlined by default, .ghost for the lesser ones, .primary (filled) for the one main
  * action of a panel.
  */
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -280,16 +282,16 @@ body {
 	transition: background 0.12s ease-out, border-color 0.12s ease-out;
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button:hover:not(:disabled) {
 	background: var(--ghost);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.ghost {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.ghost {
 	border-color: transparent;
 	background: var(--ghost);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.ghost:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.ghost:hover:not(:disabled) {
 	background: var(--bg-2);
 }
 
@@ -299,14 +301,14 @@ body {
 	background: var(--bg-3);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.primary,
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.primary:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.primary,
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.primary:hover:not(:disabled) {
 	border-color: transparent;
 	background: var(--primary-fill);
 	color: var(--primary-text);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.primary:active:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.primary:active:not(:disabled) {
 	background: color-mix(in srgb, var(--primary-fill) 90%, transparent);
 }
 
@@ -314,13 +316,13 @@ body {
  * The yes button of a confirmation (HAVALAN, EVE DÖN, İNİŞ YAP, MOTORU KAPAT, BAŞLAT, SİL...): the primary
  * button with a red border, since this is the step that does it. There are no red buttons.
  */
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.confirm-yes,
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.confirm-yes:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.confirm-yes,
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button.confirm-yes:hover:not(:disabled) {
 	border-color: var(--crit);
 }
 
 /* Disabled, whatever the kind; the reason is in the tooltip. */
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button:disabled {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .test-page) button:disabled {
 	border-color: transparent;
 	background: var(--ghost);
 	color: var(--text-3);
@@ -807,6 +809,153 @@ body.drawer-open .leaflet-top.leaflet-left {
 
 .leaflet-container a.leaflet-popup-close-button {
 	color: var(--text-2);
+}
+
+/* --- 3D view (view3d.js) --------------------------------------------------------------------------- */
+
+/* In the map's place. The hidden one of the two keeps its size, so both can be moved while they are not seen. */
+#map3d {
+	position: fixed;
+	top: calc(var(--topbar-h) + var(--strip-h));
+	right: 0;
+	bottom: var(--bar-h);
+	left: var(--rail-w);
+	z-index: 0;
+	overflow: hidden;
+	background: var(--bg-0);
+	visibility: hidden;
+}
+
+body.view-3d #map3d {
+	visibility: visible;
+}
+
+body.view-3d #map {
+	visibility: hidden;
+}
+
+.view3d-canvas {
+	position: absolute;
+	inset: 0;
+}
+
+/* The drones' labels over the canvas (.drone-mark, as on the 2D map); only the labels take the pointer. */
+.view3d-marks {
+	position: absolute;
+	inset: 0;
+	overflow: hidden;
+	pointer-events: none;
+}
+
+.view3d-marks .drone-label {
+	cursor: pointer;
+	pointer-events: auto;
+}
+
+/* Behind the terrain, or old: faded. */
+.view3d-marks .drone-mark.occluded .drone-label {
+	opacity: var(--stale-opacity);
+}
+
+/* What the 3D view does not show; there as long as it is true, clear of the open drawer. */
+.view3d-notes {
+	position: absolute;
+	top: 12px;
+	left: 12px;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 4px;
+	max-width: 360px;
+	transition: transform 0.16s ease-out;
+}
+
+body.drawer-open :is(.view3d-notes, .view3d-credits) {
+	transform: translateX(calc(var(--drawer-w) + var(--gap)));
+}
+
+.view3d-notes > div {
+	padding: 2px 8px;
+	border: 1px solid var(--line);
+	border-radius: var(--radius-badge);
+	background: var(--panel);
+	color: var(--text-2);
+	font-size: 12px;
+}
+
+/* The sources' credits have to be shown (ion, OpenStreetMap): small, at the bottom left. */
+.view3d-credits {
+	position: absolute;
+	bottom: 0;
+	left: 0;
+	padding: 0 6px;
+	background: var(--panel);
+	font-size: 10px;
+	transition: transform 0.16s ease-out;
+}
+
+.view3d-credits .cesium-widget-credits {
+	position: static;
+	color: var(--text-2);
+	font-size: 10px;
+	text-shadow: none;
+}
+
+/* The id outweighs Cesium's own style sheet, whose links are white. */
+#map3d .view3d-credits a,
+#map3d .view3d-credits a:visited {
+	color: var(--accent);
+}
+
+.view3d-credits img {
+	max-height: 16px;
+	vertical-align: middle;
+}
+
+.view3d-info {
+	color: var(--text-2);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+/* 2D | 3D at the top right of the map, in 3D the camera's switch below it; the alarm stack starts under them. */
+.view-controls {
+	position: fixed;
+	top: calc(var(--topbar-h) + var(--strip-h) + 12px);
+	right: 12px;
+	z-index: 1040;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 8px;
+}
+
+body.view-3d {
+	--view-h: 80px;
+}
+
+.view-controls .segmented {
+	height: 32px;
+	background: var(--panel);
+}
+
+.view-controls .segmented button {
+	min-height: 26px;
+	padding: 2px 12px;
+	border: none;
+	border-radius: var(--radius-field);
+	color: var(--text-2);
+	white-space: nowrap;
+}
+
+.view-controls .segmented button[aria-checked="true"] {
+	background: var(--bg-2);
+	box-shadow: inset 0 -2px 0 var(--accent);
+	color: var(--text-1);
+}
+
+.view-controls .segmented button:disabled {
+	color: var(--text-3);
 }
 
 /* --- Flight replay (replay.js) ----------------------------------------------------------------------- */
@@ -1983,7 +2132,7 @@ body.replay {
 
 .alarm-stack {
 	position: fixed;
-	top: calc(var(--topbar-h) + var(--strip-h) + 12px);
+	top: calc(var(--topbar-h) + var(--strip-h) + var(--view-h) + 12px);
 	right: 12px;
 	z-index: 1040;
 	display: flex;
@@ -2181,7 +2330,7 @@ body.alarms-open .alarm-stack {
 	display: flex;
 	flex-direction: column;
 	justify-content: flex-end;
-	max-height: calc(100vh - var(--toasts-bottom) - var(--topbar-h) - var(--strip-h) - var(--bar-h) - 24px - var(--alarm-stack-h, 0px));
+	max-height: calc(100vh - var(--toasts-bottom) - var(--topbar-h) - var(--strip-h) - var(--bar-h) - var(--view-h) - 24px - var(--alarm-stack-h, 0px));
 	overflow: hidden;
 	gap: 6px;
 	width: 340px;

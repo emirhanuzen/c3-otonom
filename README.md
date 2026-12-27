@@ -129,7 +129,7 @@ Kalıcı bölgeler (havalimanı, askerî alanlar) OpenStreetMap'ten içe aktarı
 | Mesaj kuyruğu | RabbitMQ |
 | Core | Java 21, Spring Boot 4, Spring Data JPA, Flyway, WebSocket (STOMP), Swagger |
 | Veritabanı | PostgreSQL, PostGIS, Hibernate Spatial, JTS |
-| Arayüz | HTML/CSS/JavaScript, Leaflet, milsymbol (MIL-STD-2525) |
+| Arayüz | HTML/CSS/JavaScript, Leaflet, CesiumJS (3D görünüm), milsymbol (MIL-STD-2525) |
 | Harita verisi | OpenStreetMap; arazi yüksekliği otopilottan (`TERRAIN_REPORT`) |
 | Altyapı ve test | Docker Compose, WSL2 (Ubuntu), JUnit, pytest |
 
@@ -156,7 +156,7 @@ otonom-c3/
 
 Gereksinimler: Docker Desktop, Java 21, WSL2 (Ubuntu) içinde ArduPilot ve Python sanal ortamları.
 
-1. **Ortam değişkenleri:** `.env.example` dosyasını `.env` olarak kopyalayıp değerleri doldurun.
+1. **Ortam değişkenleri:** `.env.example` dosyasını `.env` olarak kopyalayıp değerleri doldurun. `CESIUM_ION_TOKEN` isteğe bağlıdır: boşsa 3D görünüm düz arazi ve OpenStreetMap ile açılır.
 2. **Altyapı:**
    ```bash
    docker compose up -d
@@ -179,6 +179,7 @@ Tüm uç noktalar açıklamalarıyla Swagger'da (`/swagger-ui.html`) listelenir.
 
 | Yöntem | Yol | Açıklama |
 | --- | --- | --- |
+| GET | `/api/ui/config` | 3D görünümün ayarları: Cesium ion token'ı (yoksa `null`), arazi kaynağı, gösterim uzaklıkları, çarpışma eşikleri |
 | GET | `/api/operations` | Operasyonlar; `?status=ACTIVE` gibi tek duruma göre süzülebilir |
 | POST | `/api/operations` | Operasyon oluştur (ad, amaç); Planlandı durumunda başlar |
 | GET | `/api/operations/{id}` | Tek operasyon, İHA'ları ve görevleriyle |

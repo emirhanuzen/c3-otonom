@@ -139,10 +139,12 @@ window.OtonomGeofences = (() => {
 
 	/**
 	 * hooks.isMapBusy(): true while map.js uses map clicks (GOTO target), so a click
-	 * on a zone does not open its panel then. hooks.onDrawStart(): called when
+	 * on a zone does not open its panel then. hooks.onDrawEnd(): called when no zone is drawn any more. hooks.onDrawStart(): called when
 	 * drawing starts, so map.js can cancel a pending command.
 	 * hooks.editBlock(): why no zone can be drawn, changed or deleted now (a flight replay is open), or null; after it
 	 * changed map.js calls refreshBlock().
+	 * hooks.drawBlock(): why no zone can be drawn now (the 3D view is open), or null; editBlock()'s reason goes first.
+	 * hooks.focusPlaces(corners): shows the box of these { lat, lon } in the 3D view; false when that is not open.
 	 * hooks.controlEl: the element the drawing control and the zone list go into (the "Bölgeler" drawer).
 	 * hooks.obscuredLeftPx(): how much of the map's left edge the drawer covers, kept free when fitting.
 	 */
@@ -150,6 +152,7 @@ window.OtonomGeofences = (() => {
 		const isMapBusy = hooks.isMapBusy ?? (() => false);
 		const onDrawStart = hooks.onDrawStart ?? (() => {});
 		const editBlock = hooks.editBlock ?? (() => null);
+		const drawBlock = () => editBlock() ?? hooks.drawBlock?.() ?? null;
 		const obscuredLeftPx = hooks.obscuredLeftPx ?? (() => 0);
 
 		const pane = map.createPane('geofences');
@@ -288,6 +291,11 @@ window.OtonomGeofences = (() => {
 		function fitZone(id) {
 			const zone = zones.get(id);
 			if (!zone) {
+				return;
+			}
+			const bounds = zone.polygon.getBounds();
+			if (hooks.focusPlaces?.([bounds.getSouthWest(), bounds.getNorthEast()].map((p) => ({ lat: p.lat, lon: p.lng })))) {
+				selectZone(id);
 				return;
 			}
 			map.once('moveend', () => selectZone(id));
@@ -560,7 +568,7 @@ window.OtonomGeofences = (() => {
 		let doubleClickZoomWasOn = false;
 
 		function startDrawing() {
-			if (drawing || editBlock() !== null) {
+			if (drawing || drawBlock() !== null) {
 				return;
 			}
 			onDrawStart();
@@ -586,6 +594,7 @@ window.OtonomGeofences = (() => {
 				return;
 			}
 			drawing = null;
+			hooks.onDrawEnd?.();
 			corners = [];
 			cornerMarkers = [];
 			draftLine = null;
@@ -806,8 +815,8 @@ window.OtonomGeofences = (() => {
 			cancelDrawing,
 			/** hooks.editBlock() changed. */
 			refreshBlock: () => {
-				drawButtonEl.disabled = editBlock() !== null;
-				drawButtonEl.title = editBlock() ?? '';
+				drawButtonEl.disabled = drawBlock() !== null;
+				drawButtonEl.title = drawBlock() ?? '';
 				if (zonePanel) {
 					zonePanel.confirming = false;
 				}
