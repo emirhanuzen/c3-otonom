@@ -250,6 +250,7 @@ class CommandExecutor:
         # parameters this firmware has, looked up once per link (_find_spoof_params)
         self._spoof_params = {}
         self._rtl_param = {}               # drone_id -> (name, units per metre) of RTL_ALTITUDE_PARAMS that answered
+        self._rtl_altitudes = {}           # drone_id -> metres, from the last PARAM_VALUE of the RTL altitude
         self._link_drop_until = {}         # drone_id -> monotonic time the telemetry drop ends
         self._prearm = defaultdict(lambda: deque(maxlen=PREARM_MEMORY))  # drone_id -> (monotonic, text)
         # Adapter tasks run once on every aircraft when it is first heard, in this order:
@@ -296,11 +297,20 @@ class CommandExecutor:
             text = _statustext(msg)
             if text.startswith(PREARM_PREFIX):
                 self._prearm[drone_id].append((self._monotonic(), text))
+        elif msg.get_type() == "PARAM_VALUE":
+            self._note_rtl_altitude(drone_id, msg)
         run = self._running.get(drone_id)
         if run is None or run.wait is None or not run.wait.matches(msg):
             return
         self._advance(run, msg)
         self._start_next(drone_id)
+
+    def _note_rtl_altitude(self, drone_id, msg):
+        """Keeps the RTL altitude of any PARAM_VALUE: the answer to a read or a set, or the one ArduPilot sends when
+        another ground station changed it."""
+        for name, factor in RTL_ALTITUDE_PARAMS:
+            if _param_id(msg) == name and math.isfinite(msg.param_value):
+                self._rtl_altitudes[drone_id] = msg.param_value / factor
 
     def tick(self):
         """End commands whose reply is overdue, start waiting ones, forget finished link drops."""
@@ -331,6 +341,7 @@ class CommandExecutor:
         """An autopilot answered on a newly opened link (MavlinkReader.add_connect_listener): read its faults.
         The RTL altitude parameter is looked up again: the aircraft behind the new link may run another firmware."""
         self._rtl_param.pop(drone_id, None)
+        self._rtl_altitudes.pop(drone_id, None)
         self._spoof_params.pop(drone_id, None)
         if self._read_sim_faults:
             self._fault_reads.add(drone_id)
@@ -342,6 +353,12 @@ class CommandExecutor:
     def rtl_altitude_m(self, drone_id):
         """The staggered RTL altitude of this aircraft in metres: base + step x (drone_id - 1)."""
         return self._rtl_altitude_base_m + self._rtl_altitude_step_m * (drone_id - 1)
+
+    def known_rtl_altitude_m(self, drone_id):
+        """The RTL altitude in metres above home as the aircraft last reported it (status.rtlAltitudeM), or None: not
+        read yet, or negative (-1: an RTL keeps the altitude it starts at)."""
+        metres = self._rtl_altitudes.get(drone_id)
+        return metres if metres is not None and metres >= 0 else None
 
     def rtl_altitude_param(self, drone_id):
         """The name of the RTL altitude parameter this aircraft answered to (RTL_ALTITUDE or ALT_HOLD_RTL), or None

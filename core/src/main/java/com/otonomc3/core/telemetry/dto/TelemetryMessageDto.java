@@ -72,6 +72,18 @@ public record TelemetryMessageDto(
 	}
 
 	/**
+	 * The altitude above home the drone returns at: status.rtlAltitudeM, or simFaults.rtlAltitudeM of an adapter
+	 * before that field; null when neither knows it or the drone keeps its altitude (a value that is not positive).
+	 */
+	public Double knownRtlAltitudeM() {
+		Double value = status == null ? null : status.rtlAltitudeM();
+		if (value == null && simFaults != null) {
+			value = simFaults.rtlAltitudeM();
+		}
+		return value != null && value > 0 ? value : null;
+	}
+
+	/**
 	 * The fault injections (FAULT_* commands) in effect on a SITL aircraft, read by the edge adapter from the
 	 * simulator's parameters when it connects and after every FAULT_* command; added without a schema version
 	 * change. The whole object is null when the adapter could read none of them (not SITL, older adapter); a
@@ -226,19 +238,27 @@ public record TelemetryMessageDto(
 	 * @param fenceBreachCount breaches the autopilot counted since it booted
 	 * @param missionSeq       the mission item the autopilot flies to now (MAVLink MISSION_CURRENT.seq;
 	 *                         0 is the home item, 1 the first waypoint)
+	 * @param rtlAltitudeM     the altitude above home the drone returns at (RTL_ALTITUDE, or ALT_HOLD_RTL before
+	 *                         ArduPlane 4.5), on real aircraft too; added without a schema version change. Null until
+	 *                         it was read, when the drone keeps its altitude (-1), and from older adapters
 	 */
 	@JsonIgnoreProperties(ignoreUnknown = true)
 	public record Status(String mode, Boolean armed, Boolean fenceBreached, Integer fenceBreachCount,
-			Integer missionSeq) {
+			Integer missionSeq, Double rtlAltitudeM) {
 
 		/** Without the onboard fence fields and the mission item (unknown). */
 		public Status(String mode, Boolean armed) {
-			this(mode, armed, null, null, null);
+			this(mode, armed, null, null, null, null);
 		}
 
 		/** Without the mission item (unknown). */
 		public Status(String mode, Boolean armed, Boolean fenceBreached, Integer fenceBreachCount) {
-			this(mode, armed, fenceBreached, fenceBreachCount, null);
+			this(mode, armed, fenceBreached, fenceBreachCount, null, null);
+		}
+
+		/** Without the RTL altitude (unknown; publishers before it was added). */
+		public Status(String mode, Boolean armed, Boolean fenceBreached, Integer fenceBreachCount, Integer missionSeq) {
+			this(mode, armed, fenceBreached, fenceBreachCount, missionSeq, null);
 		}
 
 	}

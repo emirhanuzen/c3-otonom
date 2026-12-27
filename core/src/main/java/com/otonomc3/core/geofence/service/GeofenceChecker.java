@@ -70,6 +70,7 @@ public class GeofenceChecker {
 			CROSS JOIN params p
 			JOIN geofence g
 			  ON g.active
+			 AND g.deleted_at IS NULL
 			 AND (g.valid_from IS NULL OR g.valid_from <= p.at)
 			 AND (g.valid_until IS NULL OR g.valid_until > p.at)
 			 AND (ST_Intersects(g.area, t.point) OR ST_Intersects(g.area, t.path))

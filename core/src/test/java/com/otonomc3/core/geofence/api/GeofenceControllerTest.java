@@ -2,6 +2,7 @@ package com.otonomc3.core.geofence.api;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -231,7 +232,7 @@ class GeofenceControllerTest {
 		mvc.perform(delete("/api/geofences/9"))
 				.andExpect(status().isForbidden())
 				.andExpect(jsonPath("$.title").value("Geofence is permanent"));
-		verify(repository, never()).deleteGeofence(9L);
+		verify(repository, never()).softDelete(anyLong(), any());
 	}
 
 	@Test
@@ -263,6 +264,67 @@ class GeofenceControllerTest {
 	}
 
 	@Test
+	void createWithAnAltitudeBand() throws Exception {
+		when(repository.checkPolygon(anyString()))
+				.thenReturn(List.<Object[]>of(new Object[] { true, "Valid Geometry", 960_000.0 }));
+		when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+		mvc.perform(post("/api/geofences").contentType(MediaType.APPLICATION_JSON)
+						.content(banded("\"floorM\":1200,\"ceilingM\":1500.5,\"altitudeRef\":\"MSL\"")))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.properties.floorM").value(1200))
+				.andExpect(jsonPath("$.properties.ceilingM").value(1500.5))
+				.andExpect(jsonPath("$.properties.altitudeRef").value("MSL"));
+		mvc.perform(post("/api/geofences").contentType(MediaType.APPLICATION_JSON).content(body("Pist", SQUARE)))
+				.andExpect(status().isCreated())
+				.andExpect(jsonPath("$.properties.floorM").isEmpty())
+				.andExpect(jsonPath("$.properties.ceilingM").isEmpty())
+				.andExpect(jsonPath("$.properties.altitudeRef").value("AGL"));
+	}
+
+	@Test
+	void anAltitudeBandUpsideDownOrOutOfRangeIs400() throws Exception {
+		expectInvalid(banded("\"floorM\":300,\"ceilingM\":300"), "Tavan tabandan yüksek olmalı");
+		expectInvalid(banded("\"ceilingM\":0"), "Tavan yerden yüksek olmalı");
+		expectInvalid(banded("\"floorM\":-10"), "Taban 0 ile 20000 m arasında olmalı");
+		expectInvalid(banded("\"ceilingM\":20001"), "Tavan 0 ile 20000 m arasında olmalı");
+	}
+
+	@Test
+	void patchChangesAndRemovesTheAltitudes() throws Exception {
+		GeofenceEntity entity = entity(9L, GeofenceKind.TEMPORARY);
+		entity.setFloorM(50.0);
+		entity.setCeilingM(300.0);
+		when(repository.findById(9L)).thenReturn(Optional.of(entity));
+		when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+		mvc.perform(patch("/api/geofences/9").contentType(MediaType.APPLICATION_JSON)
+						.content("{\"floorM\":100,\"ceilingM\":null}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.properties.floorM").value(100))
+				.andExpect(jsonPath("$.properties.ceilingM").isEmpty())
+				.andExpect(jsonPath("$.properties.altitudeRef").value("AGL"));
+		for (String bad : List.of("{\"ceilingM\":90}", "{\"floorM\":\"yer\"}", "{\"altitudeRef\":\"FL\"}",
+				"{\"altitudeRef\":null}")) {
+			mvc.perform(patch("/api/geofences/9").contentType(MediaType.APPLICATION_JSON).content(bad))
+					.andExpect(status().isBadRequest())
+					.andExpect(jsonPath("$.title").value("Invalid geofence"));
+		}
+	}
+
+	@Test
+	void aDeletedZoneIsUnknown() throws Exception {
+		GeofenceEntity deleted = entity(9L, GeofenceKind.TEMPORARY);
+		deleted.setDeletedAt(NOW.minusSeconds(1));
+		when(repository.findById(9L)).thenReturn(Optional.of(deleted));
+
+		mvc.perform(delete("/api/geofences/9")).andExpect(status().isNotFound());
+		mvc.perform(patch("/api/geofences/9").contentType(MediaType.APPLICATION_JSON).content("{\"active\":false}"))
+				.andExpect(status().isNotFound());
+		verify(repository, never()).save(any());
+	}
+
+	@Test
 	void deleteUnknownGeofenceIs404() throws Exception {
 		mvc.perform(delete("/api/geofences/9"))
 				.andExpect(status().isNotFound())
@@ -273,7 +335,7 @@ class GeofenceControllerTest {
 	@Test
 	void deleteReturns204AndPublishes() throws Exception {
 		when(repository.findById(9L)).thenReturn(Optional.of(entity(9L, GeofenceKind.TEMPORARY)));
-		when(repository.deleteGeofence(9L)).thenReturn(1);
+		when(repository.softDelete(9L, NOW)).thenReturn(1);
 
 		mvc.perform(delete("/api/geofences/9"))
 				.andExpect(status().isNoContent());
@@ -302,6 +364,10 @@ class GeofenceControllerTest {
 		entity.setSource(kind == GeofenceKind.PERMANENT ? GeofenceSource.OSM : GeofenceSource.OPERATOR);
 		entity.setCreatedAt(NOW);
 		return entity;
+	}
+
+	private static String banded(String fields) {
+		return "{\"name\":\"Pist\"," + fields + ",\"polygon\":{\"type\":\"Polygon\",\"coordinates\":" + SQUARE + "}}";
 	}
 
 	private static String body(String name, String coordinates) {

@@ -220,7 +220,7 @@ globalThis.tests = {
 	},
 
 	'a trail fades towards its old end in ten connected pieces'() {
-		const pieces = Logic.trailPieces(Array.from({ length: 101 }, (_, i) => i), 0.8);
+		const pieces = Logic.trailPieces([Array.from({ length: 101 }, (_, i) => i)], 0.8);
 		assertEqual(pieces.length, 10, 'pieces');
 		assertEqual([pieces[0].points[0], pieces[9].points.at(-1)], [0, 100], 'ends');
 		pieces.slice(1).forEach((piece, i) => {
@@ -230,9 +230,84 @@ globalThis.tests = {
 			}
 		});
 		assertNear(pieces[9].opacity, 0.8, 1e-9, 'newest');
-		assertEqual(Logic.trailPieces([1, 2, 3], 0.8).length, 2, 'short trail');
-		assertNear(Logic.trailPieces([1, 2, 3], 0.8)[1].opacity, 0.8, 1e-9, 'short trail newest');
-		assertEqual(Logic.trailPieces([1], 0.8), [], 'one point');
+		assertEqual(Logic.trailPieces([[1, 2, 3]], 0.8).length, 2, 'short trail');
+		assertNear(Logic.trailPieces([[1, 2, 3]], 0.8)[1].opacity, 0.8, 1e-9, 'short trail newest');
+		assertEqual(Logic.trailPieces([[1]], 0.8), [], 'one point');
+		assertEqual(Logic.trailPieces([], 0.8), [], 'none');
+	},
+
+	'a recorded trail stays open at a gap'() {
+		const pieces = Logic.trailPieces([Array.from({ length: 31 }, (_, i) => i), Array.from({ length: 21 }, (_, i) => 100 + i)], 1);
+		pieces.forEach((piece) => assertEqual(piece.points[0] < 100, piece.points.at(-1) < 100, 'no piece spans the gap'));
+		assertEqual([pieces[0].points[0], pieces.at(-1).points.at(-1)], [0, 120], 'ends');
+		assertEqual(pieces.reduce((sum, piece) => sum + piece.points.length - 1, 0), 50, 'every leg once');
+	},
+
+	'a long recorded trail is thinned, its ends kept'() {
+		const pieces = Logic.thinPieces([Array.from({ length: 5000 }, (_, i) => [38, 39, i]), [[1, 1, null]], [[2, 2, 7]]]);
+		assertEqual(pieces.length, 2, 'a piece without altitudes goes');
+		assertEqual([pieces[0][0].altRel, pieces[0].at(-1).altRel], [0, 4999], 'ends');
+		assertEqual(pieces[0].length <= 3001, true, 'thinned');
+		assertEqual(pieces[1], [{ lat: 2, lon: 2, altRel: 7 }], 'single point');
+	},
+
+	// --- No-fly zones ---
+
+	'a zone above the ground follows it'() {
+		const zone = { floorM: 50, ceilingM: 120, altitudeRef: 'AGL' };
+		assertEqual(Logic.zoneSpan(zone, 900, null), { bottom: 950, top: 1020, open: false }, 'AGL');
+		assertEqual(Logic.zoneSpan({ floorM: null, ceilingM: 120, altitudeRef: 'AGL' }, 900, null),
+			{ bottom: 900, top: 1020, open: false }, 'no floor is the ground');
+	},
+
+	'a zone without a ceiling is drawn up to 1500 m and says so'() {
+		const zone = { floorM: 0, ceilingM: null, altitudeRef: 'AGL' };
+		assertEqual(Logic.zoneSpan(zone, 900, null), { bottom: 900, top: 2400, open: true }, 'open');
+		assertEqual(Logic.zoneSpan({ ...zone, floorM: 3000 }, 900, null), { bottom: 3900, top: 4400, open: true }, 'high floor');
+		assertEqual(Logic.zoneAltitudeText(zone), 'Taban yer · Tavan yok', 'text');
+	},
+
+	'a zone above the sea needs the sea level, taken from the closest home'() {
+		const zone = { floorM: 1000, ceilingM: 1200, altitudeRef: 'MSL' };
+		assertEqual(Logic.zoneSpan(zone, 900, null), null, 'unknown sea level');
+		const homes = [{ lat: 39, lon: 39, ground: 500, altMsl: 470 }, { lat: 38, lon: 39, ground: 925, altMsl: 900 },
+			{ lat: 38, lon: 39, ground: 925, altMsl: null }];
+		const sea = Logic.seaLevel(homes, { lat: 38.1, lon: 39 });
+		assertEqual(sea, 25, 'sea level');
+		assertEqual(Logic.seaLevel([], { lat: 38, lon: 39 }), null, 'no home');
+		assertEqual(Logic.zoneSpan(zone, 900, sea), { bottom: 1025, top: 1225, open: false }, 'MSL');
+		assertEqual(Logic.zoneSpan(zone, 1100, sea), { bottom: 1100, top: 1225, open: false }, 'the ground is higher than the floor');
+		assertEqual(Logic.zoneSpan(zone, 1300, sea), null, 'wholly under the ground');
+	},
+
+	'a zone tells its floor, ceiling and what they are measured from'() {
+		assertEqual(Logic.zoneAltitudeText({ floorM: 50, ceilingM: 120, altitudeRef: 'AGL' }), 'Taban 50 m · Tavan 120 m (yerden)', 'AGL');
+		assertEqual(Logic.zoneAltitudeText({ floorM: null, ceilingM: 1200, altitudeRef: 'MSL' }),
+			'Taban yer · Tavan 1200 m (deniz seviyesinden)', 'MSL');
+		assertEqual(Logic.zoneAltitudeText({ floorM: 0, ceilingM: null, altitudeRef: 'MSL' }),
+			'Taban 0 m · Tavan yok (deniz seviyesinden)', 'sea level floor');
+	},
+
+	'a circle has its radius all round'() {
+		const center = { lat: 38.6, lon: 39.3 };
+		const points = Logic.circlePoints(center, 80, 16);
+		assertEqual(points.length, 16, 'points');
+		points.forEach((point) => assertNear(Logic.distanceM(center, point), 80, 0.1, 'radius'));
+	},
+
+	// --- Collision protection cylinders ---
+
+	'no cylinder without an alarm; sizes come from the settings'() {
+		const sizes = { warnHorizontalM: 150, warnVerticalM: 20, criticalHorizontalM: 50, criticalVerticalM: 15 };
+		assertEqual(Logic.protectionCylinders(null, sizes), [], 'no alarm');
+		assertEqual(Logic.protectionCylinders('CRITICAL', undefined), [], 'unknown sizes');
+		assertEqual(Logic.protectionCylinders('WARNING', sizes),
+			[{ radius: 150, halfHeight: 20, tone: '--warn', fill: 0.08, dashed: false }], 'warning');
+		assertEqual(Logic.protectionCylinders('CRITICAL', { ...sizes, warnHorizontalM: 200, criticalVerticalM: 12 }),
+			[{ radius: 200, halfHeight: 20, tone: '--warn', fill: 0.08, dashed: true },
+				{ radius: 50, halfHeight: 12, tone: '--crit', fill: 0.08, dashed: false }], 'critical, other settings');
+		assertEqual(Logic.protectionCylinders(null, sizes, true),
+			[{ radius: 150, halfHeight: 20, tone: '--text-3', fill: 0, dashed: false }], 'always');
 	},
 
 	'a leg is divided every 100 m, its ends exact'() {

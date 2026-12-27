@@ -317,9 +317,8 @@ window.OtonomReplay = (() => {
 		/** Beside the operation's name: that this is not live, or why the replay does not go on. */
 		function renderNote() {
 			const error = session.error();
-			// The zones of that day are not recorded (until V15), so those on the map must not pass for them.
 			const text = error ? `Kayıt alınamadı: ${error} · yeniden deneniyor`
-				: `canlı veri değil · ${session.isLoading() ? 'kayıt yükleniyor…' : 'yasak bölgeler bugünkü hâliyle'}`;
+				: `canlı veri değil${session.isLoading() ? ' · kayıt yükleniyor…' : ''}`;
 			if (noteEl.textContent !== text) {
 				noteEl.textContent = text;
 			}

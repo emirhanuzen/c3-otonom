@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.Set;
 
 import com.otonomc3.core.config.WebSocketConfig;
-import com.otonomc3.core.geofence.dto.GeoJsonPolygonDto;
+import com.otonomc3.core.geofence.dto.GeofenceCreateRequestDto;
 import com.otonomc3.core.geofence.dto.GeofenceFeatureCollectionDto;
 import com.otonomc3.core.geofence.dto.GeofenceFeatureDto;
 import com.otonomc3.core.geofence.mapper.GeofenceMapper;
@@ -40,7 +40,12 @@ public class GeofenceService {
 
 	public static final String TOPIC = WebSocketConfig.TOPIC_PREFIX + "/geofences";
 
-	private static final Set<String> UPDATABLE_FIELDS = Set.of("active", "validFrom", "validUntil");
+	private static final Set<String> UPDATABLE_FIELDS = Set.of("active", "validFrom", "validUntil",
+			"floorM", "ceilingM", "altitudeRef");
+	/** Above any ceiling an operator could mean, and any aircraft of the fleet (m). */
+	private static final double MAX_ALTITUDE_M = 20_000;
+	/** Below the lowest land on Earth, for a floor above mean sea level (m). */
+	private static final double MIN_MSL_M = -500;
 
 	private final GeofenceRepository repository;
 	private final SimpMessageSendingOperations messagingTemplate;
@@ -61,12 +66,12 @@ public class GeofenceService {
 	}
 
 	/**
-	 * All zones, effective or not, ordered by id.
+	 * All zones that are not deleted, effective or not, ordered by id.
 	 *
 	 * @param at the time properties.effective is computed for
 	 */
 	public GeofenceFeatureCollectionDto findAll(Instant at) {
-		return GeofenceFeatureCollectionDto.of(repository.findAllByOrderByIdAsc().stream()
+		return GeofenceFeatureCollectionDto.of(repository.findAllByDeletedAtIsNullOrderByIdAsc().stream()
 				.map(entity -> mapper.toFeature(entity, at))
 				.toList());
 	}
@@ -74,27 +79,31 @@ public class GeofenceService {
 	/**
 	 * Creates an active operator zone.
 	 *
-	 * @param kind TEMPORARY or MISSION; null means TEMPORARY
 	 * @throws InvalidGeofenceException when the kind is PERMANENT, validUntil is not after validFrom,
-	 *                                  or the polygon is malformed, not valid (ST_IsValid) or larger than 50 km²
+	 *                                  the ceiling is not above the floor, or the polygon is malformed, not valid (ST_IsValid) or larger than 50 km²
 	 */
-	public GeofenceFeatureDto create(String name, GeoJsonPolygonDto geoJson, GeofenceKind kind, Instant validFrom,
-			Instant validUntil) {
+	public GeofenceFeatureDto create(GeofenceCreateRequestDto request) {
+		GeofenceKind kind = request.kind();
 		if (kind == GeofenceKind.PERMANENT) {
 			throw new InvalidGeofenceException("kind must be TEMPORARY or MISSION; PERMANENT zones are only imported");
 		}
-		checkValidity(validFrom, validUntil);
-		Polygon polygon = GeofenceValidator.toPolygon(geoJson);
+		checkValidity(request.validFrom(), request.validUntil());
+		AltitudeReference altitudeRef = request.altitudeRef() == null ? AltitudeReference.AGL : request.altitudeRef();
+		checkAltitude(request.floorM(), request.ceilingM(), altitudeRef);
+		Polygon polygon = GeofenceValidator.toPolygon(request.polygon());
 		checkInDatabase(polygon);
 
 		GeofenceEntity entity = new GeofenceEntity();
-		entity.setName(name.trim());
+		entity.setName(request.name().trim());
 		entity.setArea(polygon);
 		entity.setActive(true);
 		entity.setKind(kind == null ? GeofenceKind.TEMPORARY : kind);
 		entity.setSource(GeofenceSource.OPERATOR);
-		entity.setValidFrom(validFrom);
-		entity.setValidUntil(validUntil);
+		entity.setValidFrom(request.validFrom());
+		entity.setValidUntil(request.validUntil());
+		entity.setFloorM(request.floorM());
+		entity.setCeilingM(request.ceilingM());
+		entity.setAltitudeRef(altitudeRef);
 		Instant now = clock.instant();
 		entity.setCreatedAt(now);
 		GeofenceFeatureDto created = mapper.toFeature(repository.save(entity), now);
@@ -104,22 +113,25 @@ public class GeofenceService {
 
 	/**
 	 * Changes the given fields: active (true/false), validFrom and validUntil (an
-	 * ISO 8601 time, or null to remove the bound). Fields left out stay as they are.
+	 * ISO 8601 time, or null to remove the bound), floorM and ceilingM (metres, or
+	 * null to remove the bound) and altitudeRef. Fields left out stay as they are.
 	 *
 	 * @throws GeofenceNotFoundException  when the zone does not exist
 	 * @throws PermanentGeofenceException when the zone is PERMANENT
 	 * @throws InvalidGeofenceException   when a field is unknown or has a wrong value, no field is
-	 *                                    given, or validUntil would not be after validFrom
+	 *                                    given, validUntil would not be after validFrom, or the ceiling
+	 *                                    would not be above the floor
 	 */
 	public GeofenceFeatureDto update(long id, Map<String, Object> changes) {
 		GeofenceEntity entity = loadChangeable(id);
 		if (changes == null || changes.isEmpty()) {
-			throw new InvalidGeofenceException("at least one of active, validFrom, validUntil is required");
+			throw new InvalidGeofenceException("En az bir alan verilmeli: active, validFrom, validUntil, floorM, "
+					+ "ceilingM, altitudeRef");
 		}
 		for (String field : changes.keySet()) {
 			if (!UPDATABLE_FIELDS.contains(field)) {
-				throw new InvalidGeofenceException("unknown field " + field + "; only active, validFrom and validUntil "
-						+ "can be changed");
+				throw new InvalidGeofenceException("Bilinmeyen alan: " + field + "; yalnız active, validFrom, validUntil, "
+						+ "floorM, ceilingM ve altitudeRef değiştirilebilir");
 			}
 		}
 		if (changes.containsKey("active")) {
@@ -135,18 +147,31 @@ public class GeofenceService {
 			entity.setValidUntil(instant(changes.get("validUntil"), "validUntil"));
 		}
 		checkValidity(entity.getValidFrom(), entity.getValidUntil());
+		if (changes.containsKey("floorM")) {
+			entity.setFloorM(metres(changes.get("floorM"), "floorM"));
+		}
+		if (changes.containsKey("ceilingM")) {
+			entity.setCeilingM(metres(changes.get("ceilingM"), "ceilingM"));
+		}
+		if (changes.containsKey("altitudeRef")) {
+			entity.setAltitudeRef(altitudeRef(changes.get("altitudeRef")));
+		}
+		checkAltitude(entity.getFloorM(), entity.getCeilingM(), entity.getAltitudeRef());
 		GeofenceFeatureDto updated = mapper.toFeature(repository.save(entity), clock.instant());
 		publish();
 		return updated;
 	}
 
 	/**
+	 * Takes the zone out of force for good. Its row stays, marked with the time, so that the replay of an earlier
+	 * flight still shows it (docs/design/3d-gorunum.md, K2).
+	 *
 	 * @throws GeofenceNotFoundException  when the zone does not exist
 	 * @throws PermanentGeofenceException when the zone is PERMANENT
 	 */
 	public void delete(long id) {
 		loadChangeable(id);
-		if (repository.deleteGeofence(id) == 0) {
+		if (repository.softDelete(id, clock.instant()) == 0) {
 			throw new GeofenceNotFoundException(id);
 		}
 		publish();
@@ -176,7 +201,9 @@ public class GeofenceService {
 	}
 
 	private GeofenceEntity loadChangeable(long id) {
-		GeofenceEntity entity = repository.findById(id).orElseThrow(() -> new GeofenceNotFoundException(id));
+		GeofenceEntity entity = repository.findById(id)
+				.filter(found -> found.getDeletedAt() == null)
+				.orElseThrow(() -> new GeofenceNotFoundException(id));
 		if (entity.getKind() == GeofenceKind.PERMANENT) {
 			throw new PermanentGeofenceException(id);
 		}
@@ -187,6 +214,43 @@ public class GeofenceService {
 		if (validFrom != null && validUntil != null && !validUntil.isAfter(validFrom)) {
 			throw new InvalidGeofenceException("validUntil (" + validUntil + ") must be after validFrom (" + validFrom + ")");
 		}
+	}
+
+	/** The ceiling has to be above the floor, or above the ground when there is no floor (AGL). */
+	private static void checkAltitude(Double floorM, Double ceilingM, AltitudeReference ref) {
+		double lowest = ref == AltitudeReference.AGL ? 0 : MIN_MSL_M;
+		checkAltitudeRange(floorM, "Taban", lowest);
+		checkAltitudeRange(ceilingM, "Tavan", lowest);
+		if (ceilingM != null && ceilingM <= (floorM == null ? lowest : floorM)) {
+			throw new InvalidGeofenceException(floorM == null ? "Tavan yerden yüksek olmalı"
+					: "Tavan tabandan yüksek olmalı");
+		}
+	}
+
+	private static void checkAltitudeRange(Double value, String name, double lowest) {
+		if (value != null && !(value >= lowest && value <= MAX_ALTITUDE_M)) {
+			throw new InvalidGeofenceException(String.format(Locale.ROOT, "%s %.0f ile %.0f m arasında olmalı", name,
+					lowest, MAX_ALTITUDE_M));
+		}
+	}
+
+	private static Double metres(Object value, String field) {
+		if (value == null) {
+			return null;
+		}
+		if (value instanceof Number number) {
+			return number.doubleValue();
+		}
+		throw new InvalidGeofenceException(field + " null ya da metre cinsinden bir sayı olmalı");
+	}
+
+	private static AltitudeReference altitudeRef(Object value) {
+		for (AltitudeReference ref : AltitudeReference.values()) {
+			if (ref.name().equals(value)) {
+				return ref;
+			}
+		}
+		throw new InvalidGeofenceException("altitudeRef AGL ya da MSL olmalı");
 	}
 
 	/** null, or an ISO 8601 time with a zone or offset, e.g. 2026-11-08T12:00:00Z or 2026-11-08T15:00:00+03:00. */

@@ -26,6 +26,10 @@
 	const TRAIL_STEP_MS = 1000;
 	const TRAIL_MAX_POINTS = 3000;
 	const TRAIL_PIECES = 10;
+	/** A no-fly zone without a ceiling is drawn this high, and says that it has none. */
+	const OPEN_TOP_M = 1500;
+	/** At least this much of it is drawn when its floor is higher than that. */
+	const OPEN_MIN_M = 500;
 	/** Slower than this over FPS_WINDOW_MS (median): the low quality is switched on. */
 	const MIN_FPS = 20;
 	const FPS_WINDOW_MS = 10_000;
@@ -50,6 +54,76 @@
 	/** @param frame 'TERRAIN': alt is above the ground under the point, 'RELATIVE': above the home */
 	function waypointHeight(frame, homeGround, ground, alt) {
 		return droneHeight(frame === 'TERRAIN' ? ground : homeGround, alt);
+	}
+
+	/**
+	 * The ellipsoid's height at sea level near a place, from the closest home whose ground and altitude above the sea are
+	 * both known: [{ lat, lon, ground, altMsl }]. null without one: a zone given above the sea cannot be placed then.
+	 */
+	function seaLevel(homes, place) {
+		const known = homes.filter((home) => home.ground != null && home.altMsl != null);
+		const [closest] = known.sort((a, b) => distanceM(a, place) - distanceM(b, place));
+		return closest ? closest.ground - closest.altMsl : null;
+	}
+
+	/**
+	 * From where to where a no-fly zone reaches over ground of this height: { bottom, top, open }, open being "no ceiling"
+	 * (drawn up to OPEN_TOP_M). null when it is given above the sea and sea is unknown, or no part of it is above ground.
+	 * @param zone { floorM, ceilingM, altitudeRef: 'AGL' | 'MSL' }, floorM null: from the ground
+	 */
+	function zoneSpan(zone, ground, sea) {
+		const msl = zone.altitudeRef === 'MSL';
+		if (msl && sea == null && (zone.floorM != null || zone.ceilingM != null)) {
+			return null;
+		}
+		const base = msl ? sea : ground;
+		const bottom = zone.floorM == null ? ground : Math.max(ground, base + zone.floorM);
+		const open = zone.ceilingM == null;
+		const top = open ? Math.max(ground + OPEN_TOP_M, bottom + OPEN_MIN_M) : base + zone.ceilingM;
+		return top > bottom ? { bottom, top, open } : null;
+	}
+
+	/** "Taban yer · Tavan yok", "Taban 50 m · Tavan 120 m (yerden)" or "... (deniz seviyesinden)". */
+	function zoneAltitudeText({ floorM, ceilingM, altitudeRef }) {
+		const msl = altitudeRef === 'MSL';
+		const fromGround = floorM == null || (!msl && floorM === 0);
+		const floor = fromGround ? 'Taban yer' : `Taban ${Math.round(floorM)} m`;
+		const ceiling = ceilingM == null ? 'Tavan yok' : `Tavan ${Math.round(ceilingM)} m`;
+		const from = fromGround && ceilingM == null ? '' : (msl ? ' (deniz seviyesinden)' : ' (yerden)');
+		return `${floor} · ${ceiling}${from}`;
+	}
+
+	/** count points on a circle round a place, from the north clockwise; the first is not repeated. */
+	function circlePoints({ lat, lon }, radiusM, count = 64) {
+		return Array.from({ length: count }, (_, i) => {
+			const angle = i / count * 2 * Math.PI;
+			return { lat: lat + radiusM * Math.cos(angle) / M_PER_DEG_LAT,
+				lon: lon + radiusM * Math.sin(angle) / (M_PER_DEG_LAT * Math.cos(lat * RAD)) };
+		});
+	}
+
+	// --- Collision protection cylinders ---------------------------------------------------------------
+
+	/**
+	 * The cylinders round a drone: [{ radius, halfHeight, tone, fill, dashed }] in metres, sizes from the core's settings
+	 * (GET /api/ui/config, conflict). With a WARNING the warning one; with a CRITICAL the critical one inside it, the outer
+	 * dashed. Without an alarm none, or with always the warning one in neutral, edge only. None while the sizes are unknown.
+	 * @param severity of the drone's highest active collision alarm, null without one
+	 */
+	function protectionCylinders(severity, thresholds, always = false) {
+		if (!thresholds || (severity === null && !always)) {
+			return [];
+		}
+		const outer = { radius: thresholds.warnHorizontalM, halfHeight: thresholds.warnVerticalM };
+		if (severity === null) {
+			return [{ ...outer, tone: '--text-3', fill: 0, dashed: false }];
+		}
+		const critical = severity === 'CRITICAL';
+		return [
+			{ ...outer, tone: '--warn', fill: 0.08, dashed: critical },
+			...(critical ? [{ radius: thresholds.criticalHorizontalM, halfHeight: thresholds.criticalVerticalM, tone: '--crit',
+				fill: 0.08, dashed: false }] : []),
+		];
 	}
 
 	// --- Orientation ------------------------------------------------------------------------------
@@ -204,17 +278,42 @@
 		return kept.slice(-TRAIL_MAX_POINTS);
 	}
 
-	/** The trail in up to TRAIL_PIECES connected pieces that fade with age: [{ points, opacity }], oldest first. */
-	function trailPieces(points, maxOpacity) {
-		const legs = points.length - 1;
+	/**
+	 * A recorded trail's pieces ([lat, lon, altRel], cut at gaps: replay-logic.js) as { lat, lon, altRel } with at most
+	 * TRAIL_MAX_POINTS in all, evenly thinned; both ends of every piece stay.
+	 */
+	function thinPieces(pieces, maxPoints = TRAIL_MAX_POINTS) {
+		const known = pieces.map((piece) => piece.filter((point) => point[2] != null));
+		const step = Math.max(1, Math.ceil(known.reduce((sum, piece) => sum + piece.length, 0) / maxPoints));
+		return known.filter((piece) => piece.length > 0)
+			.map((piece) => piece.filter((_, i) => i % step === 0 || i === piece.length - 1)
+				.map(([lat, lon, altRel]) => ({ lat, lon, altRel })));
+	}
+
+	/**
+	 * The trail in up to TRAIL_PIECES steps that fade with age: [{ points, opacity }], oldest first.
+	 * @param trail its connected parts, oldest first: one, or more when a replay's record has gaps, which stay open
+	 */
+	function trailPieces(trail, maxOpacity) {
+		const legs = trail.reduce((sum, part) => sum + Math.max(0, part.length - 1), 0);
 		if (legs < 1) {
 			return [];
 		}
 		const count = Math.min(TRAIL_PIECES, legs);
-		return Array.from({ length: count }, (_, i) => ({
-			points: points.slice(Math.floor(i * legs / count), Math.floor((i + 1) * legs / count) + 1),
-			opacity: maxOpacity * (i + 1 + TRAIL_PIECES - count) / TRAIL_PIECES,
-		}));
+		const result = [];
+		let before = 0;
+		trail.forEach((part) => {
+			const partLegs = Math.max(0, part.length - 1);
+			for (let i = 0; i < count; i++) {
+				const from = Math.max(0, Math.floor(i * legs / count) - before);
+				const to = Math.min(partLegs, Math.floor((i + 1) * legs / count) - before);
+				if (to > from) {
+					result.push({ points: part.slice(from, to + 1), opacity: maxOpacity * (i + 1 + TRAIL_PIECES - count) / TRAIL_PIECES });
+				}
+			}
+			before += partLegs;
+		});
+		return result;
 	}
 
 	/**
@@ -273,6 +372,11 @@
 		distanceM,
 		droneHeight,
 		waypointHeight,
+		seaLevel,
+		zoneSpan,
+		zoneAltitudeText,
+		circlePoints,
+		protectionCylinders,
 		modelAngles,
 		sampleOf,
 		interpolate,
@@ -286,6 +390,7 @@
 		followAngles,
 		followOf,
 		thinTrail,
+		thinPieces,
 		trailPieces,
 		alongLeg,
 		sourcePlan,

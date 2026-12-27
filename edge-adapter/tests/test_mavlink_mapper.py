@@ -147,6 +147,12 @@ def test_mission_current_gives_the_mission_seq():
     assert to_telemetry(1, state_with(heartbeat())).status.mission_seq is None
 
 
+def test_the_rtl_altitude_goes_into_the_status():
+    assert to_telemetry(1, state_with(heartbeat()), rtl_altitude_m=130.0).status.rtl_altitude_m == 130.0
+    assert to_telemetry(1, DroneState(), rtl_altitude_m=130.0).status.rtl_altitude_m == 130.0
+    assert to_telemetry(1, state_with(heartbeat())).status.rtl_altitude_m is None
+
+
 def test_home_position_gives_the_home():
     home = mavlink.MAVLink_home_position_message(
         latitude=386125000, longitude=392850000, altitude=1010500, x=0, y=0, z=0, q=[1, 0, 0, 0],

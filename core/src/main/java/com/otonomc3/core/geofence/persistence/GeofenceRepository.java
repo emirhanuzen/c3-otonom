@@ -15,10 +15,11 @@ public interface GeofenceRepository extends JpaRepository<GeofenceEntity, Long> 
 	 * The condition of an effective zone in SQL, for the alias {@code g} and a
 	 * timestamptz parameter {@code :at}. GeofenceEntity.isEffective is the same rule in Java.
 	 */
-	String EFFECTIVE = "g.active AND (g.valid_from IS NULL OR g.valid_from <= :at)"
+	String EFFECTIVE = "g.active AND g.deleted_at IS NULL AND (g.valid_from IS NULL OR g.valid_from <= :at)"
 			+ " AND (g.valid_until IS NULL OR g.valid_until > :at)";
 
-	List<GeofenceEntity> findAllByOrderByIdAsc();
+	/** Every zone that is not deleted. */
+	List<GeofenceEntity> findAllByDeletedAtIsNullOrderByIdAsc();
 
 	/** Ids of the zones effective at {@code at}, ordered. */
 	@Query(value = "SELECT g.id FROM geofence g WHERE " + EFFECTIVE + " ORDER BY g.id", nativeQuery = true)
@@ -42,11 +43,25 @@ public interface GeofenceRepository extends JpaRepository<GeofenceEntity, Long> 
 			+ " ORDER BY g.id", nativeQuery = true)
 	List<String> findEffectiveNamesAt(@Param("lat") double lat, @Param("lon") double lon, @Param("at") Instant at);
 
-	/** @return 0 when the geofence does not exist */
+	/**
+	 * The zones the flight replay needs, deleted ones included: those that existed and whose validity window was
+	 * open at some moment of [from, to], ordered by id.
+	 */
+	@Query(value = "SELECT g.* FROM geofence g WHERE g.created_at <= :to"
+			+ " AND (g.deleted_at IS NULL OR g.deleted_at > :from)"
+			+ " AND (g.valid_from IS NULL OR g.valid_from <= :to)"
+			+ " AND (g.valid_until IS NULL OR g.valid_until > :from) ORDER BY g.id", nativeQuery = true)
+	List<GeofenceEntity> findWithin(@Param("from") Instant from, @Param("to") Instant to);
+
+	/**
+	 * Marks the zone deleted; its row stays for the flight replay.
+	 *
+	 * @return 0 when the geofence does not exist or is already deleted
+	 */
 	@Transactional
 	@Modifying
-	@Query("DELETE FROM GeofenceEntity g WHERE g.id = :id")
-	int deleteGeofence(@Param("id") long id);
+	@Query(value = "UPDATE geofence SET deleted_at = :at WHERE id = :id AND deleted_at IS NULL", nativeQuery = true)
+	int softDelete(@Param("id") long id, @Param("at") Instant at);
 
 	/**
 	 * Lets PostGIS judge a polygon before it is stored.

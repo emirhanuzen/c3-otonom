@@ -85,6 +85,7 @@ def build_snapshot(telemetry, session_id, seq, timestamp):
             "fenceBreached": telemetry.status.fence_breached,
             "fenceBreachCount": telemetry.status.fence_breach_count,
             "missionSeq": telemetry.status.mission_seq,
+            "rtlAltitudeM": _round(telemetry.status.rtl_altitude_m, SIM_FAULT_DIGITS),
         },
         "home": {
             "lat": _round(telemetry.home.lat, LATLON_DIGITS),

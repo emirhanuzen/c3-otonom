@@ -120,7 +120,8 @@ Anlık görüntüler önce bellekteki sınırlı bir tampona (outbox) yazılır 
   "battery": {"percent": 97, "voltage": 12.58},
   "gps": {"fixType": 3, "satellites": 10, "lat": 38.6063, "lon": 39.2914, "altMsl": 1013.1, "groundSpeed": 22.0,
           "hdop": 0.79},
-  "status": {"mode": "AUTO", "armed": true, "fenceBreached": false, "fenceBreachCount": 0, "missionSeq": 3},
+  "status": {"mode": "AUTO", "armed": true, "fenceBreached": false, "fenceBreachCount": 0, "missionSeq": 3,
+             "rtlAltitudeM": 130.0},
   "home": {"lat": 38.6061, "lon": 39.2912, "altMsl": 912.0},
   "attitude": {"roll": -12.3, "pitch": 3.1},
   "terrain": {"terrainHeight": 1012.3, "agl": 85.1, "terrainStatus": "OK"},
@@ -141,6 +142,7 @@ Anlık görüntüler önce bellekteki sınırlı bir tampona (outbox) yazılır 
 - `velocity.vn`, `velocity.ve`, `velocity.vd` (m/s), MAVLink `GLOBAL_POSITION_INT.vx/vy/vz`'den (cm/s -> m/s) gelen yere göre hızdır: kuzey, doğu ve **aşağı** (alçalırken pozitif). Gövde yönünden (`heading`) farklı olarak rüzgârdaki yengeç açısını da içerir; core'un İHA'lar arası çarpışma tahmini bunu kullanır. Mesaj gelmediyse `null`. Şema sürümü değişmeden eklendi.
 - `attitude` (`roll`, `pitch`, derece), MAVLink `ATTITUDE` mesajından gelir (radyan -> derece); şema sürümü değişmeden geriye uyumlu olarak eklendi. Bilinmiyorsa `null`.
 - `terrain` MAVLink `TERRAIN_REPORT`'tan gelir: `terrainHeight` zeminin MSL yüksekliği, `agl` zeminden yükseklik, `terrainStatus` `OK` / `PENDING` (bloklar yükleniyor, yükseklikler `null`) / `UNAVAILABLE` (rapor yok). `navigation` `NAV_CONTROLLER_OUTPUT`'tan gelir: `xtrackError` çizgiden sapma (m, işaretli), `wpDist` yol noktasına uzaklık (m). İkisi de şema sürümü değişmeden eklendi.
+- `status.rtlAltitudeM` İHA'nın eve dönüş irtifasıdır (m, home'a göre): adaptörün gördüğü son `RTL_ALTITUDE` (eski firmware'de `ALT_HOLD_RTL`, cm'den çevrilir) `PARAM_VALUE`'su. Gerçek uçakta da doludur. Henüz okunmadıysa ya da parametre negatifse (`-1`: İHA bulunduğu irtifada döner) `null`. Geriye uyumlu eklendi, `schemaVersion` 2 kalır.
 - `simFaults` SITL'de açık arıza enjeksiyonlarıdır (FAULT_* komutları). Adaptör `SIM_BATT_CAP_AH`, `BATT_AMP_PERVLT`, GPS anahtarı ve eve dönüş irtifasını (`RTL_ALTITUDE`, yoksa `ALT_HOLD_RTL`) bağlantı her açıldığında (SITL yeniden başlasa da) ve her `FAULT_*` komutundan sonra okur; arızalar kapatılana kadar (her biri kendi `FAULT_*_OFF` komutuyla ya da hepsi `FAULT_RESET` ile) açık kalır. Cevap vermeyen parametrenin alanı `null`, hiçbiri okunamazsa (SITL değil) `simFaults` `null` olur. Şema sürümü değişmeden eklendi; ayrıntı: `docs/contracts/command-v1.md`.
 - `terrainStatus`, `spacing` = 0 ve `pending` = 0 olan raporda da `UNAVAILABLE` olur. ArduPilot `TERRAIN_ENABLE` = 0 iken de `TERRAIN_REPORT` gönderir, ama yükseklikleri 0'dır; bu `OK` ve `agl` = 0 sayılmaz.
 - Adaptör her İHA'yı ilk duyduğunda `TERRAIN_ENABLE` ve `TERRAIN_FOLLOW`'u ayarlar ve arazi verisi eksik ya da yükleniyorsa uyarı loglar (`terrain_watch.py`). `ADAPTER_ONBOARD_TERRAIN` = `true` (varsayılan) ise ikisi de 1, `false` ise 0 olur. Otopilotun arazi bloklarını (`TERRAIN_REQUEST` -> `TERRAIN_DATA`) bir yer istasyonu (MAVProxy) karşılar, adaptör karşılamaz. MAVProxy'siz SITL'de `true` bırakılırsa İHA `PreArm: Waiting for terrain data` ile hiç arm edilemez; bu yüzden SITL'de `false` kullanılır (`baslatma-scriptleri/adaptoru-baslat.bat` öyle başlatır). O zaman çekirdek eve göre irtifa kullanır.

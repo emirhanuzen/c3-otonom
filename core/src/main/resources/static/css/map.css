@@ -857,6 +857,38 @@ body.view-3d #map {
 	opacity: var(--stale-opacity);
 }
 
+/* The next click picks a place on the ground (GOTO target, mission waypoint). */
+#map3d.picking-target .view3d-canvas {
+	cursor: crosshair;
+}
+
+#map3d.picking-target .view3d-marks .drone-label {
+	pointer-events: none;
+}
+
+/* Texts and symbols at places of the scene; they look like the 2D map's. */
+.scene-mark {
+	position: absolute;
+	top: 0;
+	left: 0;
+}
+
+.scene-mark.is-stale {
+	opacity: var(--stale-opacity);
+}
+
+.scene-mark.rtl-label {
+	padding: 0 4px;
+	border-radius: var(--radius-badge);
+	background: var(--label-bg);
+	color: var(--text-2);
+	font-family: var(--mono);
+	font-size: 11px;
+	font-variant-numeric: tabular-nums;
+	line-height: 16px;
+	white-space: nowrap;
+}
+
 /* What the 3D view does not show; there as long as it is true, clear of the open drawer. */
 .view3d-notes {
 	position: absolute;
@@ -1400,6 +1432,7 @@ body.replay {
 	stroke-linecap: round;
 }
 
+.scene-mark.impact-label,
 .leaflet-tooltip.impact-label {
 	padding: 1px 5px;
 	border: 1px solid var(--crit);
@@ -1440,6 +1473,7 @@ body.replay {
 .conflict-mark.warn path { stroke: var(--warn); }
 .conflict-mark.crit path { stroke: var(--crit); }
 
+.scene-mark.conflict-label,
 .leaflet-tooltip.conflict-label {
 	padding: 1px 5px;
 	border: 1px solid var(--warn);
@@ -1454,6 +1488,7 @@ body.replay {
 	white-space: nowrap;
 }
 
+.scene-mark.conflict-label.crit,
 .leaflet-tooltip.conflict-label.crit {
 	border-color: var(--crit);
 	color: var(--crit-text);
@@ -1821,6 +1856,15 @@ body.replay {
 	align-items: baseline;
 	justify-content: space-between;
 	gap: 6px;
+}
+
+.alt-box .rtl-row .value {
+	font-size: 12px;
+}
+
+.alt-box .rtl-row.unknown .value {
+	color: var(--text-2);
+	font-weight: 500;
 }
 
 .alt-box .alt-ref {
@@ -2412,6 +2456,7 @@ body.alarms-open .alarm-stack {
 /* --- No-fly zones (geofences.js) ---------------------------------------------------------------------- */
 
 /* Zone name in the middle of its polygon. */
+.scene-mark.geofence-label,
 .leaflet-tooltip.geofence-label {
 	display: inline-flex;
 	align-items: center;
@@ -2443,11 +2488,11 @@ body.alarms-open .alarm-stack {
 	flex: none;
 }
 
-.leaflet-tooltip.geofence-label.kind-permanent .lock-icon { color: var(--zone-perm); }
-.leaflet-tooltip.geofence-label.kind-temporary { box-shadow: inset 2px 0 0 var(--zone-temp); }
-.leaflet-tooltip.geofence-label.kind-mission { box-shadow: inset 2px 0 0 var(--zone-mission); }
-.leaflet-tooltip.geofence-label.kind-permanent { box-shadow: inset 2px 0 0 var(--zone-perm); }
-.leaflet-tooltip.geofence-label.passive { color: var(--text-2); font-weight: 500; box-shadow: none; }
+.geofence-label.kind-permanent .lock-icon { color: var(--zone-perm); }
+:is(.scene-mark, .leaflet-tooltip).geofence-label.kind-temporary { box-shadow: inset 2px 0 0 var(--zone-temp); }
+:is(.scene-mark, .leaflet-tooltip).geofence-label.kind-mission { box-shadow: inset 2px 0 0 var(--zone-mission); }
+:is(.scene-mark, .leaflet-tooltip).geofence-label.kind-permanent { box-shadow: inset 2px 0 0 var(--zone-perm); }
+:is(.scene-mark, .leaflet-tooltip).geofence-label.passive { color: var(--text-2); font-weight: 500; box-shadow: none; }
 
 .geofence-control {
 	display: flex;
@@ -2499,6 +2544,23 @@ body.alarms-open .alarm-stack {
 
 .geofence-name-row input {
 	min-width: 0;
+}
+
+.geofence-altitude-row {
+	display: grid;
+	grid-template-columns: 1fr 1fr auto;
+	gap: 8px;
+}
+
+.geofence-altitude-row input {
+	width: 100%;
+	min-width: 0;
+}
+
+.geofence-altitude-note {
+	margin: 0;
+	color: var(--text-2);
+	font-size: 12px;
 }
 
 .geofence-form-actions,

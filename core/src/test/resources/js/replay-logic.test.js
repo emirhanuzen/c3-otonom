@@ -420,6 +420,27 @@ const tests = {
 		assertEqual(seen, [[null, 1], ['ROUTE', 1], ['GOTO', 1], [null, 2]], 'over time');
 	},
 
+	'the zones of the moment: drawn by then, not deleted yet, within their validity'() {
+		const zone = (id, times) => ({ id, name: `B${id}`, active: true, createdAt: iso(T0 - MIN), deletedAt: null, validFrom: null,
+			validUntil: null, floorM: 0, ceilingM: null, altitudeRef: 'AGL', ...times });
+		const session = loaded(MIN, { zones: [zone(1, {}), zone(2, { deletedAt: iso(T0 + 20000) }), zone(3, { createdAt: iso(T0 + 10000) }),
+			zone(4, { validFrom: iso(T0 + 15000), validUntil: iso(T0 + 30000) }), zone(5, { active: false })] });
+		const seen = [0, 10000, 19999, 20000, 30000].map((offset) => {
+			session.seek(T0 + offset);
+			return session.zonesAt().map((z) => z.id);
+		});
+		assertEqual(seen, [[1, 2, 5], [1, 2, 3, 5], [1, 2, 3, 4, 5], [1, 3, 4, 5], [1, 3, 5]], 'over time');
+		assertEqual(loaded(MIN).zonesAt(), [], 'an older core sends none');
+	},
+
+	'the way has the altitudes, and its first position is the start'() {
+		const session = loaded(MIN);
+		session.seek(T0 + 30250);
+		assertEqual(session.trail(1, Infinity)[0].every((point) => point[2] === 100), true, 'altitudes');
+		assertEqual(session.startOf(1), { lat: 38, lon: 39 }, 'start');
+		assertEqual(session.startOf(9), null, 'an unknown drone');
+	},
+
 	// --- keys ------------------------------------------------------------------------------------------------
 
 	'P, the arrows and the brackets are the replay\'s; Space is not'() {

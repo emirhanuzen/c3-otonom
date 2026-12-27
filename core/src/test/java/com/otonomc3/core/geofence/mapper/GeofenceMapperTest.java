@@ -75,6 +75,8 @@ class GeofenceMapperTest {
 		entity.setKind(GeofenceKind.PERMANENT);
 		entity.setSource(GeofenceSource.OSM);
 		entity.setExternalId("way/209197903");
+		entity.setFloorM(0.0);
+		entity.setCeilingM(450.0);
 		entity.setCreatedAt(T0.minusSeconds(86400));
 		return entity;
 	}
@@ -98,7 +100,8 @@ class GeofenceMapperTest {
 	private static GeofenceFeatureDto legacyFrom(GeofenceEntity entity, Instant at) {
 		return new GeofenceFeatureDto(GeofenceFeatureDto.TYPE, entity.getId(), legacyGeoJson(entity.getArea()),
 				new GeofenceFeatureDto.Properties(entity.getId(), entity.getName(), entity.isActive(), entity.getKind(),
-						entity.getSource(), entity.getValidFrom(), entity.getValidUntil(), entity.isEffective(at)));
+						entity.getSource(), entity.getValidFrom(), entity.getValidUntil(), entity.getFloorM(),
+						entity.getCeilingM(), entity.getAltitudeRef(), entity.isEffective(at)));
 	}
 
 	/** The body of the removed GeoJsonPolygonDto.from, kept as the reference. */

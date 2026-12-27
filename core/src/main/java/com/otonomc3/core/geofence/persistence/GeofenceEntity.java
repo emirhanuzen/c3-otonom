@@ -2,6 +2,7 @@ package com.otonomc3.core.geofence.persistence;
 
 import java.time.Instant;
 
+import com.otonomc3.core.geofence.service.AltitudeReference;
 import com.otonomc3.core.geofence.service.GeofenceKind;
 import com.otonomc3.core.geofence.service.GeofenceSource;
 import jakarta.persistence.Column;
@@ -21,8 +22,8 @@ import org.hibernate.type.SqlTypes;
 import org.locationtech.jts.geom.Polygon;
 
 /**
- * One no-fly zone; the schema is in db/migration/V4__create_geofence.sql and
- * V5__geofence_kind_source_validity.sql.
+ * One no-fly zone; the schema is in db/migration/V4__create_geofence.sql,
+ * V5__geofence_kind_source_validity.sql and V15__geofence_altitude.sql.
  */
 @Entity
 @Table(name = "geofence")
@@ -69,15 +70,34 @@ public class GeofenceEntity {
 	@Column(name = "valid_until", columnDefinition = "timestamptz")
 	private Instant validUntil;
 
+	/** Metres above {@link #altitudeRef}; null: from the ground up. Only drawn; the checks ignore the altitude. */
+	@Column(name = "floor_m")
+	private Double floorM;
+
+	/** Metres above {@link #altitudeRef}; null: no ceiling. */
+	@Column(name = "ceiling_m")
+	private Double ceilingM;
+
+	@Enumerated(EnumType.STRING)
+	@Column(name = "altitude_ref", nullable = false, length = 3)
+	private AltitudeReference altitudeRef = AltitudeReference.AGL;
+
 	@Column(name = "created_at", nullable = false, columnDefinition = "timestamptz")
 	private Instant createdAt;
 
 	/**
+	 * When the zone was deleted, or null. Written only by {@link GeofenceRepository#softDelete}, so saving an entity
+	 * read before the delete cannot bring the zone back.
+	 */
+	@Column(name = "deleted_at", insertable = false, updatable = false, columnDefinition = "timestamptz")
+	private Instant deletedAt;
+
+	/**
 	 * Same rule as {@link GeofenceRepository#EFFECTIVE} and the GeofenceChecker query:
-	 * active, validFrom <= at (or none) and at < validUntil (or none).
+	 * active, not deleted, validFrom <= at (or none) and at < validUntil (or none).
 	 */
 	public boolean isEffective(Instant at) {
-		return active
+		return active && deletedAt == null
 				&& (validFrom == null || !validFrom.isAfter(at))
 				&& (validUntil == null || validUntil.isAfter(at));
 	}

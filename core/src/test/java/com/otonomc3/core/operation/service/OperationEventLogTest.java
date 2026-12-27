@@ -23,6 +23,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.otonomc3.core.alarm.dto.AlarmDto;
 import com.otonomc3.core.alarm.rule.AlarmCondition;
 import com.otonomc3.core.alarm.rule.AlarmSeverity;
@@ -50,6 +54,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationEventPublisher;
@@ -400,9 +405,30 @@ class OperationEventLogTest {
 	/** The same with an error of the database itself: the operation the event belongs to does not exist. */
 	@Test
 	void aDatabaseErrorInTheLogDoesNotStopTheCommand() throws Exception {
-		CommandDto command = OperationCommandScope.call(Long.MAX_VALUE,
-				() -> commands.issue(MEMBER, CommandType.RTL, null));
+		// The foreign key error is the point of this test: it is asserted here and kept out of the test log, where it
+		// would read as a fault of the application.
+		CommandDto command;
+		ListAppender<ILoggingEvent> logged = new ListAppender<>();
+		Logger recorder = (Logger) LoggerFactory.getLogger(OperationEventRecorder.class);
+		Logger hibernate = (Logger) LoggerFactory.getLogger("org.hibernate");
+		Level hibernateLevel = hibernate.getLevel();
+		logged.start();
+		recorder.addAppender(logged);
+		recorder.setAdditive(false);
+		hibernate.setLevel(Level.OFF);
+		try {
+			command = OperationCommandScope.call(Long.MAX_VALUE, () -> commands.issue(MEMBER, CommandType.RTL, null));
+		} finally {
+			hibernate.setLevel(hibernateLevel);
+			recorder.setAdditive(true);
+			recorder.detachAppender(logged);
+		}
 
+		assertThat(logged.list).singleElement().satisfies(event -> {
+			assertThat(event.getLevel()).isEqualTo(Level.ERROR);
+			assertThat(event.getFormattedMessage()).startsWith("Could not write to the operation log");
+			assertThat(event.getThrowableProxy().getMessage()).contains("operation_event_operation_id_fkey");
+		});
 		verify(commandPublisher).publish(any());
 		assertThat(commands.find(command.id()).status()).isEqualTo(CommandStatus.PENDING);
 	}

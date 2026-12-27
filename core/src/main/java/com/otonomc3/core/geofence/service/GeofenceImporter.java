@@ -48,8 +48,9 @@ import tools.jackson.databind.json.JsonMapper;
  * <li>A zone is matched by (source = 'OSM', external_id): the feature id, or the
  * feature id + "#" + part number when the feature has several parts. Importing the
  * same data again changes nothing; a changed name or area is updated in place.
- * Zones of an imported feature whose part no longer exists are removed. Zones of
- * features missing from the import are left alone.</li>
+ * Zones of an imported feature whose part no longer exists are removed (marked
+ * deleted). Zones of features missing from the import are left alone.</li>
+ * <li>An imported zone reaches from the ground up without a ceiling.</li>
  * </ul>
  *
  * <p>An import runs in one transaction; the new list is sent to /topic/geofences
@@ -70,10 +71,10 @@ public class GeofenceImporter {
 
 	/** Returns one row (inserted = true/false) when the zone was inserted or changed, none when it was up to date. */
 	private static final String UPSERT_SQL = """
-			INSERT INTO geofence (id, name, area, active, kind, source, external_id, created_at)
+			INSERT INTO geofence (id, name, area, active, kind, source, external_id, floor_m, created_at)
 			VALUES (nextval('geofence_id_seq'), ?, CAST(ST_GeomFromText(?, 4326) AS geography), true,
-			        'PERMANENT', 'OSM', ?, ?)
-			ON CONFLICT (source, external_id) DO UPDATE
+			        'PERMANENT', 'OSM', ?, 0, ?)
+			ON CONFLICT (source, external_id) WHERE deleted_at IS NULL DO UPDATE
 			    SET name = EXCLUDED.name, area = EXCLUDED.area, kind = 'PERMANENT'
 			    WHERE geofence.name IS DISTINCT FROM EXCLUDED.name
 			       OR geofence.kind <> 'PERMANENT'
@@ -83,8 +84,9 @@ public class GeofenceImporter {
 
 	/** Zones of one feature (its id, or its id + "#n") other than the given external ids. */
 	private static final String REMOVE_STALE_SQL = """
-			DELETE FROM geofence
+			UPDATE geofence SET deleted_at = ?
 			WHERE source = 'OSM'
+			  AND deleted_at IS NULL
 			  AND (external_id = ? OR starts_with(external_id, ? || '#'))
 			  AND NOT (external_id = ANY (CAST(? AS text[])))
 			""";
@@ -223,9 +225,10 @@ public class GeofenceImporter {
 					.toArray();
 			removed += jdbcTemplate.update(connection -> {
 				var statement = connection.prepareStatement(REMOVE_STALE_SQL);
-				statement.setString(1, featureId);
+				statement.setObject(1, now);
 				statement.setString(2, featureId);
-				statement.setArray(3, connection.createArrayOf("text", keep));
+				statement.setString(3, featureId);
+				statement.setArray(4, connection.createArrayOf("text", keep));
 				return statement;
 			});
 		}

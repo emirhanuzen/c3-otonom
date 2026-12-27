@@ -2142,6 +2142,32 @@ def test_rtl_altitude_setup_reads_the_fault_state_again(reader, clock):
     assert both.sim_faults(DRONE).low_rtl_altitude is False
 
 
+def test_known_rtl_altitude_follows_every_param_value(rtl_altitude_executor, clock, firmware):
+    executor, (name, factor) = rtl_altitude_executor, firmware
+    assert executor.known_rtl_altitude_m(DRONE) is None
+    executor.tick()
+    answer_rtl_lookup(executor, clock, firmware, 100)
+    assert executor.known_rtl_altitude_m(DRONE) == 100.0          # what the aircraft has, not what is being set
+    executor.on_mavlink(DRONE, rtl_value(firmware, 160))
+    assert executor.known_rtl_altitude_m(DRONE) == 160.0
+    assert executor.known_rtl_altitude_m(4) is None
+
+    # Changed by another ground station, with nothing waiting for it.
+    executor.on_mavlink(DRONE, param_value(name, 120 * factor))
+    assert executor.known_rtl_altitude_m(DRONE) == 120.0
+    executor.on_mavlink(DRONE, param_value("WP_RADIUS", 90))
+    assert executor.known_rtl_altitude_m(DRONE) == 120.0
+    # -1: an RTL keeps the altitude it starts at.
+    executor.on_mavlink(DRONE, param_value(name, -1))
+    assert executor.known_rtl_altitude_m(DRONE) is None
+
+
+def test_known_rtl_altitude_is_forgotten_on_a_new_link(rtl_altitude_executor):
+    rtl_altitude_executor.on_mavlink(DRONE, param_value("RTL_ALTITUDE", 130))
+    rtl_altitude_executor.on_connect(DRONE)
+    assert rtl_altitude_executor.known_rtl_altitude_m(DRONE) is None
+
+
 def test_setups_run_rtl_autoland_then_rtl_altitude_then_battery(reader, clock):
     reader.fleet = {DRONE: object()}
     every = CommandExecutor(reader, monotonic=lambda: clock.monotonic, utcnow=lambda: clock.utc,

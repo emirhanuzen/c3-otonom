@@ -11,6 +11,9 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.otonomc3.core.config.ReplayProperties;
+import com.otonomc3.core.geofence.mapper.GeofenceMapper;
+import com.otonomc3.core.geofence.persistence.GeofenceEntity;
+import com.otonomc3.core.geofence.persistence.GeofenceRepository;
 import com.otonomc3.core.operation.persistence.OperationEntity;
 import com.otonomc3.core.operation.persistence.OperationRepository;
 import com.otonomc3.core.operation.service.OperationEventType;
@@ -23,6 +26,7 @@ import com.otonomc3.core.replay.dto.ReplayHomeDto;
 import com.otonomc3.core.replay.dto.ReplayIntervalDto;
 import com.otonomc3.core.replay.dto.ReplayRouteDto;
 import com.otonomc3.core.replay.dto.ReplayTrackDto;
+import com.otonomc3.core.replay.dto.ReplayZoneDto;
 import com.otonomc3.core.replay.persistence.ReplayRepository;
 import com.otonomc3.core.replay.persistence.ReplayRepository.AlarmRow;
 import com.otonomc3.core.replay.persistence.ReplayRepository.EventRow;
@@ -40,14 +44,18 @@ public class ReplayService {
 
 	private final OperationRepository operations;
 	private final ReplayRepository repository;
+	private final GeofenceRepository geofences;
+	private final GeofenceMapper geofenceMapper;
 	private final ReplayProperties properties;
 	private final JsonMapper jsonMapper;
 	private final Clock clock;
 
-	public ReplayService(OperationRepository operations, ReplayRepository repository, ReplayProperties properties,
-			JsonMapper jsonMapper, Clock clock) {
+	public ReplayService(OperationRepository operations, ReplayRepository repository, GeofenceRepository geofences,
+			GeofenceMapper geofenceMapper, ReplayProperties properties, JsonMapper jsonMapper, Clock clock) {
 		this.operations = operations;
 		this.repository = repository;
+		this.geofences = geofences;
+		this.geofenceMapper = geofenceMapper;
 		this.properties = properties;
 		this.jsonMapper = jsonMapper;
 		this.clock = clock;
@@ -82,7 +90,7 @@ public class ReplayService {
 			routes.addAll(ReplayTimeline.routes(droneId,
 					repository.acceptedCommands(droneId, ReplayTimeline.MOVEMENT_TYPES, to), from, to, jsonMapper));
 			repository.homes(droneId, from, to).forEach(home -> homes.add(
-					new ReplayHomeDto(droneId, home.ts(), home.lat(), home.lon(), home.altMsl())));
+					new ReplayHomeDto(droneId, home.ts(), home.lat(), home.lon(), home.altMsl(), home.rtlAltitudeM())));
 		}
 
 		List<ReplayDroneDto> drones = membership.entrySet().stream()
@@ -92,7 +100,13 @@ public class ReplayService {
 		return new ReplayDto(operation.getId(), operation.getName(), operation.getStatus(), from, to,
 				window.ongoing(), properties.allowedHz(), properties.maxSamples(), drones,
 				ReplayTimeline.pauses(events, from, to), ReplayTimeline.markers(events, alarms, from, to), routes,
-				homes);
+				homes, geofences.findWithin(from, to).stream().map(this::zone).toList());
+	}
+
+	private ReplayZoneDto zone(GeofenceEntity zone) {
+		return new ReplayZoneDto(zone.getId(), zone.getName(), zone.getKind(), zone.getSource(),
+				geofenceMapper.toGeoJson(zone.getArea()), zone.isActive(), zone.getCreatedAt(), zone.getDeletedAt(),
+				zone.getValidFrom(), zone.getValidUntil(), zone.getFloorM(), zone.getCeilingM(), zone.getAltitudeRef());
 	}
 
 	/**

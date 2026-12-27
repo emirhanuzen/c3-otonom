@@ -21,5 +21,7 @@ public record ReplayDto(
 		@Schema(description = "Zaman çubuğu işaretleri: alarmlar ve durum değişiklikleri, eskiden yeniye")
 		List<ReplayMarkerDto> markers,
 		@Schema(description = "İHA'ların uçtuğu planlı rotalar, kabul edilmiş komutlardan") List<ReplayRouteDto> routes,
-		@Schema(description = "İHA'ların home'ları ve değiştikleri anlar") List<ReplayHomeDto> homes) {
+		@Schema(description = "İHA'ların home'ları, RTL irtifaları ve değiştikleri anlar") List<ReplayHomeDto> homes,
+		@Schema(description = "Tekrar aralığında var olmuş yasak bölgeler, sonradan silinenler dahil")
+		List<ReplayZoneDto> zones) {
 }

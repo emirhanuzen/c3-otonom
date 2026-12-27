@@ -51,6 +51,7 @@ public class FencePlanner {
 			CROSS JOIN (SELECT CAST(ST_SetSRID(ST_MakePoint(?, ?), 4326) AS geography) AS point,
 			                   CAST(? AS timestamptz) AS at) AS d
 			WHERE g.active
+			  AND g.deleted_at IS NULL
 			  AND (g.valid_from IS NULL OR g.valid_from <= d.at)
 			  AND (g.valid_until IS NULL OR g.valid_until > d.at)
 			  AND ST_DWithin(g.area, d.point, ?)

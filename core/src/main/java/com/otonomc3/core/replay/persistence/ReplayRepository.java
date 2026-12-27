@@ -57,7 +57,7 @@ public class ReplayRepository {
 			Integer battery, Integer missionSeq, boolean late) {
 	}
 
-	public record HomeRow(Instant ts, double lat, double lon, Double altMsl) {
+	public record HomeRow(Instant ts, double lat, double lon, Double altMsl, Double rtlAltitudeM) {
 	}
 
 	/** The operation's log, oldest first. */
@@ -131,12 +131,13 @@ public class ReplayRepository {
 				ReplayRepository::sample);
 	}
 
-	/** The drone's home at the window's start and every change of it within from <= ts <= to. */
+	/** The drone's home and RTL altitude at the window's start and every change of them within from <= ts <= to. */
 	public List<HomeRow> homes(int droneId, Instant from, Instant to) {
 		return jdbc.query("""
-				SELECT ts, home_lat, home_lon, home_alt_msl
+				SELECT ts, home_lat, home_lon, home_alt_msl, rtl_altitude_m
 				FROM (
-				    SELECT ts, home_lat, home_lon, home_alt_msl,
+				    SELECT ts, home_lat, home_lon, home_alt_msl, rtl_altitude_m,
+				           lag(rtl_altitude_m) OVER w AS prev_rtl,
 				           lag(home_lat) OVER w AS prev_lat, lag(home_lon) OVER w AS prev_lon,
 				           lag(home_alt_msl) OVER w AS prev_alt, row_number() OVER w AS n
 				    FROM telemetry
@@ -145,7 +146,7 @@ public class ReplayRepository {
 				    WINDOW w AS (ORDER BY ts)
 				) h
 				WHERE n = 1 OR home_lat IS DISTINCT FROM prev_lat OR home_lon IS DISTINCT FROM prev_lon
-				   OR home_alt_msl IS DISTINCT FROM prev_alt
+				   OR home_alt_msl IS DISTINCT FROM prev_alt OR rtl_altitude_m IS DISTINCT FROM prev_rtl
 				ORDER BY ts
 				LIMIT :limit
 				""", new MapSqlParameterSource("droneId", droneId)
@@ -153,7 +154,7 @@ public class ReplayRepository {
 				.addValue("to", timestamp(to))
 				.addValue("limit", MAX_HOMES),
 				(rs, i) -> new HomeRow(instant(rs, "ts"), rs.getDouble("home_lat"), rs.getDouble("home_lon"),
-						doubleOrNull(rs, "home_alt_msl")));
+						doubleOrNull(rs, "home_alt_msl"), doubleOrNull(rs, "rtl_altitude_m")));
 	}
 
 	private static SampleRow sample(ResultSet rs, int i) throws SQLException {

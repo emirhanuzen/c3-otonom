@@ -79,6 +79,9 @@ class GeofenceImporterTest {
 		assertThat(rows()).allSatisfy(row -> {
 			assertThat(row.get("kind")).isEqualTo("PERMANENT");
 			assertThat(row.get("source")).isEqualTo("OSM");
+			assertThat(row.get("floor_m")).isEqualTo(0.0);
+			assertThat(row.get("ceiling_m")).isNull();
+			assertThat(row.get("altitude_ref")).isEqualTo("AGL");
 		});
 		assertThat(rows()).extracting(row -> row.get("name")).containsExactly("Kışla", "Askeri alan way-2");
 	}
@@ -119,6 +122,13 @@ class GeofenceImporterTest {
 		assertThat(shrunk.inserted()).isEqualTo(1);
 		assertThat(shrunk.removed()).isEqualTo(2);
 		assertThat(rows()).extracting(row -> row.get("external_id")).containsExactly(prefix + "relation-7");
+
+		// The parts come back: new rows beside the deleted ones, whose lifetimes the replay needs.
+		GeofenceImportResultDto back = importer.importJson(collection(feature("relation-7", "\"name\":\"Alan\"", multi)));
+		assertThat(back.inserted()).isEqualTo(2);
+		assertThat(back.removed()).isEqualTo(1);
+		assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM geofence WHERE deleted_at IS NOT NULL "
+				+ "AND starts_with(external_id, ?)", Integer.class, prefix)).isEqualTo(3);
 	}
 
 	@Test
@@ -202,9 +212,9 @@ class GeofenceImporterTest {
 
 	private List<Map<String, Object>> rows() {
 		return jdbcTemplate.queryForList("""
-				SELECT id, name, kind, source, external_id, active, ST_Area(area) AS area_m2
+				SELECT id, name, kind, source, external_id, active, floor_m, ceiling_m, altitude_ref, ST_Area(area) AS area_m2
 				FROM geofence
-				WHERE source = 'OSM' AND starts_with(external_id, ?)
+				WHERE source = 'OSM' AND starts_with(external_id, ?) AND deleted_at IS NULL
 				ORDER BY external_id
 				""", prefix);
 	}

@@ -27,7 +27,8 @@ public class UiConfigController {
 		this.config = new UiConfigDto(ui.hasCesiumIonToken() ? ui.cesiumIonToken() : null,
 				ui.hasCesiumIonToken() ? TerrainSource.ION : TerrainSource.FLAT, ui.modelMaxDistanceM(),
 				ui.iconMaxDistanceM(), new UiConfigDto.Conflict(conflict.warnHorizontalM(), conflict.warnVerticalM(),
-						conflict.criticalHorizontalM(), conflict.criticalVerticalM()));
+						conflict.criticalHorizontalM(), conflict.criticalVerticalM(),
+						conflict.loiterRadiusM()));
 	}
 
 	@Operation(summary = "Arayüz ayarları",

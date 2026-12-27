@@ -21,10 +21,11 @@ UINT16_UNKNOWN = 65535
 GPS_FIX_3D = 3
 
 
-def to_telemetry(drone_id, state, sim_faults=None):
+def to_telemetry(drone_id, state, sim_faults=None, rtl_altitude_m=None):
     """Build the DroneTelemetry of one aircraft from its DroneState.
 
     sim_faults: the SimFaults the command executor last read from its parameters, or None.
+    rtl_altitude_m: the RTL altitude the command executor last saw in its parameters, or None.
     """
     return DroneTelemetry(
         sim_faults=sim_faults,
@@ -34,7 +35,7 @@ def to_telemetry(drone_id, state, sim_faults=None):
         battery=_battery(state.messages.get("SYS_STATUS")),
         gps=_gps(state.messages.get("GPS_RAW_INT")),
         status=_status(state.messages.get("HEARTBEAT"), state.messages.get("FENCE_STATUS"),
-                       state.messages.get("MISSION_CURRENT")),
+                       state.messages.get("MISSION_CURRENT"), rtl_altitude_m),
         home=_home(state.messages.get("HOME_POSITION")),
         attitude=_attitude(state.messages.get("ATTITUDE")),
         terrain=_terrain(state.messages.get("TERRAIN_REPORT")),
@@ -173,14 +174,15 @@ def _finite(value):
     return float(value) if value is not None and math.isfinite(value) else None
 
 
-def _status(heartbeat, fence, mission_current=None):
+def _status(heartbeat, fence, mission_current=None, rtl_altitude_m=None):
     # FENCE_STATUS only arrives while the autopilot's fence is enabled; without it both stay None.
     fence_breached = bool(fence.breach_status) if fence is not None else None
     fence_breach_count = fence.breach_count if fence is not None else None
     # MISSION_CURRENT.seq: the mission item the autopilot flies to now (0 = home, 1 = first waypoint).
     mission_seq = mission_current.seq if mission_current is not None else None
     if heartbeat is None:
-        return Status(fence_breached=fence_breached, fence_breach_count=fence_breach_count, mission_seq=mission_seq)
+        return Status(fence_breached=fence_breached, fence_breach_count=fence_breach_count, mission_seq=mission_seq,
+                      rtl_altitude_m=rtl_altitude_m)
     return Status(
         # The mode name comes from custom_mode, interpreted per vehicle type.
         mode=mavutil.mode_string_v10(heartbeat),
@@ -188,4 +190,5 @@ def _status(heartbeat, fence, mission_current=None):
         fence_breached=fence_breached,
         fence_breach_count=fence_breach_count,
         mission_seq=mission_seq,
+        rtl_altitude_m=rtl_altitude_m,
     )

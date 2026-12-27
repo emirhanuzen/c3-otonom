@@ -189,7 +189,8 @@ window.OtonomMissions = (() => {
 	 * hooks.droneState(id): the drone's live state (DroneStateResponseDto) or null, for the progress lines.
 	 * hooks.commandBlock(): why no command can be given to any drone now (a flight replay is open), or null; after it
 	 * changed map.js calls refreshBlock().
-	 * hooks.editBlock(): why no mission can be opened in the editor now (the 3D view is open), or null; refreshBlock() too.
+	 * hooks.editBlock(): why no mission can be opened in the editor now, or null; refreshBlock() too.
+	 * hooks.is3d(): the 3D view is open; hooks.pointBlock(): why no waypoint can be added in it, or null.
 	 * hooks.focusPlaces(corners): shows the box of these { lat, lon } in the 3D view; false when that is not open.
 	 * hooks.onMissions(): after the list of missions (list()) changed.
 	 * hooks.obscuredRightPx(), hooks.obscuredLeftPx(): how much of the map's right and left edges the
@@ -919,20 +920,27 @@ window.OtonomMissions = (() => {
 			scheduleValidate();
 		}
 
+		/** In "Görevi taşı" mode the click that ends a drag must not add a waypoint. */
+		const takesPoint = () => Boolean(editor) && !hooks.isMapBusy() && !editor.confirm && !editor.busy && !editor.moving;
+
 		map.on('click', (event) => {
-			// In "Görevi taşı" mode the click that ends a drag must not add a waypoint.
-			if (!editor || hooks.isMapBusy() || editor.confirm || editor.busy || editor.moving) {
+			const latLng = event.latlng.wrap();
+			addWaypoint(latLng.lat, latLng.lng);
+		});
+
+		/** A click on the 2D map or on the 3D view's terrain: the next waypoint, as high as the last one. */
+		function addWaypoint(lat, lon) {
+			if (!takesPoint()) {
 				return;
 			}
 			if (editor.waypoints.length >= MAX_WAYPOINTS) {
 				showError(`En fazla ${MAX_WAYPOINTS} nokta eklenebilir`);
 				return;
 			}
-			const latLng = event.latlng.wrap();
 			const alt = editor.waypoints.at(-1)?.alt ?? DEFAULT_ALT_M;
-			editor.waypoints.push({ lat: round7(latLng.lat), lon: round7(latLng.lng), alt });
+			editor.waypoints.push({ lat: round7(lat), lon: round7(lon), alt });
 			changed();
-		});
+		}
 
 		function renderMarkers() {
 			editLayer.eachLayer((layer) => {
@@ -1358,8 +1366,9 @@ window.OtonomMissions = (() => {
 
 			moveEl.textContent = editor.moving ? 'TAŞIMAYI BİTİR' : 'GÖREVİ TAŞI';
 			moveEl.classList.toggle('active', editor.moving);
-			moveEl.disabled = busy || count === 0;
-			moveEl.title = busyReason ?? tooFew ?? '';
+			const in3d = hooks.is3d();
+			moveEl.disabled = busy || count === 0 || in3d;
+			moveEl.title = busyReason ?? (in3d ? "Görev 2D'de taşınır" : tooFew ?? '');
 			const selected = hooks.selectedDroneId();
 			toDroneEl.disabled = busy || count === 0 || selected == null;
 			toDroneEl.title = busyReason ?? tooFew ?? (selected == null
@@ -1368,6 +1377,8 @@ window.OtonomMissions = (() => {
 			hintEl.textContent = editor.moving
 				? 'Görevi çizgisinden veya bir noktasından tutup sürükleyin; şekli ve irtifalar korunur. Boş alanda '
 					+ 'sürüklemek haritayı kaydırır. Bitirmek için "Taşımayı bitir" veya ESC.'
+				: in3d ? hooks.pointBlock() ?? "Nokta eklemek için araziye tıklayın; son noktanın irtifasını alır. Taşıma, irtifa ve "
+					+ `silme 2D'de yapılır.${Number(droneEl.value) ? '' : ' İHA seçilene kadar noktalar yerden bu yükseklikte çizilir.'}`
 				: 'Nokta eklemek için haritaya tıklayın. Noktayı sürükleyerek taşıyın, tıklayarak irtifasını '
 					+ 'değiştirin veya silin.';
 
@@ -1750,6 +1761,38 @@ window.OtonomMissions = (() => {
 			updateProgress,
 			launchLabel,
 			isEditing: () => editor !== null,
+			takesPoint,
+			addWaypoint,
+			/** The 3D view opened or closed: moving the whole mission is done on the 2D map only. */
+			viewChanged: () => {
+				if (hooks.is3d()) {
+					stopMoving();
+				}
+				if (editor) {
+					renderPanel();
+				}
+			},
+			/** The mission in the editor for the 3D view, its legs colored by the validation as in renderLegs(). */
+			draftRoute: () => {
+				if (!editor || editor.waypoints.length === 0) {
+					return null;
+				}
+				const points = editor.waypoints.map((p) => ({ ...p }));
+				const checked = new Map((currentValidation()?.legs ?? []).map((leg) => [`${leg.from}-${leg.to}`, leg]));
+				const kind = (leg) => (leg ? (leg.blocked ? 'blocked' : 'clear') : 'pending');
+				const legs = points.slice(1).map((_, i) => ({ from: i, to: i + 1 }));
+				if (editor.loop && points.length >= 2) {
+					legs.push({ from: points.length - 1, to: 0 });
+				}
+				legs.forEach((leg) => {
+					leg.kind = kind(checked.get(`${leg.from}-${leg.to}`));
+				});
+				const droneId = Number(droneEl.value) || null;
+				// Without a drone there is no home to measure from: over the ground, which the hint says.
+				const frame = droneId === null ? 'TERRAIN' : Logic.altitudeFrame(settings.altitudeFrame, hooks.droneState(droneId));
+				return { id: 'mission-draft', key: JSON.stringify([points, legs, droneId]), droneId, tone: '--accent', points, legs, frame,
+					numbered: 'always' };
+			},
 			/** The assigned missions for the 3D view (hooks.routes of view3d.js). */
 			assignedRoutes: () => [...assignments.values()].flatMap((assignment) => {
 				const mission = missions.find((m) => m.id === assignment.missionId);

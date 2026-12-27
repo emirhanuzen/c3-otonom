@@ -61,8 +61,7 @@ public interface TelemetryMapper {
 	@Mapping(target = "homeAltMsl", source = "message.home.altMsl")
 	@Mapping(target = "terrainHeight", source = "message", qualifiedByName = "terrainHeight")
 	@Mapping(target = "missionSeq", source = "message.status.missionSeq")
-	// K6: until the edge adapter sends status.rtlAltitudeM (phase 4), only the simulator's value is known.
-	@Mapping(target = "rtlAltitudeM", source = "message.simFaults.rtlAltitudeM")
+	@Mapping(target = "rtlAltitudeM", source = "message", qualifiedByName = "rtlAltitude")
 	TelemetryEntity toEntity(TelemetryMessageDto message, Instant receivedAt, boolean late);
 
 	/** Null unless both lat and lon are known. */
@@ -81,6 +80,11 @@ public interface TelemetryMapper {
 		return terrain != null && TelemetryMessageDto.TERRAIN_OK.equals(terrain.terrainStatus())
 				? terrain.terrainHeight()
 				: null;
+	}
+
+	@Named("rtlAltitude")
+	default Double rtlAltitude(TelemetryMessageDto message) {
+		return message.knownRtlAltitudeM();
 	}
 
 	/** Null when the position is unknown. */

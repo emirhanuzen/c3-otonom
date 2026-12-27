@@ -221,6 +221,8 @@
 			alarms: new Map(),
 			/** alarmId -> { line, label, dash1, dash2, mark } on conflictLayer. */
 			conflictDrawings: new Map(),
+			/** What drawConflicts drew last, for the 3D view: { conflict, severity, nowMs }. */
+			conflictsShown: [],
 			/**
 			 * All trail pieces, so they can be shown or hidden together. They are in Leaflet's overlay pane, below the
 			 * marker pane, so plane icons and their labels always stay above the trails.
@@ -289,10 +291,11 @@
 	let operations = null;
 	/** Set last (replay.js: the time bar and the replay's data). */
 	let replay = null;
-	/** Set after replay (view3d.js: the 3D view of the live drones). */
+	/** Set after replay (view3d.js: the 3D view of the same drones). */
 	let view3d = null;
-	/** What needs clicks on the 2D map is off in 3D (docs/design/3d-gorunum.md 4.2). */
-	const mapClickBlock = () => (view3d?.isOpen() ? "Bölge çizimi ve hedef seçimi 2D'de yapılır" : null);
+	/** Zones are drawn on the 2D map only; a GOTO target or waypoint is picked in 3D too, when its terrain can be read. */
+	const zoneDrawBlock = () => (view3d?.isOpen() ? "Bölge çizimi 2D'de yapılır (V)" : null);
+	const groundPickBlock = () => view3d?.pickBlock() ?? null;
 	const focusPlaces = (corners) => view3d?.focusPlaces(corners) ?? false;
 
 	const geofences = window.OtonomGeofences.attach(map, {
@@ -303,7 +306,7 @@
 			queueMicrotask(() => view3d?.refreshBlock());
 		},
 		onDrawEnd: () => view3d?.refreshBlock(),
-		drawBlock: mapClickBlock,
+		drawBlock: zoneDrawBlock,
 		focusPlaces,
 		controlEl: document.querySelector('.zone-body'),
 		obscuredLeftPx: () => window.OtonomLayout.coveredLeftPx(map.getContainer()),
@@ -588,6 +591,8 @@
 							<span class="value" data-field="agl"></span></span>
 						<span class="alt-row" title="Kalkış (home) noktasına göre"><span class="alt-ref">KALKIŞ</span>
 							<span class="value" data-field="alt"></span></span>
+						<span class="alt-row rtl-row"><span class="alt-ref">RTL</span>
+							<span class="value" data-field="rtl"></span></span>
 						<span class="sub" title="Tırmanma hızı"><svg class="climb-arrow" viewBox="0 0 10 10" aria-hidden="true">
 							<path d="M5 1 L9 8 H1 Z"/></svg><span data-field="climb"></span></span>
 					</div>
@@ -652,6 +657,7 @@
 		card.adiUnknown = cardEl.querySelector('.adi-unknown');
 		card.climbArrow = cardEl.querySelector('.climb-arrow');
 		card.aglRow = cardEl.querySelector('[data-row="agl"]');
+		card.rtlRow = cardEl.querySelector('.rtl-row');
 		card.fields = Object.fromEntries([...cardEl.querySelectorAll('[data-field]')]
 			.map((element) => [element.dataset.field, element]));
 		card.batteryMeter = cardEl.querySelector('.battery-meter');
@@ -701,6 +707,10 @@
 		const agl = terrain?.terrainStatus === 'OK' ? terrain.agl : null;
 		setFieldHtml('agl', Ui.numHtml(agl, 0, 'm'));
 		card.aglRow.title = state.replay ? NOT_RECORDED : terrainReason(terrain);
+		const rtl = state.replay ? replay.session()?.homeAt(state.droneId)?.rtlAltitudeM ?? null : rtlAltitudeOf(state);
+		setFieldHtml('rtl', rtl === null ? 'bilinmiyor' : Ui.numHtml(rtl, 0, 'm'));
+		card.rtlRow.classList.toggle('unknown', rtl === null);
+		card.rtlRow.title = rtl === null ? 'RTL irtifası bilinmiyor' : 'Eve dönüş (RTL) irtifası, kalkış noktasına göre';
 		setFieldHtml('speed', Ui.numHtml(state.velocity?.groundSpeed, 1, 'm/s'));
 		setFieldHtml('airspeed', Ui.numHtml(state.velocity?.airSpeed, 1, 'm/s'));
 		setFieldHtml('climb', Ui.numHtml(state.velocity?.climbRate, 1, 'm/s'));
@@ -982,7 +992,9 @@
 			queueMicrotask(() => view3d?.refreshBlock());
 		},
 		onEditEnd: () => view3d?.refreshBlock(),
-		editBlock: () => (view3d?.isOpen() ? "Görev düzenleme 2D'de yapılır" : null),
+		editBlock: () => null,
+		is3d: () => view3d?.isOpen() ?? false,
+		pointBlock: groundPickBlock,
 		focusPlaces,
 		drones: () => [...drones.values()].map((entry) => ({
 			droneId: entry.state.droneId,
@@ -1067,18 +1079,103 @@
 		};
 	}
 
+	/** RTL_ALTITUDE in metres above the home, or null: of the live state, else of the simulator's parameters. */
+	const rtlAltitudeOf = (state) => state.status?.rtlAltitudeM ?? state.simFaults?.rtlAltitudeM ?? null;
+
+	/** Grows when more of a replay's tracks arrived. */
+	let replayDataVersion = 0;
+
+	/** A drone of the view for the 3D view (hooks.entries of view3d.js). */
+	function sceneEntry(entry) {
+		const { state } = entry;
+		if (!state.replay) {
+			const point = Impact.impactOf(state);
+			return { state, segments: entry.segments, home: state.home ?? null, rtlAltitudeM: rtlAltitudeOf(state),
+				impact: point && { lat: point.lat, lon: point.lon, radiusM: point.radiusM,
+					lines: state.droneId === selectedDroneId ? Impact.detailLines(point) : [Impact.label(point)] } };
+		}
+		const session = replay.session();
+		const home = session?.homeAt(state.droneId) ?? null;
+		return { state, home, rtlAltitudeM: home?.rtlAltitudeM ?? null, impact: null,
+			start: home?.lat == null ? session?.startOf(state.droneId) ?? null : null,
+			pieceKey: `${session?.time()}|${replayDataVersion}`,
+			pieces: () => session?.trail(state.droneId, trailDurationMs) ?? [] };
+	}
+
+	/** The replayed drones' routes of the moment for the 3D view, as drawReplayRoute() draws them. */
+	function replayRoutes() {
+		const session = replay.session();
+		return [...replayed.drones.values()].flatMap(({ state }) => {
+			const route = state.outside ? null : session?.routeAt(state.droneId);
+			if (!route) {
+				return [];
+			}
+			const seq = state.status?.missionSeq ?? null;
+			return [{ id: `replay-${state.droneId}`, key: `${route.commandId}|${route.from}|${seq}`, droneId: state.droneId,
+				points: route.waypoints.map(([lat, lon, alt]) => ({ lat, lon, alt: alt ?? state.position?.altRel ?? 0 })),
+				legs: ReplayLogic.routeLegs(route, seq), frame: route.altFrame, numbered: route.type !== 'GOTO' }];
+		});
+	}
+
+	/** The route of a GOTO that waits for its confirmation, from the drone on. */
+	function previewRoutes() {
+		const { droneId, route, params } = pendingCommand ?? {};
+		const { lat, lon, altRel } = drones.get(droneId)?.state.position ?? {};
+		if (!route || lat == null || altRel == null) {
+			return [];
+		}
+		const points = [{ lat, lon, alt: altRel }, ...route.waypoints.map(([y, x, alt]) => ({ lat: y, lon: x, alt: alt ?? params.alt }))];
+		return [{ id: 'preview', key: JSON.stringify(points), droneId, points, frame: 'RELATIVE', numbered: false,
+			legs: points.slice(1).map((_, i) => ({ from: i, to: i + 1, kind: 'preview' })) }];
+	}
+
+	/** The GOTO targets on the map, sent, waiting for the confirmation or of the replay's moment. */
+	function sceneTargets() {
+		if (view.replay) {
+			return replayRoutes().filter(({ numbered }) => !numbered)
+				.map(({ droneId, points }) => ({ key: `replay-${droneId}`, droneId, lat: points[0].lat, lon: points[0].lon }));
+		}
+		const place = (marker) => ({ lat: marker.getLatLng().lat, lon: marker.getLatLng().lng });
+		return [
+			...[...gotoTargets].map(([droneId, { marker }]) => ({ key: `goto-${droneId}`, droneId, ...place(marker) })),
+			...(pendingCommand?.marker ? [{ key: 'pending', droneId: pendingCommand.droneId, ...place(pendingCommand.marker) }] : []),
+		];
+	}
+
 	const svgUrl = (svg) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 
 	view3d = window.OtonomView3d.attach({
-		entries: () => [...drones.values()],
-		routes: () => [...missions.assignedRoutes(), ...gotoRoutes()],
-		trail: () => ({ visible: live.root.hasLayer(live.trailLayer), durationMs: trailDurationMs }),
+		entries: () => [...view.drones.values()].map(sceneEntry),
+		routes: () => (view.replay ? replayRoutes()
+			: [...missions.assignedRoutes(), ...gotoRoutes(), ...previewRoutes(), missions.draftRoute()].filter(Boolean)),
+		trail: () => ({ visible: view.root.hasLayer(view.trailLayer), durationMs: trailDurationMs }),
+		conflicts: () => view.conflictsShown.map(({ conflict, severity, nowMs }) => ({
+			alarmId: conflict.alarmId, droneId: conflict.droneId, peerDroneId: conflict.peerDroneId, severity,
+			stale: conflict.stale, label: Conflict.lineLabel(conflict, nowMs),
+			approach: Conflict.showsApproach(conflict)
+				? { cpa1: conflict.cpa1, cpa2: conflict.cpa2, label: Conflict.approachLabel(conflict, nowMs) } : null,
+		})),
+		zones: () => geofences.shown(),
+		fences: () => {
+			const status = fenceVisible && !view.replay ? fenceStatuses.get(selectedDroneId) : null;
+			return status?.polygons?.features?.length
+				? { key: `${selectedDroneId}|${JSON.stringify(status.polygons)}`, polygons: status.polygons } : null;
+		},
+		targets: sceneTargets,
+		wantsGround: () => pickingTarget || missions.takesPoint(),
+		onGround: ({ lat, lon }) => {
+			if (pickingTarget) {
+				pickTarget(L.latLng(lat, lon));
+			} else {
+				missions.addWaypoint(lat, lon);
+			}
+		},
 		droneColor: (droneId) => droneColor(droneId),
 		droneLabel: (droneId) => label(droneId),
 		markerText: (state) => markerLabel(state),
 		ageText: (state) => formatAge(state.ageMs),
 		isStale: (state) => isStale(state),
-		hasCritical: (droneId) => highestAlarm(alarms, droneId) === 'CRITICAL',
+		hasCritical: (droneId) => highestAlarm(view.alarms, droneId) === 'CRITICAL',
 		symbol: symbolImage,
 		selectedId: () => selectedDroneId,
 		select: (droneId) => selectDrone(droneId),
@@ -1087,21 +1184,15 @@
 			return { lat, lon: lng, zoom: map.getZoom() };
 		},
 		setMapView: ({ lat, lon, zoom }) => map.setView([lat, lon], zoom, { animate: false }),
-		block: () => {
-			if (replay.isOpen()) {
-				return "Uçuş tekrarı şimdilik yalnız 2D'de";
-			}
-			if (geofences.isDrawing()) {
-				return 'Önce bölge çizimini bitirin veya vazgeçin';
-			}
-			return missions.isEditing() ? 'Önce açık görevi kapatın' : null;
-		},
-		onChange: (open) => {
-			if (open && pickingTarget) {
+		block: () => (geofences.isDrawing() ? 'Önce bölge çizimini bitirin veya vazgeçin' : null),
+		onChange: () => {
+			// A pick that has begun goes on in the other view, unless that has no terrain to pick on.
+			if (pickingTarget && groundPickBlock() !== null) {
 				cancelPendingCommand();
 			}
+			renderPickHint();
 			updateCommandControls();
-			missions.refreshBlock();
+			missions.viewChanged();
 			geofences.refreshBlock();
 		},
 		toast: (kind, title, status, detail, ms) => showToast(kind, title, status, detail, ms),
@@ -1243,7 +1334,9 @@
 			} else {
 				entry.marker.setLatLng(latLng);
 			}
-			view3d.push(state);
+			if (view === live) {
+				view3d.push(state);
+			}
 			addTrailPoint(entry, latLng);
 		}
 
@@ -1634,7 +1727,8 @@
 		commandButtons.forEach((button) => {
 			button.addEventListener('click', () => onCommandButton(button.dataset.command));
 		});
-		confirmYesEl.addEventListener('click', confirmPendingCommand);
+		// Not the function itself: the click event would count as raised.
+		confirmYesEl.addEventListener('click', () => confirmPendingCommand());
 		confirmEl.querySelector('.confirm-no').addEventListener('click', cancelPendingCommand);
 		updateCommandControls();
 	}
@@ -1700,7 +1794,7 @@
 		const online = replayBlock === null && isOnline(selectedDroneId);
 		commandButtons.forEach((button) => {
 			const reason = online ? blockReason(selectedDroneId, button.dataset.command)
-				?? (button.dataset.command === 'GOTO' ? mapClickBlock() : null) : null;
+				?? (button.dataset.command === 'GOTO' ? groundPickBlock() : null) : null;
 			button.disabled = !online || pendingCommand !== null || reason !== null;
 			// A disabled button says why on hover; an enabled one gives its full name.
 			const pendingReason = pendingCommand !== null ? 'Önce bekleyen komutu gönderin veya vazgeçin' : null;
@@ -1769,7 +1863,7 @@
 			return;
 		}
 		if (type === 'GOTO') {
-			if (mapClickBlock() !== null) {
+			if (groundPickBlock() !== null) {
 				return;
 			}
 			startPickingTarget(droneId);
@@ -1802,30 +1896,38 @@
 		}
 	}
 
+	function renderPickHint() {
+		commandHintEl.textContent = `Hedef için ${view3d.isOpen() ? 'araziye' : 'haritaya'} tıklayın · Esc: iptal`;
+	}
+
 	function startPickingTarget(droneId) {
 		geofences.cancelDrawing();
 		pendingCommand = { type: 'GOTO', droneId };
 		pickingTarget = true;
+		renderPickHint();
 		commandHintEl.hidden = false;
 		map.getContainer().classList.add('picking-target');
 		updateCommandControls();
 	}
 
 	map.on('click', (event) => {
-		if (!pickingTarget) {
-			return;
+		if (pickingTarget) {
+			pickTarget(event.latlng.wrap());
 		}
+	});
+
+	/** The GOTO target clicked on the 2D map or on the 3D view's terrain: its route is asked for, then the confirmation. */
+	function pickTarget(latLng) {
 		pickingTarget = false;
 		commandHintEl.hidden = true;
 		map.getContainer().classList.remove('picking-target');
 
-		const latLng = event.latlng.wrap();
 		const { droneId } = pendingCommand;
 		pendingCommand.params = { lat: round7(latLng.lat), lon: round7(latLng.lng), alt: GOTO_DEFAULT_ALT_M };
 		pendingCommand.marker = createTargetMarker(droneId, latLng);
 		askConfirm(pendingCommand, 'Rota hesaplanıyor…', 'Git');
 		previewRoute(pendingCommand);
-	});
+	}
 
 	/** Asks for the route of a GOTO waiting in the confirm box, then shows it there and on the map. */
 	async function previewRoute(command) {
@@ -2566,12 +2668,15 @@
 	/** @param nowMs the source's own time, for the age of stale data */
 	function drawConflicts(source, list, nowMs) {
 		const shown = new Set();
+		source.conflictsShown = [];
 		for (const conflict of Conflict.drawable(list, source.alarms)) {
 			const from = positionOf(source.drones.get(conflict.droneId)?.state ?? {});
 			const to = positionOf(source.drones.get(conflict.peerDroneId)?.state ?? {});
 			if (from && to) {
 				drawConflict(source, conflict, from, to, nowMs);
 				shown.add(conflict.alarmId);
+				source.conflictsShown.push({ conflict, severity: source.alarms.get(conflict.alarmId)?.severity ?? conflict.severity,
+					nowMs });
 			}
 		}
 		for (const [alarmId, drawing] of source.conflictDrawings) {
@@ -2709,10 +2814,8 @@
 	const trailClearEl = document.querySelector('.trail-clear');
 
 	function enterReplay(session) {
-		// The replay is drawn on the 2D map only; first, because leaving 3D moves that map.
-		view3d.close();
 		if (view === live) {
-			savedView = { center: map.getCenter(), zoom: map.getZoom(), droneId: selectedDroneId };
+			savedView = { center: map.getCenter(), zoom: map.getZoom(), droneId: selectedDroneId, view3d: view3d.view() };
 			cancelPendingCommand();
 			geofences.cancelDrawing();
 		}
@@ -2731,11 +2834,17 @@
 		updateFleetSummary();
 	}
 
+	/** Which zones of the replay are on the map. */
+	let replayZonesKey = null;
+
 	function leaveReplay() {
 		selectDrone(null);
+		replayZonesKey = null;
+		geofences.setReplay(null);
 		showSource(live);
 		clearReplay();
 		map.setView(savedView.center, savedView.zoom, { animate: false });
+		view3d.showView(savedView.view3d ?? { lat: savedView.center.lat, lon: savedView.center.lng, zoom: savedView.zoom });
 		if (drones.has(savedView.droneId)) {
 			selectDrone(savedView.droneId);
 		}
@@ -2748,6 +2857,7 @@
 		replayed.drones.clear();
 		replayed.alarms.clear();
 		replayed.conflictDrawings.clear();
+		replayed.conflictsShown = [];
 		replayed.listEl.replaceChildren();
 	}
 
@@ -2772,6 +2882,7 @@
 		missions.refreshBlock();
 		operations.refreshBlock();
 		geofences.refreshBlock();
+		view3d.sourceChanged();
 		view3d.refreshBlock();
 	}
 
@@ -2781,6 +2892,12 @@
 		if (full) {
 			replayed.alarms.clear();
 			active.forEach((alarm, id) => replayed.alarms.set(id, alarm));
+			const zones = session.zonesAt();
+			const key = JSON.stringify(zones.map(({ id, active: on, validUntil }) => [id, on, validUntil]));
+			if (key !== replayZonesKey) {
+				replayZonesKey = key;
+				geofences.setReplay(zones);
+			}
 		}
 		states.forEach((state, droneId) => {
 			const entry = replayed.drones.get(droneId) ?? createEntry(replayed, droneId);
@@ -2798,6 +2915,7 @@
 				entry.marker.setLatLng(latLng);
 			}
 			updateVector(entry);
+			view3d.push(entry.state);
 			if (!full) {
 				return;
 			}
@@ -2815,12 +2933,14 @@
 			updateFleetSummary();
 			updateCommandControls();
 			renderDroneCard();
+			view3d.refresh();
 		}
 	}
 
 	/** More of the tracks arrived. */
 	function showReplayData(session) {
 		const { from, to } = session.summary();
+		replayDataVersion++;
 		const all = L.latLngBounds([]);
 		replayed.drones.forEach((entry, droneId) => {
 			const pieces = session.path(droneId, from, to);
@@ -2831,6 +2951,7 @@
 			replayFitted = true;
 			map.fitBounds(all, { paddingTopLeft: [Layout.coveredLeftPx(map.getContainer()) + 40, 40],
 				paddingBottomRight: [40, 40], maxZoom: 16, animate: false });
+			focusPlaces([all.getSouthWest(), all.getNorthEast()].map((p) => ({ lat: p.lat, lon: p.lng })));
 		}
 	}
 

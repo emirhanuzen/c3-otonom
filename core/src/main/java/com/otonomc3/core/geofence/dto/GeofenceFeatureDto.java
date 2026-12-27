@@ -2,6 +2,7 @@ package com.otonomc3.core.geofence.dto;
 
 import java.time.Instant;
 
+import com.otonomc3.core.geofence.service.AltitudeReference;
 import com.otonomc3.core.geofence.service.GeofenceKind;
 import com.otonomc3.core.geofence.service.GeofenceSource;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -22,6 +23,8 @@ public record GeofenceFeatureDto(
 	 * @param active     switched by the operator; an inactive zone is never effective
 	 * @param validFrom  null: no start time
 	 * @param validUntil null: no end time
+	 * @param floorM     metres above altitudeRef; null: from the ground up
+	 * @param ceilingM   metres above altitudeRef; null: no ceiling
 	 * @param effective  active and inside the validity window at the requested time; only effective zones raise alarms
 	 */
 	public record Properties(
@@ -37,6 +40,13 @@ public record GeofenceFeatureDto(
 			Instant validFrom,
 			@Schema(description = "Bölgenin bittiği an; null: süresiz", example = "2026-11-08T18:00:00Z")
 			Instant validUntil,
+			@Schema(description = "Taban, m (altitudeRef'e göre); null: yerden başlar. Taban ve tavan yalnız 3D görünümde "
+					+ "çizilir; alarm, rota ve otopilot sınırları irtifaya bakmaz", example = "0")
+			Double floorM,
+			@Schema(description = "Tavan, m (altitudeRef'e göre); null: tavan yok", example = "300")
+			Double ceilingM,
+			@Schema(description = "Tabanın ve tavanın dayanağı: AGL (yerden) ya da MSL (deniz seviyesinden)",
+					example = "AGL") AltitudeReference altitudeRef,
 			@Schema(description = "İstenen anda aktif ve geçerlilik aralığında; yalnızca etkin bölgeler alarm üretir",
 					example = "true") boolean effective) {
 	}

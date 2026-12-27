@@ -60,7 +60,8 @@ def test_values_are_rounded():
     assert snap["battery"] == {"percent": 97, "voltage": 12.59}
     assert snap["gps"] == {"fixType": 3, "satellites": 10, "lat": None, "lon": None, "altMsl": None,
                            "groundSpeed": None, "hdop": None}
-    assert snap["status"] == {"mode": "AUTO", "armed": True, "fenceBreached": None, "fenceBreachCount": None, "missionSeq": None}
+    assert snap["status"] == {"mode": "AUTO", "armed": True, "fenceBreached": None, "fenceBreachCount": None, "missionSeq": None,
+                              "rtlAltitudeM": None}
 
 
 def test_unknown_values_are_null():
@@ -74,25 +75,34 @@ def test_unknown_values_are_null():
                            "groundSpeed": None, "hdop": None}
     assert snap["ekf"] == {"flags": None, "velocityVariance": None, "posHorizVariance": None, "posVertVariance": None}
     assert snap["wind"] == {"speed": None, "direction": None}
-    assert snap["status"] == {"mode": None, "armed": None, "fenceBreached": None, "fenceBreachCount": None, "missionSeq": None}
+    assert snap["status"] == {"mode": None, "armed": None, "fenceBreached": None, "fenceBreachCount": None, "missionSeq": None,
+                              "rtlAltitudeM": None}
     # null in the JSON text itself, not just a missing key.
     assert b'"lat":null' in to_json(build_snapshot(DroneTelemetry(drone_id=7), SESSION_ID, 0, TIMESTAMP))
 
 
 def test_armed_false_is_not_null():
     snap = snapshot_of(DroneTelemetry(drone_id=1, status=Status(mode="MANUAL", armed=False)))
-    assert snap["status"] == {"mode": "MANUAL", "armed": False, "fenceBreached": None, "fenceBreachCount": None, "missionSeq": None}
+    assert snap["status"] == {"mode": "MANUAL", "armed": False, "fenceBreached": None, "fenceBreachCount": None, "missionSeq": None,
+                              "rtlAltitudeM": None}
 
 
 def test_fence_status_fields():
     snap = snapshot_of(DroneTelemetry(drone_id=1, status=Status(
         mode="RTL", armed=True, fence_breached=True, fence_breach_count=2)))
-    assert snap["status"] == {"mode": "RTL", "armed": True, "fenceBreached": True, "fenceBreachCount": 2, "missionSeq": None}
+    assert snap["status"] == {"mode": "RTL", "armed": True, "fenceBreached": True, "fenceBreachCount": 2, "missionSeq": None,
+                              "rtlAltitudeM": None}
 
 
 def test_mission_seq():
     snap = snapshot_of(DroneTelemetry(drone_id=3, status=Status(mode="AUTO", armed=True, mission_seq=4)))
     assert snap["status"]["missionSeq"] == 4
+
+
+def test_rtl_altitude_is_in_the_status_without_a_simulator():
+    snap = snapshot_of(DroneTelemetry(drone_id=3, status=Status(mode="AUTO", armed=True, rtl_altitude_m=129.99999)))
+    assert snap["status"]["rtlAltitudeM"] == 130.0
+    assert snap["simFaults"] is None
 
 
 def test_home_is_null_until_known_and_rounded_after():

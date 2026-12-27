@@ -102,7 +102,7 @@
 		<div class="view3d-marks"></div>
 		<div class="view3d-notes">
 			<div class="view3d-terrain-note" hidden></div>
-			<div class="view3d-zone-note">Yasak bölgeler ve uyarı çizgileri yalnız 2D'de çizilir</div>
+			<div class="view3d-zone-note" hidden></div>
 			<div class="view3d-home-note" hidden></div>
 		</div>
 		<div class="view3d-credits"></div>
@@ -211,6 +211,11 @@
 					<label class="control-row switch" title="Daha kaba arazi ve düşük çözünürlük; yavaş bilgisayarda kendiliğinden açılır">
 						<span>Düşük kalite</span>
 						<input type="checkbox" class="view3d-low-quality" role="switch">
+						<span class="switch-track" aria-hidden="true"></span>
+					</label>
+					<label class="control-row switch" title="Kapalıyken silindirler yalnız çarpışma alarmı olan İHA'larda çizilir">
+						<span>Koruma silindirleri: her zaman</span>
+						<input type="checkbox" class="view3d-guards" role="switch">
 						<span class="switch-track" aria-hidden="true"></span>
 					</label>
 					<div class="view3d-info"></div>

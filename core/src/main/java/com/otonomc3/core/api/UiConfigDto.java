@@ -13,16 +13,19 @@ public record UiConfigDto(
 		@Schema(description = "İHA'nın harita simgesiyle çizildiği en büyük kamera uzaklığı (m); ötesinde nokta",
 				example = "30000")
 		double iconMaxDistanceM,
-		@Schema(description = "Çarpışma uyarısının koruma silindirleri (otonom.conflict.*)")
+		@Schema(description = "Çarpışma uyarısının koruma silindirleri ve bekleme dairesinin yarıçapı (otonom.conflict.*)")
 		Conflict conflict) {
 
 	public enum TerrainSource {
 		ION, FLAT
 	}
 
-	/** The protection cylinders: horizontal radius and vertical half height, metres. */
+	/**
+	 * The protection cylinders: horizontal radius and vertical half height, metres; and the radius of the circle a
+	 * drone flies around its home and its target.
+	 */
 	public record Conflict(double warnHorizontalM, double warnVerticalM, double criticalHorizontalM,
-			double criticalVerticalM) {
+			double criticalVerticalM, double loiterRadiusM) {
 	}
 
 	@Override

@@ -134,7 +134,8 @@ def run():
                 for drone_id, state in reader.fresh_drones(config.stale_after_s):
                     if executor.is_link_dropped(drone_id):
                         continue  # FAULT_LINK_DROP: the core must see this aircraft go silent
-                    telemetry = to_telemetry(drone_id, state, executor.sim_faults(drone_id))
+                    telemetry = to_telemetry(drone_id, state, executor.sim_faults(drone_id),
+                                             executor.known_rtl_altitude_m(drone_id))
                     terrain.update(drone_id, telemetry.terrain.status)
                     outbox.append(drone_id, to_json(build_snapshot(telemetry, session_id, seq[drone_id], timestamp)))
                     seq[drone_id] += 1

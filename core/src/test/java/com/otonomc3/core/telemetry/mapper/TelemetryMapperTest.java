@@ -93,7 +93,25 @@ class TelemetryMapperTest {
 		assertThat(entity.getHomeAltMsl()).isEqualTo(1100.0);
 		assertThat(entity.getTerrainHeight()).isEqualTo(1090.0);
 		assertThat(entity.getMissionSeq()).isEqualTo(4);
+		// From an adapter without status.rtlAltitudeM: the simulator's value.
 		assertThat(entity.getRtlAltitudeM()).isEqualTo(130.0);
+	}
+
+	@Test
+	void theRtlAltitudeOfTheStatusIsStoredWithoutASimulator() {
+		assertThat(rtlAltitude(150.0, null)).isEqualTo(150.0);
+		assertThat(rtlAltitude(150.0, 130.0)).isEqualTo(150.0);
+		// -1: the drone keeps its altitude, so there is none to show.
+		assertThat(rtlAltitude(null, -1.0)).isNull();
+		assertThat(rtlAltitude(null, null)).isNull();
+	}
+
+	private Double rtlAltitude(Double status, Double simFaults) {
+		return mapper.toEntity(new TelemetryMessageDto(TelemetryMessageDto.SCHEMA_VERSION, SESSION, 3, 42L, T0, null,
+				null, null, null, new TelemetryMessageDto.Status("AUTO", true, null, null, null, status), null, null, null,
+				null, simFaults == null ? null
+						: new TelemetryMessageDto.SimFaults(null, null, null, null, null, null, simFaults)), T0, false)
+				.getRtlAltitudeM();
 	}
 
 	@Test

@@ -1,10 +1,14 @@
 'use strict';
 
 /*
- * The 3D view of the live state (docs/design/3d-gorunum.md, sections 4-6; stage 3), used by map.js through
- * window.OtonomView3d.attach(hooks). It takes the 2D map's place and shows the same drones from the same source: the
- * aircraft (model, map symbol or point by distance), a line down to the ground, the trail, the planned route and the
- * home. Looking only: nothing is picked, drawn or edited on it. The arithmetic is in scene-logic.js.
+ * The 3D view (docs/design/3d-gorunum.md, sections 4-6; stages 3 and 4), used by map.js through
+ * window.OtonomView3d.attach(hooks). It takes the 2D map's place and shows the same drones from the same source, live or a
+ * replay: the aircraft (model, map symbol or point by distance), a line down to the ground, the trail, the planned route,
+ * the home with the RTL altitude, the no-fly zones as volumes, and, only while there is one, a collision warning with its
+ * protection cylinders and the estimated impact point. The arithmetic is in scene-logic.js.
+ *
+ * A click on the ground picks a GOTO target or adds a mission waypoint, as on the 2D map; map.js asks for it and does the
+ * rest. Without terrain data that is off. Zones are drawn and missions are otherwise edited in 2D.
  *
  * - CesiumJS is not part of the page: it is loaded when 3D is opened for the first time.
  * - Terrain and imagery: Cesium ion with the token of GET /api/ui/config, else flat ground with OpenStreetMap, else the
@@ -61,7 +65,28 @@ window.OtonomView3d = (() => {
 		next: { width: 1.5, opacity: 0.8, dash: true },
 		done: { width: 1.5, opacity: 0.3 },
 		goto: { width: 1.5, opacity: 0.7 },
+		/** A GOTO waiting for its confirmation, and the mission in the editor (its colors: missions.js drawLeg). */
+		preview: { width: 3, opacity: 0.9, dash: true },
+		pending: { width: 2, opacity: 0.8, dash: true, tone: '--text-3' },
+		blocked: { width: 3.5, opacity: 0.9, tone: '--crit' },
+		clear: { width: 3, opacity: 0.9, dash: true, tone: '--accent' },
 	};
+	const ZONE_TONES = { PERMANENT: '--zone-perm', TEMPORARY: '--zone-temp', MISSION: '--zone-mission' };
+	const ZONE_FILL = 0.18;
+	const ZONE_PASSIVE_FILL = 0.06;
+	/** The ground under a zone's edges is asked for this often, or less often on a long one. */
+	const ZONE_STEP_M = 150;
+	const ZONE_MAX_POINTS = 400;
+	/** Up to this many corners get an upright edge. */
+	const ZONE_MAX_UPRIGHTS = 40;
+	/** Lines on the ground are drawn this much above it, so the coarser drawn terrain does not hide them. */
+	const GROUND_LIFT_M = 3;
+	const RTL_OPACITY = 0.4;
+	/** Marks from this rank on are warnings: their texts are never left out (placeSceneMarks). */
+	const WARNING_RANK = 4;
+	const IMPACT_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 3 L13 13 M13 3 L3 13"/></svg>';
+	const APPROACH_ICON = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">'
+		+ '<path d="M8 1.5 L14.5 8 L8 14.5 L1.5 8 Z"/></svg>';
 	const CAMERAS = ['free', 'follow', 'top'];
 
 	const NO_GPU = '3D kullanılamıyor: tarayıcıda donanım hızlandırma kapalı (Edge → Ayarlar → Sistem → '
@@ -123,15 +148,24 @@ window.OtonomView3d = (() => {
 	}
 
 	/**
-	 * hooks.entries(): [{ state, segments }] of the live drones (map.js); segments hold the trail's { latLng, altRel, time }.
+	 * hooks.entries(): [{ state, home, rtlAltitudeM, impact, ... }] of the drones on the map (map.js): home { lat, lon,
+	 * altMsl } or null, impact { lat, lon, radiusM, lines } or null; a live one with segments, the trail's { latLng, altRel,
+	 * time }; a replayed one (state.replay) with pieces of [lat, lon, altRel], pieceKey, and start { lat, lon }.
 	 * hooks.routes(): the planned routes, [{ id, key, droneId, points: [{ lat, lon, alt }], legs: [{ from, to, kind }], frame,
-	 * numbered }]; key changes with the content, numbered: the waypoints get their numbers while the drone is selected.
+	 * numbered }]; key changes with the content, numbered: the waypoints get their numbers while the drone is selected, or
+	 * 'always'. droneId null: of no drone, tone then names its color.
 	 * hooks.trail(): { visible, durationMs }.
+	 * hooks.conflicts(): the drawn collision warnings, [{ alarmId, droneId, peerDroneId, severity, stale, label, approach }],
+	 * approach { cpa1, cpa2, label } or null. hooks.zones(): { version, zones } of geofences.js shown().
+	 * hooks.fences(): { key, polygons (GeoJSON) } of the shown autopilot limits, or null.
+	 * hooks.targets(): the GOTO targets, [{ key, droneId, lat, lon }].
+	 * hooks.wantsGround(): the next click picks a place on the ground; hooks.onGround({ lat, lon }): the picked one.
 	 * hooks.droneColor(id), droneLabel(id), markerText(state), ageText(state), isStale(state), hasCritical(id).
 	 * hooks.symbol(state): the 2D symbol as { key, url, width, height, offsetX, offsetY, turns } (turns: with the heading).
 	 * hooks.selectedId(), hooks.select(id).
 	 * hooks.mapView(): { lat, lon, zoom } of the 2D map; hooks.setMapView(view).
 	 * hooks.block(): why 3D cannot be opened now, or null. hooks.onChange(open): the view changed.
+	 * After the drones on the map became others (a replay opened or closed) map.js calls sourceChanged().
 	 * hooks.toast(kind, title, status, detail, ms).
 	 */
 	function attach(hooks) {
@@ -141,11 +175,13 @@ window.OtonomView3d = (() => {
 		const creditsEl = rootEl.querySelector('.view3d-credits');
 		const terrainNoteEl = rootEl.querySelector('.view3d-terrain-note');
 		const homeNoteEl = rootEl.querySelector('.view3d-home-note');
+		const zoneNoteEl = rootEl.querySelector('.view3d-zone-note');
 		const viewButtons = [...document.querySelectorAll('[data-view]')];
 		const button3dEl = document.querySelector('[data-view="3d"]');
 		const cameraSwitchEl = document.querySelector('.camera-switch');
 		const cameraButtons = [...document.querySelectorAll('[data-camera]')];
 		const lowQualityEl = document.querySelector('.view3d-low-quality');
+		const guardsEl = document.querySelector('.view3d-guards');
 		const infoEl = document.querySelector('.view3d-info');
 
 		const { reason: gpuProblem, gpu } = probeGpu();
@@ -314,6 +350,14 @@ window.OtonomView3d = (() => {
 				drones: new Map(),
 				/** route id -> { droneId, key, lines, marks } */
 				routes: new Map(),
+				/** zone id -> { key, primitives, lines, label, place, note } (drawZone) */
+				zones: new Map(),
+				fence: null,
+				/** alarmId -> { conflict, line, dash1, dash2 } of the collision warnings (updateConflicts) */
+				conflicts: new Map(),
+				/** key -> { el, position, rank, round } of the HTML marks other than the drones' (mark) */
+				marks: new Map(),
+				markRound: 0,
 				/** "lat|lon" -> { height, retryAt } of the ground, null while asked for */
 				grounds: new Map(),
 				follow: null, followSet: null, flying: false,
@@ -406,9 +450,17 @@ window.OtonomView3d = (() => {
 			}
 			w.routes.forEach((route) => removeRoute(w, route));
 			w.routes.clear();
+			w.zones.forEach((zone) => removeZone(w, zone));
+			w.zones.clear();
+			removeFence(w);
+			w.conflicts.forEach((drawn) => removeConflict(w, drawn));
+			w.conflicts.clear();
 			w.drones.forEach((d) => {
 				d.trailKey = null;
 				d.homeMarkKey = null;
+				d.rtlKey = null;
+				d.guardKey = null;
+				d.impactKey = null;
 			});
 			w.dirty = true;
 		}
@@ -458,16 +510,61 @@ window.OtonomView3d = (() => {
 
 		// --- Drones ------------------------------------------------------------------------------------------
 
-		/** A live state arrived. */
+		/**
+		 * A state arrived: a live one, or a replay's at its playhead. That one is already interpolated and is drawn as it is,
+		 * at once, so 2D and 3D show the same place; without a position there the drone is not in the scene.
+		 */
 		function push(state) {
 			if (!open) {
 				return;
 			}
 			const sample = Logic.sampleOf(state, performance.now());
+			const known = world.drones.get(state.droneId);
 			if (sample) {
-				const d = world.drones.get(state.droneId) ?? createDrone(world, state.droneId);
-				d.samples.push(sample);
+				const d = known ?? createDrone(world, state.droneId);
+				if (state.replay) {
+					d.samples = [sample];
+				} else {
+					d.samples.push(sample);
+				}
+			} else if (state.replay && known) {
+				removeDrone(world, known);
+				world.drones.delete(state.droneId);
 			}
+		}
+
+		function removeDrone(w, d) {
+			[d.icon, d.home].forEach((billboard) => w.billboards.remove(billboard));
+			[d.point, d.foot].forEach((point) => w.points.remove(point));
+			w.lines.remove(d.line);
+			[d.tail, ...d.trail].forEach((line) => w.trailLines.remove(line));
+			removeRtl(w, d);
+			removeGuards(w, d);
+			removeImpact(w, d);
+			if (d.model) {
+				w.scene.primitives.remove(d.model);
+			}
+			d.el.remove();
+			w.dirty = true;
+		}
+
+		/** The map shows other drones now (a replay opened or closed): nothing of the earlier ones stays. */
+		function sourceChanged() {
+			if (!world) {
+				return;
+			}
+			const w = world;
+			w.drones.forEach((d) => removeDrone(w, d));
+			w.drones.clear();
+			w.routes.forEach((route) => removeRoute(w, route));
+			w.routes.clear();
+			w.conflicts.forEach((drawn) => removeConflict(w, drawn));
+			w.conflicts.clear();
+			if (open) {
+				hooks.entries().forEach(({ state }) => push(state));
+			}
+			w.slowAt = -Infinity;
+			w.dirty = true;
 		}
 
 		function createDrone(w, droneId) {
@@ -503,8 +600,14 @@ window.OtonomView3d = (() => {
 					disableDepthTestDistance: 5000 }),
 				homeMarkKey: null,
 				tail: line(w.trailLines, TRAIL_WIDTH),
-				trail: Array.from({ length: Logic.TRAIL_PIECES }, () => line(w.trailLines, TRAIL_WIDTH)),
+				trail: [],
 				trailKey: null, trailEnd: null,
+				homeAltMsl: null, homePlace: null,
+				rtl: [], rtlKey: null,
+				/** The protection cylinders, [{ fill, edges }], moved with the drone. */
+				guards: [], guardKey: null,
+				/** { line, ring, end } to the estimated impact point */
+				impact: null, impactKey: null,
 				el, labelEl, ageEl: el.querySelector('.drone-age'), leaderEl: el.querySelector('.drone-leader'),
 			};
 			w.drones.set(droneId, d);
@@ -518,7 +621,7 @@ window.OtonomView3d = (() => {
 				const model = await Cesium.Model.fromGltfAsync({ url: MODEL_URL, id, scale: MODEL_SCALE,
 					minimumPixelSize: MODEL_MIN_PX, show: false, scene: w.scene, environmentMapOptions: { enabled: false },
 					silhouetteSize: 1, silhouetteColor: color(hooks.droneColor(d.droneId)) });
-				if (w !== world) {
+				if (w !== world || w.drones.get(d.droneId) !== d) {
 					model.destroy();
 					return;
 				}
@@ -552,6 +655,9 @@ window.OtonomView3d = (() => {
 				w.slowAt = now;
 				refresh(w);
 			}
+			if (w.dirty) {
+				placeConflicts(w);
+			}
 			steerCamera(w);
 			if (w.dirty) {
 				w.dirty = false;
@@ -584,6 +690,10 @@ window.OtonomView3d = (() => {
 			if (d.trailEnd) {
 				d.tail.positions = [d.trailEnd, d.position];
 			}
+			if (d.impact) {
+				d.impact.line.positions = [d.position, d.impact.end];
+			}
+			placeGuards(d);
 			return true;
 		}
 
@@ -622,7 +732,7 @@ window.OtonomView3d = (() => {
 					return;
 				}
 				d.state = entry.state;
-				updateHome(w, d);
+				updateHome(w, d, entry);
 				if (d.homeGuessed) {
 					guessed.push(hooks.droneLabel(d.droneId));
 				}
@@ -634,9 +744,17 @@ window.OtonomView3d = (() => {
 						poseModel(w, d);
 					}
 					styleDrone(w, d);
-					updateTrail(w, d, entry.segments, trail);
+					updateTrail(w, d, entry, trail);
+					updateImpact(w, d, entry.impact);
 				}
 			});
+			w.markRound++;
+			updateConflicts(w, hooks.conflicts());
+			updateZones(w);
+			updateFence(w);
+			markPlaces(w);
+			sweepMarks(w);
+			rootEl.classList.toggle('picking-target', hooks.wantsGround());
 			homeNoteEl.hidden = guessed.length === 0;
 			homeNoteEl.textContent = `Kalkış noktası bilinmiyor, yükseklik yaklaşık: ${guessed.join(', ')}`;
 			updateRoutes(w);
@@ -648,11 +766,13 @@ window.OtonomView3d = (() => {
 		}
 
 		/** The ground at the drone's home, where its altitudes start; at its first position while the home is unknown. */
-		function updateHome(w, d) {
-			const { home, position } = d.state;
+		function updateHome(w, d, { home, start, rtlAltitudeM }) {
+			const { position } = d.state;
 			const known = home?.lat != null && home?.lon != null;
 			d.homeGuessed = !known;
-			d.start ??= position?.lat == null ? null : { lat: position.lat, lon: position.lon };
+			d.start = start ?? d.start ?? (position?.lat == null ? null : { lat: position.lat, lon: position.lon });
+			d.homePlace = known ? home : null;
+			d.homeAltMsl = known ? home.altMsl ?? null : null;
 			const place = known ? home : d.start;
 			const [ground] = place ? groundsAt(w, [place]) : [null];
 			// While a changed home is asked for, the drone stays at the old one's height.
@@ -673,6 +793,493 @@ window.OtonomView3d = (() => {
 				}
 				w.dirty = true;
 			}
+			updateRtl(w, d, known && ground !== null ? { home, ground, altitude: rtlAltitudeM ?? null } : null);
+		}
+
+		const line3d = (w, positions, width, material) => w.lines.add({ positions, width, material });
+
+		const closed = (points) => [...points, points[0]];
+
+		function removeRtl(w, d) {
+			d.rtl.forEach((line) => w.lines.remove(line));
+			d.rtl = [];
+		}
+
+		/** The RTL altitude over the home: a faint line up to it and the circle flown there; nothing while it is unknown. */
+		function updateRtl(w, d, rtl) {
+			const radius = config.conflict?.loiterRadiusM ?? null;
+			const drawn = rtl !== null && rtl.altitude !== null;
+			const key = drawn ? [groundKey(rtl.home.lat, rtl.home.lon), rtl.ground, rtl.altitude, radius].join('|') : '';
+			if (d.rtlKey === key) {
+				return;
+			}
+			d.rtlKey = key;
+			removeRtl(w, d);
+			d.rtlTop = null;
+			w.dirty = true;
+			if (!drawn) {
+				return;
+			}
+			const { home, ground, altitude } = rtl;
+			const top = ground + altitude;
+			const uav = color(hooks.droneColor(d.droneId), RTL_OPACITY);
+			d.rtl.push(line3d(w, [at(home.lat, home.lon, ground), at(home.lat, home.lon, top)], 1, solid(uav)));
+			if (radius !== null) {
+				const ring = Logic.circlePoints(home, radius).map((p) => at(p.lat, p.lon, top));
+				d.rtl.push(line3d(w, closed(ring), 1.5, solid(uav)));
+			}
+			d.rtlTop = { position: at(home.lat, home.lon, top), text: `RTL ${Math.round(altitude)} m`, key };
+		}
+
+		// --- Collision warning ------------------------------------------------------------------------------------
+
+		function removeGuards(w, d) {
+			d.guards.forEach(({ fill, edges }) => {
+				if (fill) {
+					w.scene.primitives.remove(fill);
+				}
+				w.scene.primitives.remove(edges);
+			});
+			d.guards = [];
+		}
+
+		/** The protection cylinders of the drones in a warned pair (of all with the option), and the pairs' lines. */
+		function updateConflicts(w, conflicts) {
+			const worst = new Map();
+			conflicts.forEach(({ droneId, peerDroneId, severity, stale }) => [droneId, peerDroneId].forEach((id) => {
+				const before = worst.get(id);
+				worst.set(id, { severity: before?.severity === 'CRITICAL' ? 'CRITICAL' : severity, stale: stale && (before?.stale ?? true) });
+			}));
+			w.drones.forEach((d) => {
+				const warned = worst.get(d.droneId) ?? null;
+				const cylinders = d.drawn && d.state && (warned || !hooks.isStale(d.state))
+					? Logic.protectionCylinders(warned?.severity ?? null, config.conflict, guardsEl.checked) : [];
+				const key = JSON.stringify([cylinders, warned?.stale ?? false]);
+				if (d.guardKey === key) {
+					return;
+				}
+				d.guardKey = key;
+				removeGuards(w, d);
+				d.guards = cylinders.map((cylinder) => createGuard(w, cylinder, warned?.stale ? 0.5 : 1));
+				placeGuards(d);
+				w.dirty = true;
+			});
+
+			const wanted = new Map(conflicts.map((conflict) => [conflict.alarmId, conflict]));
+			w.conflicts.forEach((drawn, id) => {
+				if (!wanted.has(id)) {
+					removeConflict(w, drawn);
+					w.conflicts.delete(id);
+				}
+			});
+			wanted.forEach((conflict, id) => {
+				const drawn = w.conflicts.get(id);
+				const tone = conflict.severity === 'CRITICAL' ? '--crit' : '--warn';
+				const fade = conflict.stale ? 0.5 : 1;
+				const line = drawn?.line ?? line3d(w, [], 1.5, solid(Cesium.Color.WHITE.clone()));
+				const dash = (old) => {
+					const wantedDash = old ?? (conflict.approach ? line3d(w, [], 1.5, dashed(Cesium.Color.WHITE.clone())) : null);
+					if (wantedDash) {
+						wantedDash.show = conflict.approach !== null;
+						wantedDash.material.uniforms.color = token(tone, 0.85 * fade);
+					}
+					return wantedDash;
+				};
+				line.material.uniforms.color = token(tone, 0.95 * fade);
+				w.conflicts.set(id, { conflict, line, dash1: dash(drawn?.dash1), dash2: dash(drawn?.dash2), tone });
+				w.dirty = true;
+			});
+		}
+
+		/** A cylinder in the drone's own east-north-up axes, round its position (placeGuards moves it). */
+		function createGuard(w, { radius, halfHeight, tone, fill, dashed: isDashed }, fade) {
+			const edges = w.scene.primitives.add(new Cesium.PolylineCollection());
+			const ring = (z) => Array.from({ length: 65 }, (_, i) => {
+				const angle = i / 64 * 2 * Math.PI;
+				return new Cesium.Cartesian3(radius * Math.sin(angle), radius * Math.cos(angle), z);
+			});
+			const c = token(tone, 0.9 * fade);
+			[-halfHeight, halfHeight].forEach((z) => edges.add({ positions: ring(z), width: 1.5, material: isDashed ? dashed(c) : solid(c) }));
+			const body = fill === 0 ? null : w.scene.primitives.add(new Cesium.Primitive({
+				geometryInstances: new Cesium.GeometryInstance({
+					geometry: new Cesium.CylinderGeometry({ length: 2 * halfHeight, topRadius: radius, bottomRadius: radius, slices: 64,
+						vertexFormat: Cesium.PerInstanceColorAppearance.FLAT_VERTEX_FORMAT }),
+					attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(token(tone, fill * fade)) },
+				}),
+				appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: true, closed: true }),
+				asynchronous: false, allowPicking: false,
+			}));
+			return { fill: body, edges, radius, halfHeight, tone };
+		}
+
+		function placeGuards(d) {
+			if (d.guards.length === 0) {
+				return;
+			}
+			const matrix = Cesium.Transforms.eastNorthUpToFixedFrame(d.position);
+			d.guards.forEach(({ fill, edges }) => {
+				edges.modelMatrix = matrix;
+				if (fill) {
+					fill.modelMatrix = matrix;
+				}
+			});
+		}
+
+		function removeConflict(w, { line, dash1, dash2 }) {
+			[line, dash1, dash2].forEach((l) => l && w.lines.remove(l));
+			w.dirty = true;
+		}
+
+		const middle = (a, b) => Cesium.Cartesian3.midpoint(a, b, new Cesium.Cartesian3());
+
+		/** The lines between warned pairs, and to where their closest approach is predicted; every frame something moved. */
+		function placeConflicts(w) {
+			w.conflicts.forEach((drawn) => {
+				const { conflict, line, dash1, dash2 } = drawn;
+				const a = w.drones.get(conflict.droneId);
+				const b = w.drones.get(conflict.peerDroneId);
+				const visible = Boolean(a?.drawn && b?.drawn);
+				line.show = visible;
+				drawn.middle = visible ? middle(a.position, b.position) : null;
+				drawn.approach = null;
+				if (visible) {
+					line.positions = [a.position, b.position];
+				}
+				const ends = visible && conflict.approach ? [predicted(a, conflict.approach.cpa1), predicted(b, conflict.approach.cpa2)] : null;
+				[dash1, dash2].forEach((dash, i) => {
+					if (dash) {
+						dash.show = Boolean(ends);
+						if (ends) {
+							dash.positions = [[a, b][i].position, ends[i]];
+						}
+					}
+				});
+				if (ends) {
+					drawn.approach = middle(...ends);
+				}
+				// Between two refreshes the marks go with the drones.
+				const between = w.marks.get(`conflict|${conflict.alarmId}`);
+				if (between && drawn.middle) {
+					between.position = drawn.middle;
+				}
+			});
+		}
+
+		/** The predicted place has its altitude above the sea; the drone's own two altitudes tell how high that is here. */
+		function predicted(d, { lat, lon, altMsl }) {
+			const own = d.state.position?.altMsl;
+			return at(lat, lon, own == null || altMsl == null ? d.height : d.height + altMsl - own);
+		}
+
+		// --- Estimated impact point ------------------------------------------------------------------------------------
+
+		function removeImpact(w, d) {
+			if (d.impact) {
+				[d.impact.line, d.impact.ring].forEach((line) => w.lines.remove(line));
+				d.impact = null;
+			}
+		}
+
+		/** The drawn ground's height now, without waiting for the terrain; the other height where it is not loaded. */
+		function drawnGround(w, { lat, lon }, otherwise) {
+			return w.terrain.kind === 'FLAT' ? 0 : w.scene.globe.getHeight(Cesium.Cartographic.fromDegrees(lon, lat)) ?? otherwise;
+		}
+
+		/** Only of a drone that cannot make it home (map.js): the way down to the point, and how uncertain it is. */
+		function updateImpact(w, d, impact) {
+			const key = impact ? [impact.lat, impact.lon, impact.radiusM, hooks.isStale(d.state), w.scene.globe.tilesLoaded].join('|') : '';
+			if (d.impactKey === key) {
+				return;
+			}
+			d.impactKey = key;
+			removeImpact(w, d);
+			w.dirty = true;
+			if (!impact) {
+				return;
+			}
+			const fade = hooks.isStale(d.state) ? 0.5 : 1;
+			const ground = drawnGround(w, impact, d.homeGround);
+			const end = at(impact.lat, impact.lon, ground);
+			const ring = Logic.circlePoints(impact, impact.radiusM)
+				.map((p) => at(p.lat, p.lon, drawnGround(w, p, ground) + GROUND_LIFT_M));
+			d.impact = {
+				end,
+				line: line3d(w, [d.position, end], 2, dashed(token('--crit', 0.9 * fade))),
+				ring: line3d(w, closed(ring), 1.5, dashed(token('--crit', 0.8 * fade))),
+			};
+		}
+
+		// --- No-fly zones and autopilot limits ----------------------------------------------------------------------------
+
+		function removeZone(w, zone) {
+			zone.primitives.forEach((primitive) => w.scene.primitives.remove(primitive));
+			zone.lines.forEach((line) => w.lines.remove(line));
+			w.dirty = true;
+		}
+
+		/** A GeoJSON ring as { lat, lon, corner }, without its repeated end and with points along its edges. */
+		function ringPoints(ring) {
+			const corners = ring.slice(0, -1).map(([lon, lat]) => ({ lat, lon }));
+			const length = corners.reduce((sum, corner, i) => sum + Logic.distanceM(corner, corners[(i + 1) % corners.length]), 0);
+			const step = Math.max(ZONE_STEP_M, length / ZONE_MAX_POINTS);
+			return corners.flatMap((corner, i) => Logic.alongLeg(corner, corners[(i + 1) % corners.length], step).slice(0, -1)
+				.map(({ lat, lon }, j) => ({ lat, lon, corner: j === 0 })));
+		}
+
+		/** The sea's height near a place, by the drones' homes. */
+		const seaNear = (w, place) => Logic.seaLevel([...w.drones.values()].filter((d) => d.homePlace && d.homeGround !== null)
+			.map((d) => ({ ...d.homePlace, ground: d.homeGround, altMsl: d.homeAltMsl })), place);
+
+		/** Zones are drawn anew when one changed or the ground under it became known. */
+		function updateZones(w) {
+			const { zones } = hooks.zones();
+			const wanted = new Map(zones.map((zone) => [zone.feature.properties.id, zone]));
+			w.zones.forEach((drawn, id) => {
+				if (!wanted.has(id)) {
+					removeZone(w, drawn);
+					w.zones.delete(id);
+				}
+			});
+			wanted.forEach((zone, id) => {
+				const { geometry, properties } = zone.feature;
+				const sea = properties.altitudeRef === 'MSL' ? seaNear(w, { lat: geometry.coordinates[0][0][1], lon: geometry.coordinates[0][0][0] })
+					: null;
+				const { kind, effective, floorM, ceilingM, altitudeRef } = properties;
+				const key = JSON.stringify([kind, effective, floorM, ceilingM, altitudeRef, sea, zone.selected, zone.label, geometry.coordinates]);
+				if (w.zones.get(id)?.key === key) {
+					return;
+				}
+				const rings = geometry.coordinates.map(ringPoints);
+				const grounds = groundsAt(w, rings.flat());
+				if (grounds.includes(null)) {
+					return;
+				}
+				if (w.zones.has(id)) {
+					removeZone(w, w.zones.get(id));
+				}
+				w.zones.set(id, { key, ...drawZone(w, zone, rings, grounds, sea) });
+			});
+			const notes = [...w.zones.values()].filter((zone) => zone.unplaced).map((zone) => zone.name);
+			zoneNoteEl.hidden = notes.length === 0;
+			zoneNoteEl.textContent = `Yüksekliği çizilemiyor (deniz seviyesi için home bilinmiyor): ${notes.join(', ')}`;
+		}
+
+		/** The walls, the lid and, off the ground, the floor of the zone; its edges; without a ceiling neither lid nor top edge. */
+		function drawZone(w, { feature, label, selected }, rings, grounds, sea) {
+			const { properties } = feature;
+			const tone = properties.effective ? ZONE_TONES[properties.kind] ?? ZONE_TONES.TEMPORARY : '--text-3';
+			const fill = token(tone, properties.effective ? ZONE_FILL : ZONE_PASSIVE_FILL);
+			const edge = (isTop) => {
+				const c = token(tone, isTop ? 0.9 : 1);
+				return properties.effective && properties.kind === 'PERMANENT' ? solid(c) : dashed(c);
+			};
+			const width = selected ? 3.5 : 2;
+			const lines = [];
+			const geometries = [];
+			let unplaced = false;
+			let open = false;
+			let offset = 0;
+			const outlines = rings.map((points) => {
+				const own = grounds.slice(offset, offset + points.length);
+				offset += points.length;
+				const reached = own.map((ground) => Logic.zoneSpan(properties, ground, sea));
+				// Where only a part of the zone is under the ground, the rest is drawn.
+				const spans = reached.map((span, i) => span ?? { bottom: own[i], top: own[i] + 1, open: false });
+				if (reached.every((span) => span === null)) {
+					// The sea level is not known, or all of it is under the ground: only the outline on the ground.
+					unplaced ||= sea === null;
+					lines.push(line3d(w, closed(points.map((p, i) => at(p.lat, p.lon, own[i] + GROUND_LIFT_M))), width, edge(false)));
+					return null;
+				}
+				open = spans[0].open;
+				const raised = spans.map((span, i) => span.bottom > own[i] + 1);
+				const bottom = points.map((p, i) => at(p.lat, p.lon, spans[i].bottom + (raised[i] ? 0 : GROUND_LIFT_M)));
+				const top = points.map((p, i) => at(p.lat, p.lon, spans[i].top));
+				lines.push(line3d(w, closed(bottom), width, edge(false)));
+				if (!open) {
+					lines.push(line3d(w, closed(top), width, edge(true)));
+				}
+				if (points.filter((p) => p.corner).length <= ZONE_MAX_UPRIGHTS) {
+					points.forEach((p, i) => p.corner && lines.push(line3d(w, [bottom[i], top[i]], 1, solid(token(tone, 0.5)))));
+				}
+				geometries.push(new Cesium.WallGeometry({
+					positions: closed(top), maximumHeights: closed(spans.map((span) => span.top)),
+					// On the ground the walls start under it, so no gap shows between two points.
+					minimumHeights: closed(spans.map((span, i) => (raised[i] ? span.bottom : span.bottom - 20))),
+					granularity: Math.PI, vertexFormat: Cesium.PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
+				}));
+				return { bottom, top, raised: raised.every(Boolean) };
+			});
+			const lid = (name) => new Cesium.PolygonGeometry({
+				polygonHierarchy: new Cesium.PolygonHierarchy(outlines[0][name],
+					outlines.slice(1).filter(Boolean).map((hole) => new Cesium.PolygonHierarchy(hole[name]))),
+				perPositionHeight: true, vertexFormat: Cesium.PerInstanceColorAppearance.FLAT_VERTEX_FORMAT,
+			});
+			if (outlines[0] && !open) {
+				geometries.push(lid('top'));
+			}
+			if (outlines[0]?.raised) {
+				geometries.push(lid('bottom'));
+			}
+			const primitives = geometries.map((geometry) => w.scene.primitives.add(new Cesium.Primitive({
+				geometryInstances: new Cesium.GeometryInstance({ geometry,
+					attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(fill) } }),
+				appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: true, closed: false }),
+				asynchronous: false, allowPicking: false,
+			})));
+			w.dirty = true;
+			const lats = rings[0].map((p) => p.lat);
+			const lons = rings[0].map((p) => p.lon);
+			const ground = grounds.slice(0, rings[0].length).reduce((sum, g) => sum + g, 0) / rings[0].length;
+			const span = Logic.zoneSpan(properties, ground, sea);
+			return {
+				primitives, lines, name: properties.name, unplaced, open,
+				className: `geofence-label kind-${String(properties.kind).toLowerCase()}${properties.effective ? '' : ' passive'}`,
+				label: `${label} · ${Ui.escapeHtml(Logic.zoneAltitudeText(properties))}`,
+				// An open one's top is not its top: the label stays low.
+				place: at((Math.min(...lats) + Math.max(...lats)) / 2, (Math.min(...lons) + Math.max(...lons)) / 2,
+					span === null ? ground : (span.open ? span.bottom + 100 : span.top)),
+			};
+		}
+
+		function removeFence(w) {
+			w.fence?.lines.forEach((line) => w.lines.remove(line));
+			w.fence = null;
+			w.dirty = true;
+		}
+
+		/** The selected drone's autopilot limits: thin black and white dashes on the ground (DESIGN.md 6). */
+		function updateFence(w) {
+			const fence = hooks.fences();
+			if ((w.fence?.key ?? null) === (fence?.key ?? null)) {
+				return;
+			}
+			const rings = (fence?.polygons.features ?? []).flatMap(({ geometry }) => geometry.coordinates).map(ringPoints);
+			const grounds = groundsAt(w, rings.flat());
+			if (grounds.includes(null)) {
+				return;
+			}
+			removeFence(w);
+			if (fence) {
+				let i = 0;
+				w.fence = { key: fence.key, lines: rings.map((points) => line3d(w,
+					closed(points.map((p) => at(p.lat, p.lon, grounds[i++] + GROUND_LIFT_M))), 1.5,
+					Cesium.Material.fromType('PolylineDash', { color: token('--fence-line'), gapColor: token('--bg-0'), dashLength: 10 }))) };
+			}
+		}
+
+		// --- Marks: HTML at places of the scene ----------------------------------------------------------------------------
+
+		/** Puts or keeps a mark; those of a higher rank hide the ones they would lie over. Not kept until sweepMarks(): gone. */
+		function mark(w, key, { position, className, html, rank = 0, center = false }) {
+			let m = w.marks.get(key);
+			if (!m) {
+				m = { el: document.createElement('div'), html: null };
+				m.el.hidden = true;
+				marksEl.append(m.el);
+				w.marks.set(key, m);
+				w.dirty = true;
+			}
+			if (m.el.className !== className) {
+				m.el.className = className;
+				m.size = null;
+			}
+			if (m.html !== html) {
+				m.html = html;
+				m.el.innerHTML = html;
+				m.size = null;
+				w.dirty = true;
+			}
+			if (!m.position || !Cesium.Cartesian3.equals(m.position, position)) {
+				m.position = position;
+				w.dirty = true;
+			}
+			Object.assign(m, { rank, center, round: w.markRound });
+		}
+
+		function sweepMarks(w) {
+			w.marks.forEach((m, key) => {
+				if (m.round !== w.markRound) {
+					m.el.remove();
+					w.marks.delete(key);
+					w.dirty = true;
+				}
+			});
+		}
+
+		/** Everything that has a text or symbol of its own. */
+		function markPlaces(w) {
+			placeConflicts(w);
+			w.conflicts.forEach(({ conflict, middle: between, approach, tone }, id) => {
+				const look = `${tone.slice(2)}${conflict.stale ? ' is-stale' : ''}`;
+				if (between) {
+					mark(w, `conflict|${id}`, { position: between, className: `scene-mark conflict-label ${look}`,
+						html: Ui.escapeHtml(conflict.label), rank: 5 });
+				}
+				if (approach) {
+					mark(w, `approach|${id}`, { position: approach, className: `scene-mark conflict-mark ${look}`, html: APPROACH_ICON,
+						rank: 9, center: true });
+					mark(w, `approach-label|${id}`, { position: approach, className: `scene-mark conflict-label ${look}`,
+						html: Ui.escapeHtml(conflict.approach.label), rank: 4 });
+				}
+			});
+			const homes = new Set();
+			hooks.entries().forEach(({ state, impact }) => {
+				const d = w.drones.get(state.droneId);
+				if (d?.impact && impact) {
+					const stale = hooks.isStale(state) ? ' is-stale' : '';
+					mark(w, `impact|${d.droneId}`, { position: d.impact.end, className: `scene-mark impact-mark${stale}`, html: IMPACT_ICON,
+						rank: 9, center: true });
+					mark(w, `impact-label|${d.droneId}`, { position: d.impact.end, className: `scene-mark impact-label${stale}`,
+						html: impact.lines.map((text) => Ui.escapeHtml(text)).join('<br>'), rank: 5 });
+				}
+				// Drones with the same home and altitude share one text.
+				if (d?.rtlTop && !homes.has(d.rtlKey)) {
+					homes.add(d.rtlKey);
+					mark(w, `rtl|${d.rtlKey}`, { position: d.rtlTop.position, className: 'scene-mark rtl-label',
+						html: Ui.escapeHtml(d.rtlTop.text), rank: 2 });
+				}
+			});
+			hooks.targets().forEach(({ key, droneId, lat, lon }) => {
+				const [ground] = groundsAt(w, [{ lat, lon }]);
+				if (ground !== null) {
+					mark(w, `target|${key}`, { position: at(lat, lon, ground), className: 'scene-mark goto-target',
+						html: `<span style="--drone-color: ${hooks.droneColor(droneId)}"></span>`, rank: 9, center: true });
+				}
+			});
+			w.zones.forEach((zone, id) => mark(w, `zone|${id}`, { position: zone.place, className: `scene-mark ${zone.className}`,
+				html: zone.label, rank: 1, center: true }));
+		}
+
+		/**
+		 * After every drawn frame, round the drones' labels (taken). Symbols (rank 9) always show where they are. A text that
+		 * would lie over a more important one moves up or down when it is a warning (WARNING_RANK), else it is not shown.
+		 */
+		function placeSceneMarks(w, width, height, taken) {
+			const visible = [];
+			w.marks.forEach((m) => {
+				const p = Cesium.SceneTransforms.worldToWindowCoordinates(w.scene, m.position);
+				const shown = Boolean(p) && p.x > -100 && p.x < width + 100 && p.y > -50 && p.y < height + 50;
+				m.el.hidden = !shown;
+				if (shown) {
+					visible.push({ m, p });
+				}
+			});
+			visible.sort((a, b) => b.m.rank - a.m.rank).forEach(({ m, p }) => {
+				m.size ??= { width: m.el.offsetWidth, height: m.el.offsetHeight };
+				const left = Math.round(m.center ? p.x - m.size.width / 2 : p.x + 12);
+				const top = Math.round(p.y - m.size.height / 2);
+				const at0 = (dy) => ({ left, top: top + dy, right: left + m.size.width, bottom: top + dy + m.size.height });
+				const free = (rect) => m.rank === 9
+					|| !taken.some((o) => rect.left < o.right && o.left < rect.right && rect.top < o.bottom && o.top < rect.bottom);
+				const shifts = m.rank >= WARNING_RANK && m.rank < 9 ? [0, 22, -22, 44, -44, 66, -66] : [0];
+				const dy = shifts.find((shift) => free(at0(shift))) ?? (m.rank >= WARNING_RANK ? 0 : null);
+				m.el.hidden = dy === null;
+				if (dy !== null) {
+					m.el.style.transform = `translate(${left}px, ${top + dy}px)`;
+					taken.push(at0(dy));
+				}
+			});
 		}
 
 		function updateGround(w, d) {
@@ -765,6 +1372,15 @@ window.OtonomView3d = (() => {
 			}
 		}
 
+		/** Measured only when the text changed: that makes the browser lay the page out. */
+		function labelWidth(d) {
+			if (d.widthOf !== d.labelEl.textContent) {
+				d.widthOf = d.labelEl.textContent;
+				d.width = d.labelEl.offsetWidth;
+			}
+			return d.width;
+		}
+
 		/** After every drawn frame: the labels at their drones, those of close ones stacked as on the 2D map. */
 		function placeMarks(w) {
 			const width = w.viewer.canvas.clientWidth;
@@ -780,10 +1396,14 @@ window.OtonomView3d = (() => {
 						stale: d.ageEl.textContent !== '' });
 				}
 			});
+			const taken = [];
 			const offsets = MissionLogic.labelOffsets(shown);
 			shown.forEach(({ id }) => {
 				const { dx, dy, leader } = offsets[id];
 				const { labelEl, ageEl, leaderEl } = w.drones.get(id);
+				const { x, y } = shown.find((s) => s.id === id);
+				const width = labelWidth(w.drones.get(id));
+				taken.push({ left: x + dx, top: y + dy, right: x + dx + width, bottom: y + dy + 2 * MissionLogic.LABEL_MID_PX - 2 * MissionLogic.LABEL_TOP_PX });
 				labelEl.style.left = `${Math.round(dx)}px`;
 				labelEl.style.top = `${Math.round(dy)}px`;
 				ageEl.style.left = `${Math.round(dx)}px`;
@@ -795,27 +1415,31 @@ window.OtonomView3d = (() => {
 					leaderEl.style.transform = `rotate(${Math.atan2(y, dx)}rad)`;
 				}
 			});
+			placeSceneMarks(w, width, height, taken);
 		}
 
 		// --- Trails and routes ----------------------------------------------------------------------------------
 
-		/** The trail once a second or when its look changed; its last piece up to the drone moves with it (moveDrone). */
-		function updateTrail(w, d, segments, { visible, durationMs }) {
+		/**
+		 * The trail once a second or when its look changed, a replay's whenever its playhead moved; its last piece up to the
+		 * drone moves with it (moveDrone).
+		 */
+		function updateTrail(w, d, { segments, pieces: recorded, pieceKey }, { visible, durationMs }) {
 			// Trail points have the browser's receive times; the drone is drawn that much behind them.
 			const now = Date.now() - Logic.DRAW_DELAY_MS;
 			const stale = hooks.isStale(d.state);
-			const key = visible ? [Math.floor(now / 1000), stale, durationMs].join('|') : 'hidden';
+			const key = visible ? [recorded ? pieceKey : Math.floor(now / 1000), stale, durationMs].join('|') : 'hidden';
 			if (d.trailKey === key) {
 				return;
 			}
 			d.trailKey = key;
 			const opacity = stale ? TRAIL_OPACITY / 2 : TRAIL_OPACITY;
-			// A piece starts with the last point of the one before it.
-			const all = visible ? segments.flatMap((segment, i) => (i === 0 ? segment.points : segment.points.slice(1))) : [];
-			const points = Logic.thinTrail(all, now - durationMs, now)
-				.map((p) => at(p.latLng.lat, p.latLng.lng, d.homeGround + p.altRel));
-			const pieces = Logic.trailPieces(points, opacity);
+			const parts = trailParts();
+			const pieces = Logic.trailPieces(parts, opacity);
 			const uav = hooks.droneColor(d.droneId);
+			while (d.trail.length < pieces.length) {
+				d.trail.push(w.trailLines.add({ positions: [], width: TRAIL_WIDTH, show: false, material: solid(Cesium.Color.WHITE.clone()) }));
+			}
 			d.trail.forEach((line, i) => {
 				const piece = pieces[i];
 				line.show = Boolean(piece);
@@ -824,13 +1448,25 @@ window.OtonomView3d = (() => {
 					line.material.uniforms.color = color(uav, piece.opacity);
 				}
 			});
-			d.trailEnd = points.at(-1) ?? null;
+			d.trailEnd = parts.at(-1)?.at(-1) ?? null;
 			d.tail.show = d.trailEnd !== null;
 			if (d.trailEnd) {
 				d.tail.positions = [d.trailEnd, d.position];
 				d.tail.material.uniforms.color = color(uav, opacity);
 			}
 			w.dirty = true;
+
+			function trailParts() {
+				if (!visible) {
+					return [];
+				}
+				if (recorded) {
+					return Logic.thinPieces(recorded()).map((piece) => piece.map((p) => at(p.lat, p.lon, d.homeGround + p.altRel)));
+				}
+				// A segment starts with the last point of the one before it.
+				const all = segments.flatMap((segment, i) => (i === 0 ? segment.points : segment.points.slice(1)));
+				return [Logic.thinTrail(all, now - durationMs, now).map((p) => at(p.latLng.lat, p.latLng.lng, d.homeGround + p.altRel))];
+			}
 		}
 
 		function removeRoute(w, route) {
@@ -851,7 +1487,7 @@ window.OtonomView3d = (() => {
 			wanted.forEach((route, id) => {
 				const { droneId } = route;
 				const homeGround = w.drones.get(droneId)?.homeGround ?? null;
-				const selected = route.numbered && hooks.selectedId() === droneId;
+				const selected = route.numbered === 'always' || (route.numbered && hooks.selectedId() === droneId);
 				const key = [route.key, route.frame, homeGround, selected].join('|');
 				if (w.routes.get(id)?.key === key) {
 					return;
@@ -870,14 +1506,14 @@ window.OtonomView3d = (() => {
 
 		/** Legs in their styles, and every waypoint at its altitude with a faint line down; numbered for the selected drone. */
 		function drawRoute(w, route, legs, grounds, homeGround, selected, key) {
-			const uav = hooks.droneColor(route.droneId);
+			const uav = route.tone ? Ui.color(route.tone) : hooks.droneColor(route.droneId);
 			const height = (i, alt) => Logic.waypointHeight(route.frame, homeGround, grounds[i], alt);
 			let offset = route.points.length;
 			const lines = legs.map(({ along, kind }) => {
-				const { width, opacity, dash } = LEG_STYLES[kind];
+				const { width, opacity, dash, tone } = LEG_STYLES[kind];
 				const positions = along.map((p, i) => at(p.lat, p.lon, height(offset + i, p.alt)));
 				offset += along.length;
-				return w.routeLines.add({ positions, width, material: (dash ? dashed : solid)(color(uav, opacity)) });
+				return w.routeLines.add({ positions, width, material: (dash ? dashed : solid)(tone ? token(tone, opacity) : color(uav, opacity)) });
 			});
 			const marks = route.points.map((p, i) => {
 				const top = at(p.lat, p.lon, height(i, p.alt));
@@ -1095,7 +1731,39 @@ window.OtonomView3d = (() => {
 			return true;
 		}
 
+		/** Why no place on the ground can be picked in 3D now, or null; only known once 3D is open. */
+		const pickBlock = () => (open && world.terrain.kind !== 'ION'
+			? "Arazi verisi yok: hedef ve görev noktası 3D'de seçilemez, 2D'ye geçin (V)" : null);
+
+		/**
+		 * The clicked place on the terrain, or the reason why there is none. Coarse terrain, before its finer tiles are
+		 * there, could be hit well beside what is under the pointer, so that waits.
+		 */
+		function groundPlace(position) {
+			const { scene } = world;
+			const hit = scene.globe.pick(scene.camera.getPickRay(position), scene);
+			if (!scene.globe.tilesLoaded) {
+				return { reason: 'Arazi hâlâ yükleniyor; biraz sonra yeniden tıklayın' };
+			}
+			if (!hit) {
+				return { reason: 'Tıklanan yerde arazi yok (gökyüzü); araziye tıklayın' };
+			}
+			const place = Cesium.Cartographic.fromCartesian(hit);
+			return { place: { lat: Cesium.Math.toDegrees(place.latitude), lon: Cesium.Math.toDegrees(place.longitude) } };
+		}
+
 		function pick(position) {
+			if (hooks.wantsGround()) {
+				const block = pickBlock();
+				const { place, reason } = block ? { reason: block } : groundPlace(position);
+				if (place) {
+					hooks.onGround(place);
+					world.slowAt = -Infinity;
+				} else {
+					hooks.toast('failed', '3D hedef seçimi', 'Nokta alınamadı', reason, TOAST_MS / 2);
+				}
+				return;
+			}
 			const picked = world.scene.pick(position, 12, 12);
 			if (picked?.id?.droneId != null) {
 				hooks.select(picked.id.droneId);
@@ -1151,7 +1819,8 @@ window.OtonomView3d = (() => {
 				const text = Logic.sourceText(world.terrain.kind, world.imagery.kind, world.terrain.reason);
 				terrainNoteEl.textContent = "Arazi yok: irtifalar home'a göre";
 				terrainNoteEl.title = `${text.terrain}. ${text.imagery}`;
-				infoEl.replaceChildren(...[text.terrain, text.imagery, `Ekran kartı: ${gpu ?? 'bilinmiyor'}`].map((line) => {
+				infoEl.replaceChildren(...[text.terrain, text.imagery, `Ekran kartı: ${gpu ?? 'bilinmiyor'}`,
+					...(config.conflict ? [] : ['Çarpışma eşikleri alınamadı: koruma silindiri çizilmez'])].map((line) => {
 					const div = document.createElement('div');
 					div.textContent = line;
 					return div;
@@ -1195,6 +1864,12 @@ window.OtonomView3d = (() => {
 			setLowQuality(lowQualityEl.checked);
 		});
 
+		guardsEl.addEventListener('change', () => {
+			if (world) {
+				world.slowAt = -Infinity;
+			}
+		});
+
 		document.addEventListener('keydown', (event) => {
 			if (Layout.isTyping(event) || event.ctrlKey || event.metaKey || event.altKey || event.repeat) {
 				return;
@@ -1217,6 +1892,30 @@ window.OtonomView3d = (() => {
 			push,
 			focusDrones,
 			focusPlaces,
+			sourceChanged,
+			pickBlock,
+			/** Something besides the positions changed: looked at with the next frame, not up to SLOW_MS later. */
+			refresh: () => {
+				if (world) {
+					world.slowAt = -Infinity;
+				}
+			},
+			/** { lat, lon, zoom } of the 3D view, and back to it; null and false while 3D is closed. */
+			view: () => (open ? currentView() : null),
+			showView: ({ lat, lon, zoom }) => {
+				if (!open) {
+					return false;
+				}
+				if (cameraMode === 'follow') {
+					setCamera('free');
+				}
+				const [ground] = groundsAt(world, [{ lat, lon }]);
+				const { frustum } = world.scene.camera;
+				lookAt(world, at(lat, lon, ground ?? 0), { heading: 0, pitch: cameraMode === 'top' ? -90 : ENTER_PITCH,
+					range: Logic.zoomToRange(zoom, lat, world.viewer.canvas.clientHeight, frustum.fovy) });
+				world.dirty = true;
+				return true;
+			},
 			/** hooks.block() may have changed. */
 			refreshBlock: renderControls,
 			/** The chase camera ends with Esc before the drawer closes. */
@@ -1233,7 +1932,15 @@ window.OtonomView3d = (() => {
 				sky: Boolean(world.scene.skyBox || world.scene.skyAtmosphere || world.scene.sun || world.scene.moon),
 				homes: [...world.drones.values()].filter((d) => d.home.show).length,
 				routes: [...world.routes].map(([id, { lines, marks }]) => ({ id, lines: lines.length, points: marks.length })),
+				zones: [...world.zones].map(([id, zone]) => ({ id, volumes: zone.primitives.length, lines: zone.lines.length,
+					open: zone.open, label: zone.label })),
+				conflicts: [...world.conflicts].map(([alarmId, { approach }]) => ({ alarmId, approach: Boolean(approach) })),
+				fences: world.fence?.lines.length ?? 0,
+				marks: [...world.marks].filter(([, m]) => !m.el.hidden).map(([key, m]) => ({ key, text: m.el.textContent })),
 				drones: [...world.drones.values()].map((d) => ({
+					guards: d.guards.map(({ radius, halfHeight, tone, fill }) => ({ radius, halfHeight, tone, filled: fill !== null })),
+					impact: d.impact !== null,
+					rtl: d.rtlTop?.text ?? null,
 					droneId: d.droneId,
 					shown: d.shown,
 					occluded: d.occluded,

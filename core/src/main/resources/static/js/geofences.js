@@ -21,6 +21,11 @@
  * the name, the kind and an optional start and end time. ESC cancels at any stage.
  * Plain Leaflet, no drawing plugin.
  *
+ * A zone may have a floor and a ceiling (above the ground or the sea). They are shown here and drawn by the 3D view;
+ * alarms, routes and the autopilots' own limits keep out of the zone at every altitude, which the form says.
+ *
+ * During a flight replay the zones of that moment are shown instead (setReplay); the live ones come back after it.
+ *
  * A right click on the map shows its coordinate; clicking the box copies it.
  */
 window.OtonomGeofences = (() => {
@@ -50,6 +55,10 @@ window.OtonomGeofences = (() => {
 	const DUPLICATE_DISTANCE_PX = 4;
 	const MIN_CORNERS = 3;
 	const NAME_MAX_LENGTH = 100;
+	/** GeofenceService's limits. */
+	const MAX_ALTITUDE_M = 20000;
+	const MIN_MSL_M = -500;
+	const altitudeText = (properties) => window.OtonomSceneLogic.zoneAltitudeText(properties);
 
 	/** A refused request, with the ProblemDetail's detail as the message. */
 	async function request(url, options) {
@@ -120,6 +129,9 @@ window.OtonomGeofences = (() => {
 	/** Why a zone is (not) effective, for its panel. */
 	function zoneState(properties) {
 		const now = Date.now();
+		if (properties.replay) {
+			return properties.active ? 'O anda geçerliydi' : 'Pasif (bugünkü hâli; ne zaman kapatıldığı kaydedilmez)';
+		}
 		if (!properties.active) {
 			return 'Pasif: alarm üretmez';
 		}
@@ -166,6 +178,10 @@ window.OtonomGeofences = (() => {
 		/** The zone selected in the list (outlined), or null. */
 		let selectedZoneId = null;
 		let lastCollection = null;
+		/** The zones of a replay's moment, shown instead of the live ones, or null. */
+		let replayCollection = null;
+		/** Grows whenever other zones, or their looks, are shown. */
+		let shownVersion = 0;
 		/** Increased by every collection from STOMP; a GET started before one is outdated. */
 		let collectionVersion = 0;
 
@@ -173,22 +189,40 @@ window.OtonomGeofences = (() => {
 
 		function setCollection(collection) {
 			collectionVersion++;
-			render(collection);
+			keep(collection);
 		}
+
+		/** The live zones; during a replay they only wait for its end. */
+		function keep(collection) {
+			lastCollection = collection;
+			if (replayCollection === null) {
+				render(collection);
+			}
+		}
+
+		/** @param zones of the replay's moment (replay-logic.js zonesAt), or null: back to the live ones */
+		function setReplay(replayed) {
+			replayCollection = replayed && { features: replayed.map(({ geometry, createdAt, deletedAt, ...zone }) => ({
+				type: 'Feature', id: zone.id, geometry, properties: { ...zone, replay: true, effective: zone.active,
+					validFrom: isoOrNull(zone.validFrom), validUntil: isoOrNull(zone.validUntil) } })) };
+			render(replayCollection ?? lastCollection);
+		}
+
+		const isoOrNull = (ms) => (Number.isFinite(ms) ? new Date(ms).toISOString() : null);
 
 		function load() {
 			const version = collectionVersion;
 			return request('/api/geofences')
 				.then((collection) => {
 					if (version === collectionVersion) {
-						render(collection);
+						keep(collection);
 					}
 				})
 				.catch((error) => console.error('Yasak bölgeler alınamadı:', error));
 		}
 
 		function render(collection) {
-			lastCollection = collection;
+			shownVersion++;
 			zoneLayer.clearLayers();
 			zones.clear();
 			(collection?.features ?? []).forEach((feature) => {
@@ -229,7 +263,7 @@ window.OtonomGeofences = (() => {
 				item.className = `zone-item${effective ? '' : ' passive'}${id === selectedZoneId ? ' selected' : ''}`;
 				item.dataset.zoneId = id;
 				item.tabIndex = 0;
-				item.title = `${zoneState(feature.properties)} · tıklayınca seçilir`;
+				item.title = `${zoneState(feature.properties)} · ${altitudeText(feature.properties)} · tıklayınca seçilir`;
 				const dot = document.createElement('span');
 				dot.className = `zone-dot kind-${String(kind).toLowerCase()}${effective ? '' : ' passive'}`;
 				const text = document.createElement('span');
@@ -271,6 +305,7 @@ window.OtonomGeofences = (() => {
 			}
 			const previous = zones.get(selectedZoneId);
 			selectedZoneId = id;
+			shownVersion++;
 			if (previous) {
 				previous.polygon.setStyle(zoneStyle(previous.feature.properties));
 			}
@@ -379,7 +414,10 @@ window.OtonomGeofences = (() => {
 			state.className = `geofence-state ${effective ? 'active' : 'passive'}`;
 			state.innerHTML = Ui.statusIcon(effective ? 'ok' : 'off');
 			state.append(zoneState(feature.properties));
-			root.append(title, meta, state);
+			const altitude = document.createElement('div');
+			altitude.className = 'geofence-meta';
+			altitude.textContent = altitudeText(feature.properties);
+			root.append(title, meta, state, altitude);
 			if (validFrom || validUntil) {
 				const range = document.createElement('div');
 				range.className = 'geofence-meta';
@@ -490,6 +528,9 @@ window.OtonomGeofences = (() => {
 		let kindSelectEl;
 		let fromInputEl;
 		let untilInputEl;
+		let floorInputEl;
+		let ceilingInputEl;
+		let referenceSelectEl;
 		let saveButtonEl;
 		let drawErrorEl;
 
@@ -511,6 +552,22 @@ window.OtonomGeofences = (() => {
 							</select>
 						</label>
 					</div>
+					<div class="geofence-altitude-row">
+						<label>TABAN (M)
+							<input type="number" class="geofence-floor" step="1" inputmode="numeric" placeholder="yer">
+						</label>
+						<label>TAVAN (M)
+							<input type="number" class="geofence-ceiling" step="1" inputmode="numeric" placeholder="yok">
+						</label>
+						<label>DAYANAK
+							<select class="geofence-reference">
+								<option value="AGL" selected>Yerden (AGL)</option>
+								<option value="MSL">Denizden (MSL)</option>
+							</select>
+						</label>
+					</div>
+					<p class="geofence-altitude-note">Taban ve tavan yalnız gösterilir: alarm, rota ve otopilot sınırı bölgeyi
+						her irtifada yasak sayar.</p>
 					<label>BAŞLANGIÇ (BOŞ: HEMEN)
 						<input type="datetime-local" class="geofence-from">
 					</label>
@@ -534,6 +591,9 @@ window.OtonomGeofences = (() => {
 			kindSelectEl = container.querySelector('.geofence-kind');
 			fromInputEl = container.querySelector('.geofence-from');
 			untilInputEl = container.querySelector('.geofence-until');
+			floorInputEl = container.querySelector('.geofence-floor');
+			ceilingInputEl = container.querySelector('.geofence-ceiling');
+			referenceSelectEl = container.querySelector('.geofence-reference');
 			saveButtonEl = container.querySelector('.geofence-save');
 			drawErrorEl = drawFormEl.querySelector('.geofence-error');
 
@@ -616,6 +676,32 @@ window.OtonomGeofences = (() => {
 			kindSelectEl.value = 'TEMPORARY';
 			fromInputEl.value = '';
 			untilInputEl.value = '';
+			floorInputEl.value = '';
+			ceilingInputEl.value = '';
+			referenceSelectEl.value = 'AGL';
+		}
+
+		/** { floorM, ceilingM, altitudeRef } of the form, empty being null; { error } when the core would refuse them. */
+		function draftAltitudes() {
+			const altitudeRef = referenceSelectEl.value;
+			const read = (input) => (input.value.trim() === '' && !input.validity.badInput ? null : Number(input.value || NaN));
+			const floorM = read(floorInputEl);
+			const ceilingM = read(ceilingInputEl);
+			const min = altitudeRef === 'MSL' ? MIN_MSL_M : 0;
+			const outside = (value) => value !== null && !(value >= min && value <= MAX_ALTITUDE_M);
+			if (outside(floorM)) {
+				return { error: `Taban ${min} ile ${MAX_ALTITUDE_M} m arasında olmalı.` };
+			}
+			if (outside(ceilingM)) {
+				return { error: `Tavan ${min} ile ${MAX_ALTITUDE_M} m arasında olmalı.` };
+			}
+			if (ceilingM !== null && altitudeRef === 'AGL' && ceilingM <= 0) {
+				return { error: 'Tavan yerden yüksek olmalı.' };
+			}
+			if (floorM !== null && ceilingM !== null && ceilingM <= floorM) {
+				return { error: 'Tavan tabandan yüksek olmalı.' };
+			}
+			return { floorM, ceilingM, altitudeRef };
 		}
 
 		function updateHint() {
@@ -722,6 +808,12 @@ window.OtonomGeofences = (() => {
 				drawErrorEl.hidden = false;
 				return;
 			}
+			const { error: altitudeError, ...altitudes } = draftAltitudes();
+			if (altitudeError) {
+				drawErrorEl.textContent = altitudeError;
+				drawErrorEl.hidden = false;
+				return;
+			}
 			saving = true;
 			updateSaveButton();
 			drawErrorEl.hidden = true;
@@ -734,6 +826,7 @@ window.OtonomGeofences = (() => {
 						kind: kindSelectEl.value,
 						validFrom,
 						validUntil,
+						...altitudes,
 						polygon: { type: 'Polygon', coordinates: [ring] },
 					}),
 				});
@@ -808,10 +901,14 @@ window.OtonomGeofences = (() => {
 			load,
 			/** The theme changed: draw the zones again with its colors. */
 			restyle: () => {
-				if (lastCollection) {
-					render(lastCollection);
+				if (replayCollection ?? lastCollection) {
+					render(replayCollection ?? lastCollection);
 				}
 			},
+			setReplay,
+			/** The zones on the map for the 3D view: version changes with them; [{ feature, label (HTML), selected }]. */
+			shown: () => ({ version: shownVersion, zones: [...zones.values()].map(({ feature }) => ({
+				feature, label: zoneLabel(feature.properties), selected: feature.properties.id === selectedZoneId })) }),
 			cancelDrawing,
 			/** hooks.editBlock() changed. */
 			refreshBlock: () => {

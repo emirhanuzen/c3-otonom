@@ -35,7 +35,8 @@ class UiConfigControllerTest {
 				.andExpect(jsonPath("$.modelMaxDistanceM").value(3000))
 				.andExpect(jsonPath("$.iconMaxDistanceM").value(30000))
 				.andExpect(jsonPath("$.conflict.warnHorizontalM").value(150))
-				.andExpect(jsonPath("$.conflict.criticalVerticalM").value(15));
+				.andExpect(jsonPath("$.conflict.criticalVerticalM").value(15))
+				.andExpect(jsonPath("$.conflict.loiterRadiusM").value(80));
 
 		assertThat(output.getAll()).doesNotContain(FAKE_TOKEN);
 	}

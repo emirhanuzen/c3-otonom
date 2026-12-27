@@ -7,6 +7,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.regex.Pattern;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -32,6 +33,12 @@ class UiFlightRulesTest {
 		assertThat(HEIGHT_OR_SPEED_RULE.matcher(source).find()).as("%s compares a height or speed", script).isFalse();
 		assertThat(ARMED_RULE.matcher(source).find()).as("%s decides from the armed state", script).isFalse();
 		assertThat(source).doesNotContain("MIN_AIRBORNE_ALT_REL", "isOnGround(", "isAirborne(");
+	}
+
+	/** A listener passes its event, which confirmPendingCommand would take for "raised": GİT would send +30 m. */
+	@Test
+	void sendingAGotoAsShownIsNotTakenForTheRaisedOne() throws IOException {
+		assertThat(read("/static/js/map.js")).doesNotContainPattern("addEventListener\\([^)]*, confirmPendingCommand\\)");
 	}
 
 	private static String read(String path) throws IOException {

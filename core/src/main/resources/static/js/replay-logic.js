@@ -259,6 +259,7 @@
 	/** ReplayDto with its instants as epoch ms. */
 	function parseSummary(dto) {
 		const at = (text) => Date.parse(text);
+		const end = (text) => (text == null ? Infinity : at(text));
 		const interval = (i) => ({ ...i, from: at(i.from), to: at(i.to) });
 		return {
 			operationId: dto.operationId,
@@ -274,6 +275,10 @@
 			markers: dto.markers.map((marker) => ({ ...marker, at: at(marker.at) })).sort((a, b) => a.at - b.at),
 			routes: dto.routes.map(interval),
 			homes: dto.homes.map((home) => ({ ...home, at: at(home.at) })).sort((a, b) => a.at - b.at),
+			// Missing in the answer of an older core.
+			zones: (dto.zones ?? []).map((zone) => ({ ...zone, createdAt: zone.createdAt == null ? -Infinity : at(zone.createdAt),
+				deletedAt: end(zone.deletedAt), validFrom: zone.validFrom == null ? -Infinity : at(zone.validFrom),
+				validUntil: end(zone.validUntil) })),
 		};
 	}
 
@@ -541,7 +546,7 @@
 		// --- Paths, routes, homes ---
 
 		/**
-		 * The drone's recorded way between two times as pieces of [lat, lon], cut where the data has a gap: from the
+		 * The drone's recorded way between two times as pieces of [lat, lon, altRel], cut where the data has a gap: from the
 		 * overview, and from the 2 Hz parts after its end.
 		 */
 		function path(droneId, fromMs, toMs) {
@@ -565,7 +570,7 @@
 					if (at - lastAt > longest) {
 						pieces.push([]);
 					}
-					pieces.at(-1).push([columns.lat[i], columns.lon[i]]);
+					pieces.at(-1).push([columns.lat[i], columns.lon[i], columns.altRel?.[i] ?? null]);
 					lastAt = at;
 				}
 			}
@@ -577,7 +582,7 @@
 			const pieces = path(droneId, Math.max(summary.from, t - durationMs), t);
 			const state = stateAt(droneId, t);
 			if (pieces.length > 0 && state?.linkStatus === 'ONLINE' && state.position?.lat != null) {
-				pieces.at(-1).push([state.position.lat, state.position.lon]);
+				pieces.at(-1).push([state.position.lat, state.position.lon, state.position.altRel]);
 			}
 			return pieces;
 		}
@@ -586,6 +591,19 @@
 
 		const homeAt = (droneId) => summary.homes.findLast((h) => h.droneId === droneId && h.at <= t)
 			?? summary.homes.find((h) => h.droneId === droneId) ?? null;
+
+		/** The first loaded position of the drone, { lat, lon }, or null: where it is taken to have started without a home. */
+		function startOf(droneId) {
+			const [first] = path(droneId, summary.from, t)[0] ?? [];
+			return first ? { lat: first[0], lon: first[1] } : null;
+		}
+
+		/**
+		 * The no-fly zones of the playhead's moment (decision K2): drawn by then, not deleted yet and within their validity.
+		 * One that is switched off is among them (active: false); when that was done is not recorded.
+		 */
+		const zonesAt = () => summary.zones.filter((zone) => zone.createdAt <= t && t < zone.deletedAt
+			&& zone.validFrom <= t && t < zone.validUntil);
 
 		/** The loaded 2 Hz parts, joined, for the timeline: [{ from, to }]. */
 		function loadedRanges() {
@@ -645,6 +663,8 @@
 			trail,
 			routeAt,
 			homeAt,
+			startOf,
+			zonesAt,
 			loadedRanges,
 		};
 	}

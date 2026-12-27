@@ -141,6 +141,20 @@ class CommandConflictCheckerTest {
 	}
 
 	@Test
+	void theRtlAltitudeOfTheStatusCountsWithoutASimulator() {
+		DroneLiveState rtl = drone(2).status("RTL", true).at(LAT0 + lat(2000), LON0, 1000.0).build();
+		TelemetryMessageDto m = rtl.message();
+		states.add(new DroneLiveState(new TelemetryMessageDto(m.schemaVersion(), m.sessionId(), 2, m.seq(),
+				m.timestamp(), m.position(), m.velocity(), m.battery(), m.gps(),
+				new TelemetryMessageDto.Status("RTL", true, null, null, null, 130.0),
+				new TelemetryMessageDto.Home(LAT0 + lat(60), LON0, 900.0)),
+				rtl.lastSeenAt(), rtl.age(), rtl.linkStatus()));
+
+		assertThat(checker.check(1, LAT0, LON0, 120)).extracting(CommandConflictDto::message)
+				.containsExactly("IHA-2'nin hedefine 60 m, irtifa farkı 10 m");
+	}
+
+	@Test
 	void aLoiteringDroneHoldsWhereItIs() {
 		states.add(drone(2).status("LOITER", true).at(LAT0 + lat(90), LON0, 1000.0).build());
 

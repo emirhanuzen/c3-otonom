@@ -236,16 +236,16 @@ public class CommandConflictChecker {
 		return Optional.of(new Target(state.droneId(), position.lat(), position.lon(), position.altMsl()));
 	}
 
-	/** RTL: the home at the RTL altitude when it is known (simFaults), else at the altitude now. */
+	/** RTL: the home at the RTL altitude when it is known, else at the altitude now. */
 	private static Optional<Target> home(DroneLiveState state) {
 		TelemetryMessageDto message = state.message();
 		TelemetryMessageDto.Home home = message.home();
 		if (home == null || home.lat() == null || home.lon() == null) {
 			return Optional.empty();
 		}
-		Double rtl = message.simFaults() == null ? null : message.simFaults().rtlAltitudeM();
+		Double rtl = message.knownRtlAltitudeM();
 		Optional<Double> homeAlt = homeAltMsl(state);
-		if (rtl != null && rtl > 0 && homeAlt.isPresent()) {
+		if (rtl != null && homeAlt.isPresent()) {
 			return Optional.of(new Target(state.droneId(), home.lat(), home.lon(), homeAlt.get() + rtl));
 		}
 		return here(state).map(now -> new Target(state.droneId(), home.lat(), home.lon(), now.altMsl()));

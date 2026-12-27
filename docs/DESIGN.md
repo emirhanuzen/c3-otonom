@@ -168,7 +168,7 @@ Kayıtlı bir operasyon canlı haritanın yerinde oynatılır; canlıyla karış
 
 ### 3D görünüm
 - `2D | 3D` ve `SERBEST | TAKİP | TEPEDEN` parçalı düğmelerdir: seçili parça `--bg-2` zemin ve `--accent` alt çizgi, dolgu yok. Pasif parça sebebini söyler.
-- 3D yalnız gösterim içindir. Haritaya tıklama isteyen işler (bölge çizimi, hedef seçimi, görev düzenleme) pasiftir ve 2D'de yapıldığını söyler; diğer komutlar çalışır.
+- NOKTAYA GİT hedefi ve yeni görev noktası 3D'de araziye tıklanarak seçilir; onay kutusu 2D'dekiyle aynıdır. Arazi verisi yoksa pasiftir ve sebebini söyler. Bölge çizimi ile görev noktasını taşıma, silme ve irtifasını değiştirme 2D'de yapılır.
 - 3D'nin göstermediği her şey sol üstte kalıcı, soluk bir notla yazılır: `Arazi yok: irtifalar home'a göre`, çizilmeyen katmanlar, bilinmeyen kalkış noktası.
 
 ### Giriş kutuları
@@ -187,6 +187,9 @@ Satır başına tek olay, üç sütun: mono zaman (`14:32:07`), İHA etiketi (mo
 - Çarpışma riski: yalnız iki İHA'nın etkin çarpışma riski alarmı varken (core `/topic/conflicts`). İki İHA arasında seviye renginde (`--warn` / `--crit`) 1,5 px düz çizgi, ortasında mono etiket `790 m · Δ6 m` (anlık yatay mesafe ve irtifa farkı). En yakın yaklaşmaya daha varken her İHA'dan tahmini konumuna seviye renginde kesikli çizgi, iki tahmini konumun ortasında içi boş eşkenar dörtgen (◇; düşme noktasının X'iyle karışmasın diye) ve mono etiket `Tahmini yaklaşma 18 sn · 35 m / 5 m`. Yaklaşma geçilince kesikli çizgiler ve ◇ kalkar, yalnız iki İHA arasındaki çizgi kalır. Bayat veride çizim soluklaşır ve etikete `son veri: 6 sn önce` eklenir. Yanıp sönme, dolgu ve animasyon yok. "Tahmini" kelimesi hiç düşmez. Normal durumda hiçbir şey çizilmez.
 - Rota ve görev: aktif bacak düz, gelecek bacaklar kesikli, tamamlanan bacaklar soluk. Yol noktaları numaralı küçük daireler.
 - 3D'de aynı semboller ve etiketler kullanılır. Yakında (3 km altı) İHA nötr gri uçak modelidir: çevresinde İHA renginde 1 px, seçiliyken 2 px `--accent` çizgi. Uzakta askerî sembol, 30 km'den sonra nokta. İHA'dan yere ince dikey çizgi iner. Arazi arkasındaki İHA %50 soluk sembolle ve etikette `(arazi arkasında)` ile görünür. Yıldız, güneş, atmosfer ve gölge yok; zemin `--bg-0`.
+- 3D'de bölgeler tabandan tavana hacimdir: bölge renginde %18 dolgu, kenarlar 2D'deki çizgiyle. Tavanı olmayan bölge 1500 m'ye kadar çizilir, üst kenarı yoktur ve etiketi `Tavan yok` der.
+- 3D'de çarpışma riskinde, yalnız alarm varken, iki İHA'nın çevresinde koruma silindiri: UYARI'da `--warn`; KRİTİK'te içte `--crit`, dıştaki kesikli; dolgu %8. Katmanlar'daki "Koruma silindirleri: her zaman" (varsayılan kapalı) alarmsızken nötr `--text-3` kenar çizer, dolgu yok.
+- 3D'de RTL: home'dan RTL irtifasına soluk çizgi ve o irtifada bekleme yarıçapında halka, İHA renginde %40, etiket `RTL 130 m`. Bilinmiyorsa halka yok, kartta `RTL bilinmiyor`.
 - Koyu temada harita karoları soluk, düşük kontrastlı ve hafif mor-gri tonlu olmalı (CSS filtre); haritadaki renkler semboloji ile yarışmamalı.
 
 ## 7. Etkileşim ve hareket

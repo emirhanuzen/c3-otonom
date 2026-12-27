@@ -1,6 +1,6 @@
 # 3D Görünüm ve Uçuş Tekrarı — Tasarım Belgesi
 
-Durum: **Onaylandı** (2026-12-27); kararlar bölüm 10'da. Aşama 1, 2 ve 3 uygulandı, Aşama 4 sırada.
+Durum: **Onaylandı** (2026-12-27); kararlar bölüm 10'da. Dört aşama da uygulandı.
 Önerilen dal: `feat/3d-gorunum`
 
 ## 1. Amaç ve kapsam
@@ -137,8 +137,8 @@ Sonuç: ham 10 Hz tek seferde gönderilemez. Sabit kanatlı bir uçak 22 m/s hı
    - `drones`: her İHA için `droneId` ve üyelik aralıkları (`DRONE_JOINED/LEFT` olaylarından).
    - `markers`: zaman çubuğu işaretleri. Alarm işareti `{at, kind: ALARM, severity, droneId, peerDroneId, alarmId, summary}`. Durum işaretleri (`STATUS_CHANGED`) ve duraklatma aralıkları da burada.
    - `routes`: her İHA için `{from, to, type, waypoints}` aralıkları (2.6/4).
-   - `zones` (Aşama 4, V15 ile): aralığa değen bölgeler; geçerlilik süreleri, silinme anı (`deleted_at`) ve taban/tavan bilgisiyle.
-   - `homes`: V14 sonrasında İHA başına home değişimleri.
+   - `zones` (V15): aralığa değen bölgeler; geçerlilik süreleri, silinme anı (`deleted_at`) ve taban/tavan bilgisiyle.
+   - `homes`: V14 sonrasında İHA başına home ve RTL irtifası değişimleri.
 2. **`GET /api/operations/{id}/replay/track?from&to&hz`**: konum izi.
    - `hz` için izin verilen değerler: 0,2 / 1 / 2 / 10.
    - Yanıt başına en fazla **100 000 örnek**. Fazlası istenirse 400 ve Türkçe `ProblemDetail` döner: "Aralık çok uzun: 2 Hz'de en fazla 83 dk istenebilir".
@@ -422,7 +422,7 @@ Katmanlar çekmecesinde ve 3D görünümün sağ üstündeki geçişin altında,
    - Tekrarda da çalışır.
 3. **Tepeden.** Kuzey yukarıda, dik bakış (eğim −90°). Arazi gölgelendirmesiyle 2D'ye en yakın görünüm. Döndürme kapalı.
 
-Haritaya tıklama gerektiren eylemler 3D'de pasif olur ve sebebini söyler: "Bölge çizimi ve hedef seçimi 2D'de yapılır". Bunlar GOTO hedefi seçme, bölge çizme ve görev noktası düzenlemedir. İlk sürümde 3D salt görüntüleme içindir.
+Haritaya tıklama gerektiren eylemlerden GOTO hedefi seçme ve görev noktası ekleme, Aşama 4'ten beri 3D'de de çalışır: arazide tıklanan nokta alınır, onay 2D'dekiyle aynıdır. Arazi verisi yoksa pasiftir ve sebebini söyler. Bölge çizme ile görev noktasını taşıma, silme ve irtifasını değiştirme 2D'de yapılır.
 
 ## 7. Riskler ve açık sorular
 
@@ -507,7 +507,7 @@ Her aşama kendi başına çalışır, test edilir ve ayrı commit'lenebilir. He
   - Başsız Edge kontrolü: donanım-kapalı yolda 3D düğmesi pasif ve sebepli; test bayrağıyla yazılım çiziminde 3D açılır, `view3d.stats()` beklenen sayıda varlık döner, yakın kamerada model, uzak kamerada simge sayılır, modelin yatışı ve yunuslaması canlı `attitude` ile değişir, 2D↔3D geçişinde seçili İHA korunur, yıldız alanı yok, konsolda hata yok.
   - Elle (RTX 3050): 1366×768 ve 1080p'de fps ve bir saatlik bellek ölçümü, sonuçlar belgeye eklenir.
 
-### Aşama 4 — 3D güvenlik katmanları ve 3D'de tekrar
+### Aşama 4 — 3D güvenlik katmanları ve 3D'de tekrar — uygulandı (2026-12-27)
 
 - **Değişecek dosyalar:**
   - Yeni migration `V15__geofence_altitude.sql` (taban, tavan, dayanak; K2: `deleted_at`)
@@ -522,7 +522,8 @@ Her aşama kendi başına çalışır, test edilir ve ayrı commit'lenebilir. He
 
 ## 9. Kapsam dışı (sonra)
 
-- 3D'de etkileşimli düzenleme (bölge çizme, hedef seçme, görev düzenleme)
+- 3D'de bölge çizme ve görev noktalarını taşıma, silme (hedef seçme ve nokta ekleme Aşama 4'te geldi)
+- Bölge taban ve tavanının alarmda, rotada ve otopilot sınırlarında dikkate alınması
 - Tekrarın video ya da KML/CZML olarak dışa aktarılması
 - İHA tipine göre farklı modeller (ilk sürümde bütün filo tek sabit kanatlı model)
 - Kanatçık ve dümen gibi hareketli yüzeylerin canlandırılması
@@ -567,3 +568,14 @@ Not: K4'teki sıkıştırma, K9, K10 ve K11 sorularda ayrıca sorulmadı; belged
 - **Bölgeler ve uyarı çizgileri** Aşama 4'e kadar 3D'de çizilmez; ekranda kalıcı not bunu söyler. Hız vektörü de 3D'de yoktur.
 - **Kalkış noktası bilinmeyen İHA** ilk görülen konumunun zeminine göre çizilir ve ekranda "yükseklik yaklaşık" notu çıkar.
 - **Ölçülmeyenler.** Gerçek ion arazisi, RTX 3050'de fps ve bir saatlik bellek ölçümü elle yapılacak.
+
+### Aşama 4'te uygulanırken netleşenler
+
+- **Taban ve tavan yalnız gösterilir.** Alarm, rota planlama ve otopilota yüklenen sınırlar bölgeyi her irtifada yasak saymaya devam eder; form ve API bunu söyler. İrtifaya göre alarm ayrı bir iştir ve bir güvenlik kararıdır.
+- **MSL bölgeler.** Deniz seviyesinin elipsoit yüksekliği en yakın home'dan bulunur (`zemin(home) − home.altMsl`). Home bilinmiyorsa yalnız yerdeki çevre çizgisi çizilir ve sol üstte söylenir.
+- **Hacmin tabanı araziyi izler.** AGL bölgelerde yükseklik tek bir merkezden değil, kenar boyunca en çok 150 m'de bir okunan araziden gelir. `PolygonGraphics` yerine duvar ve kapak geometrisi kullanılır.
+- **Tekrarda pasif bölge.** `active` anahtarının geçmişi kaydedilmiyor; tekrar bugünkü değeri kullanır, pasif bölgeyi gri çizer ve bunu söyler.
+- **3D'de hedef seçimi eklendi** (bölüm 6.4'ün ilk hâli bunu dışarıda bırakıyordu). NOKTAYA GİT ve görev noktası ekleme `globe.pick` ile araziden alınır; onay, rota önizlemesi ve çakışma uyarısı 2D ile aynı koddan geçer. Arazi verisi yoksa (düz arazi) pasiftir. Arazi karoları yüklenirken ya da gökyüzüne tıklanınca nokta alınmaz ve sebep yazılır. Bölge çizimi ile görev noktasını taşıma, silme ve irtifasını değiştirme 2D'de kalır.
+- **`/api/ui/config` alınamazsa** çarpışma eşikleri bilinmez: silindir çizilmez, Katmanlar'da söylenir. Uyarı çizgisi ve etiketleri yine çizilir.
+- **Etiketler çakışırsa** bölge ve RTL etiketleri gizlenir; çarpışma ve düşme etiketleri gizlenmez, yukarı ya da aşağı kayar.
+- **`status.rtlAltitudeM`** adaptörden gelir; yoksa (eski adaptör) `simFaults.rtlAltitudeM` kullanılır. Kartta RTL irtifası, bilinmiyorsa "bilinmiyor" yazar.

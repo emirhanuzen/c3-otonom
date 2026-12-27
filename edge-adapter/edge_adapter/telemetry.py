@@ -104,6 +104,7 @@ class Status:
     fence_breached: bool | None = None     # the autopilot's own fence is breached now (FENCE_STATUS)
     fence_breach_count: int | None = None  # breaches the autopilot counted since it booted
     mission_seq: int | None = None         # mission item flown to now (MISSION_CURRENT); 0 = home, 1 = first waypoint
+    rtl_altitude_m: float | None = None    # RTL altitude above home, metres; None: unknown, or it keeps its altitude (-1)
 
 
 @dataclass(frozen=True)

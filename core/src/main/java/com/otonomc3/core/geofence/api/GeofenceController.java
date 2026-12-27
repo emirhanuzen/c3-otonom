@@ -75,25 +75,26 @@ public class GeofenceController {
 			description = "Yeni, aktif bir TEMPORARY veya MISSION bölgesi kaydeder. Poligonun her halkası kapalı olmalı "
 					+ "ve en az 4 noktadan oluşmalı; poligon geçerli olmalı (PostGIS ST_IsValid: örneğin kendini "
 					+ "kesmemeli) ve en fazla 50 km² alan kaplamalıdır. validFrom ve validUntil isteğe bağlıdır; "
-					+ "ikisi de verilirse validUntil daha sonra olmalıdır.")
+					+ "ikisi de verilirse validUntil daha sonra olmalıdır. floorM/ceilingM (m) ve altitudeRef (AGL "
+					+ "ya da MSL) bölgenin 3D görünümdeki hacmini belirler; alarm, rota ve otopilot sınırları "
+					+ "irtifaya bakmaz: bölge her irtifada yasaktır.")
 	@ApiResponse(responseCode = "201", description = "Bölge kaydedildi",
 			content = @Content(schema = @Schema(implementation = GeofenceFeatureDto.class)))
 	@ApiResponse(responseCode = "400",
 			description = "Geçersiz istek: ad boş ya da 100 karakterden uzun, poligon eksik, halka kapalı değil, "
 					+ "4'ten az nokta, koordinat aralık dışında, poligon geçersiz veya 50 km²'den büyük, kind PERMANENT, "
-					+ "validUntil validFrom'dan sonra değil",
+					+ "validUntil validFrom'dan sonra değil, tavan tabandan yüksek değil",
 			content = @Content(mediaType = "application/problem+json",
 					schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping
 	public ResponseEntity<GeofenceFeatureDto> create(@Valid @RequestBody GeofenceCreateRequestDto request) {
-		GeofenceFeatureDto created = service.create(request.name(), request.polygon(), request.kind(),
-				request.validFrom(), request.validUntil());
+		GeofenceFeatureDto created = service.create(request);
 		return ResponseEntity.created(URI.create("/api/geofences/" + created.id())).body(created);
 	}
 
 	@Operation(summary = "Bölgeyi değiştir",
-			description = "active, validFrom ve validUntil değiştirilebilir; verilmeyen alan aynı kalır, validFrom/"
-					+ "validUntil için null o sınırı kaldırır. Pasif bölgeler haritada kalır ama alarm üretmez. "
+			description = "active, validFrom, validUntil, floorM, ceilingM ve altitudeRef değiştirilebilir; verilmeyen "
+					+ "alan aynı kalır, zamanlar ve irtifalar için null o sınırı kaldırır. Pasif bölgeler haritada kalır ama alarm üretmez. "
 					+ "PERMANENT bölgeler değiştirilemez.")
 	@io.swagger.v3.oas.annotations.parameters.RequestBody(required = true,
 			content = @Content(schema = @Schema(implementation = GeofenceUpdateRequestDto.class)))
@@ -101,7 +102,7 @@ public class GeofenceController {
 			content = @Content(schema = @Schema(implementation = GeofenceFeatureDto.class)))
 	@ApiResponse(responseCode = "400",
 			description = "Hiç alan yok, bilinmeyen alan, active true/false değil, zaman ISO 8601 değil, "
-					+ "validUntil validFrom'dan sonra değil veya id bir tam sayı değil",
+					+ "validUntil validFrom'dan sonra değil, tavan tabandan yüksek değil veya id bir tam sayı değil",
 			content = @Content(mediaType = "application/problem+json",
 					schema = @Schema(implementation = ProblemDetail.class)))
 	@ApiResponse(responseCode = "403", description = "Bölge PERMANENT",
@@ -119,7 +120,9 @@ public class GeofenceController {
 		return service.update(id, changes);
 	}
 
-	@Operation(summary = "Bölgeyi sil", description = "PERMANENT bölgeler silinemez.")
+	@Operation(summary = "Bölgeyi sil",
+			description = "Bölge hemen etkisiz olur ve listeden çıkar. Kaydı, silindiği an ile birlikte saklanır: daha "
+					+ "önceki uçuşların tekrarı bölgeyi yine gösterir. PERMANENT bölgeler silinemez.")
 	@ApiResponse(responseCode = "204", description = "Bölge silindi")
 	@ApiResponse(responseCode = "400", description = "id bir tam sayı değil",
 			content = @Content(mediaType = "application/problem+json",

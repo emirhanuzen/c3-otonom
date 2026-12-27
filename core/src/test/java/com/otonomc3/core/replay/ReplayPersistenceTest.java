@@ -18,6 +18,8 @@ import java.util.UUID;
 
 import com.otonomc3.core.alarm.rule.AlarmSeverity;
 import com.otonomc3.core.command.service.CommandType;
+import com.otonomc3.core.geofence.service.AltitudeReference;
+import com.otonomc3.core.geofence.service.GeofenceKind;
 import com.otonomc3.core.mission.service.DroneMissionService;
 import com.otonomc3.core.replay.dto.ReplayDroneDto;
 import com.otonomc3.core.replay.dto.ReplayDroneTrackDto;
@@ -28,6 +30,7 @@ import com.otonomc3.core.replay.dto.ReplayMarkerDto;
 import com.otonomc3.core.replay.dto.ReplayMarkerType;
 import com.otonomc3.core.replay.dto.ReplayRouteDto;
 import com.otonomc3.core.replay.dto.ReplayTrackDto;
+import com.otonomc3.core.replay.dto.ReplayZoneDto;
 import com.otonomc3.core.replay.service.ReplayService;
 import com.otonomc3.core.telemetry.messaging.TelemetryListener;
 import com.otonomc3.core.telemetry.service.TelemetryService;
@@ -88,6 +91,7 @@ class ReplayPersistenceTest {
 	private long operationId;
 	private long alarmId;
 	private final List<Long> operations = new ArrayList<>();
+	private final List<Long> zoneIds = new ArrayList<>();
 	private final UUID mission = UUID.randomUUID();
 	private final UUID route = UUID.randomUUID();
 
@@ -129,6 +133,7 @@ class ReplayPersistenceTest {
 		jdbc.update("DELETE FROM telemetry WHERE drone_id IN (?, ?, ?, ?)", D1, D2, D3, LISTENED);
 		jdbc.update("DELETE FROM command WHERE drone_id IN (?, ?, ?)", D1, D2, D3);
 		jdbc.update("DELETE FROM alarm WHERE drone_id IN (?, ?, ?)", D1, D2, D3);
+		zoneIds.forEach(id -> jdbc.update("DELETE FROM geofence WHERE id = ?", id));
 		operations.forEach(id -> jdbc.update("DELETE FROM operation WHERE id = ?", id));
 	}
 
@@ -166,8 +171,47 @@ class ReplayPersistenceTest {
 						tuple(D1, at(60), at(100), route, "TERRAIN"));
 
 		assertThat(replay.homes()).filteredOn(home -> home.droneId() == D1)
-				.extracting(ReplayHomeDto::at, ReplayHomeDto::lat)
-				.containsExactly(tuple(FROM, 38.6125), tuple(at(80), 38.62));
+				.extracting(ReplayHomeDto::at, ReplayHomeDto::lat, ReplayHomeDto::rtlAltitudeM)
+				.containsExactly(tuple(FROM, 38.6125, null), tuple(at(80), 38.62, null));
+	}
+
+	@Test
+	void aChangedRtlAltitudeIsANewEntryOfTheHomes() {
+		jdbc.update("UPDATE telemetry SET rtl_altitude_m = CASE WHEN ts < ? THEN 130 ELSE 150 END WHERE drone_id = ?",
+				ts(40), D3);
+
+		assertThat(service.replay(operationId).homes()).filteredOn(home -> home.droneId() == D3)
+				.extracting(ReplayHomeDto::at, ReplayHomeDto::lat, ReplayHomeDto::rtlAltitudeM)
+				.containsExactly(tuple(FROM, 38.6125, 130.0), tuple(at(40), 38.6125, 150.0), tuple(at(80), 38.62, 150.0));
+	}
+
+	@Test
+	void theSummaryHasTheZonesOfTheTimeAlsoThoseDeletedSince() {
+		long deleted = zone("silinmiş", -3600, 60.0, null, null);
+		long kept = zone("duran", 30, null, null, null);
+		long expiring = zone("süreli", -3600, null, -60.0, 45.0);
+		zone("önce silinmiş", -3600, -10.0, null, null);
+		zone("sonra eklenmiş", 121, null, null, null);
+		zone("süresi önce bitmiş", -3600, null, null, -1.0);
+		zone("sonra başlayan", -3600, null, 121.0, null);
+		jdbc.update("UPDATE geofence SET floor_m = 50, ceiling_m = 300, altitude_ref = 'MSL' WHERE id = ?", deleted);
+
+		List<ReplayZoneDto> zones = service.replay(operationId).zones().stream()
+				.filter(zone -> zoneIds.contains(zone.id())).toList();
+
+		assertThat(zones).extracting(ReplayZoneDto::id, ReplayZoneDto::createdAt, ReplayZoneDto::deletedAt,
+				ReplayZoneDto::validFrom, ReplayZoneDto::validUntil).containsExactlyInAnyOrder(
+						tuple(deleted, at(-3600), at(60), null, null),
+						tuple(kept, at(30), null, null, null),
+						tuple(expiring, at(-3600), null, at(-60), at(45)));
+		assertThat(zones).filteredOn(zone -> zone.id() == deleted).singleElement().satisfies(zone -> {
+			assertThat(zone.name()).isEqualTo("silinmiş");
+			assertThat(zone.kind()).isEqualTo(GeofenceKind.TEMPORARY);
+			assertThat(zone.floorM()).isEqualTo(50.0);
+			assertThat(zone.ceilingM()).isEqualTo(300.0);
+			assertThat(zone.altitudeRef()).isEqualTo(AltitudeReference.MSL);
+			assertThat(zone.geometry().coordinates().getFirst()).hasSize(5);
+		});
 	}
 
 	// --- The tracks ----------------------------------------------------------------------
@@ -260,12 +304,12 @@ class ReplayPersistenceTest {
 						Map.entry("droneId", LISTENED), Map.entry("seq", 1), Map.entry("timestamp", now.toString()),
 						Map.entry("position", Map.of("lat", 38.61, "lon", 39.28, "altMsl", 1210.0, "altRel", 120.0, "heading", 90.0)),
 						Map.entry("velocity", Map.of("groundSpeed", 22.0, "vn", 0.7, "ve", 21.9, "vd", -0.4)),
-						Map.entry("status", Map.of("mode", "AUTO", "armed", true, "missionSeq", 4)),
+						Map.entry("status", Map.of("mode", "AUTO", "armed", true, "missionSeq", 4, "rtlAltitudeM", 130.0)),
 						Map.entry("home", Map.of("lat", 38.6125, "lon", 39.285, "altMsl", 1100.0)),
 						// A right turn: right wing down.
 						Map.entry("attitude", Map.of("roll", 25.0, "pitch", -2.5)),
 						Map.entry("terrain", Map.of("terrainHeight", 1090.0, "agl", 120.0, "terrainStatus", "OK")),
-						Map.entry("simFaults", Map.of("rtlAltitudeM", 130.0)))),
+						Map.entry("simFaults", Map.of("rtlAltitudeM", 20.0)))),
 				// An older adapter: no attitude, no NED velocity, no home.
 				message(Map.of("schemaVersion", 2, "sessionId", session.toString(), "droneId", LISTENED, "seq", 2,
 						"timestamp", now.plusMillis(100).toString(),
@@ -301,6 +345,20 @@ class ReplayPersistenceTest {
 				+ "RETURNING id", Long.class, name, status, startedAt == null ? null : Timestamp.from(startedAt),
 				endedAt == null ? null : Timestamp.from(endedAt));
 		operations.add(id);
+		return id;
+	}
+
+	/** Seconds from the start; null: never. */
+	private long zone(String name, double created, Double deleted, Double validFrom, Double validUntil) {
+		long id = jdbc.queryForObject("""
+				INSERT INTO geofence (id, name, area, active, kind, source, created_at, deleted_at, valid_from, valid_until)
+				VALUES (nextval('geofence_id_seq'), ?, ST_GeogFromText(
+				        'SRID=4326;POLYGON((39.28 38.60, 39.29 38.60, 39.29 38.61, 39.28 38.61, 39.28 38.60))'),
+				        true, 'TEMPORARY', 'OPERATOR', ?, ?, ?, ?)
+				RETURNING id
+				""", Long.class, name, ts(created), deleted == null ? null : ts(deleted),
+				validFrom == null ? null : ts(validFrom), validUntil == null ? null : ts(validUntil));
+		zoneIds.add(id);
 		return id;
 	}
 

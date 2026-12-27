@@ -13,6 +13,7 @@ import java.util.UUID;
 import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.geofence.dto.GeoJsonPolygonDto;
+import com.otonomc3.core.geofence.dto.GeofenceCreateRequestDto;
 import com.otonomc3.core.geofence.persistence.GeofenceEntity;
 import com.otonomc3.core.geofence.persistence.GeofenceRepository;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
@@ -190,7 +191,7 @@ class GeofenceCheckerTest {
 		GeoJsonPolygonDto bowtie = polygon(new double[][] {
 				{ 39.30, 38.60 }, { 39.31, 38.61 }, { 39.31, 38.60 }, { 39.30, 38.61 }, { 39.30, 38.60 } });
 
-		assertThatThrownBy(() -> service.create("TEST-bowtie", bowtie, null, null, null))
+		assertThatThrownBy(() -> service.create(request("TEST-bowtie", bowtie)))
 				.isInstanceOf(InvalidGeofenceException.class)
 				.hasMessageContaining("not valid");
 	}
@@ -201,9 +202,61 @@ class GeofenceCheckerTest {
 		GeoJsonPolygonDto large = polygon(new double[][] {
 				{ 39.2, 38.5 }, { 39.3, 38.5 }, { 39.3, 38.6 }, { 39.2, 38.6 }, { 39.2, 38.5 } });
 
-		assertThatThrownBy(() -> service.create("TEST-large", large, null, null, null))
+		assertThatThrownBy(() -> service.create(request("TEST-large", large)))
 				.isInstanceOf(InvalidGeofenceException.class)
 				.hasMessageContaining("50 km²");
+	}
+
+	@Test
+	void theAltitudeBandDoesNotChangeTheAlarm() {
+		// The drone is at 100 m; the band starts at 500 m. A zone stays closed at every altitude.
+		GeofenceEntity banded = repository.findById(created.getFirst()).orElseThrow();
+		banded.setFloorM(500.0);
+		banded.setCeilingM(900.0);
+		repository.saveAndFlush(banded);
+
+		assertThat(check(drone(1, 39.305, MID_LAT, 90.0, 20.0)).insideZones()).contains(zone);
+	}
+
+	@Test
+	void aDeletedZoneIsIgnoredEverywhereButItsRowStays() {
+		long id = created.getFirst();
+		assertThat(repository.softDelete(id, T0)).isEqualTo(1);
+
+		assertThat(check(drone(1, 39.305, MID_LAT, 90.0, 20.0)).insideZones()).doesNotContain(zone);
+		assertThat(repository.findEffectiveIds(T0)).doesNotContain(id);
+		assertThat(repository.findEffectiveNamesAt(MID_LAT, 39.305, T0)).doesNotContain(zone);
+		assertThat(repository.findAllByDeletedAtIsNullOrderByIdAsc()).extracting(GeofenceEntity::getId).doesNotContain(id);
+		GeofenceEntity row = repository.findById(id).orElseThrow();
+		assertThat(row.getDeletedAt()).isEqualTo(T0);
+		assertThat(row.isEffective(T0)).isFalse();
+		// Deleting again changes nothing, and saving an entity read before the delete does not bring the zone back.
+		assertThat(repository.softDelete(id, T0.plusSeconds(60))).isZero();
+		row.setDeletedAt(null);
+		repository.saveAndFlush(row);
+		assertThat(repository.findById(id).orElseThrow().getDeletedAt()).isEqualTo(T0);
+	}
+
+	@Test
+	void theAltitudesAreStoredAsGivenOrLeftOut() {
+		GeofenceEntity plain = repository.findById(created.getFirst()).orElseThrow();
+		assertThat(plain.getFloorM()).isNull();
+		assertThat(plain.getCeilingM()).isNull();
+		assertThat(plain.getAltitudeRef()).isEqualTo(AltitudeReference.AGL);
+
+		plain.setFloorM(1200.0);
+		plain.setCeilingM(1500.0);
+		plain.setAltitudeRef(AltitudeReference.MSL);
+		repository.saveAndFlush(plain);
+
+		GeofenceEntity stored = repository.findById(created.getFirst()).orElseThrow();
+		assertThat(stored.getFloorM()).isEqualTo(1200.0);
+		assertThat(stored.getCeilingM()).isEqualTo(1500.0);
+		assertThat(stored.getAltitudeRef()).isEqualTo(AltitudeReference.MSL);
+	}
+
+	private static GeofenceCreateRequestDto request(String name, GeoJsonPolygonDto polygon) {
+		return new GeofenceCreateRequestDto(name, polygon, null, null, null, null, null, null);
 	}
 
 	private GeofenceStatus check(DroneLiveState state) {
