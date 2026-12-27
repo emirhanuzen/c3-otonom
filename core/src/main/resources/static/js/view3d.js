@@ -299,7 +299,7 @@ window.OtonomView3d = (() => {
 		/** Settings that cannot be read do not keep 3D closed: it opens as without a token, and says why. */
 		async function loadConfig() {
 			try {
-				const response = await fetch('/api/ui/config');
+				const response = await window.OtonomAuth.fetch('/api/ui/config');
 				if (response.ok) {
 					return await response.json();
 				}

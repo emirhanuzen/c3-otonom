@@ -35,6 +35,7 @@ import com.otonomc3.core.replay.service.ReplayService;
 import com.otonomc3.core.telemetry.messaging.TelemetryListener;
 import com.otonomc3.core.telemetry.service.TelemetryService;
 import com.otonomc3.core.telemetry.service.TelemetryStats;
+import com.otonomc3.core.testsupport.LoggedInUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -44,6 +45,7 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.json.JsonMapper;
@@ -58,6 +60,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(LoggedInUser.class)
 class ReplayPersistenceTest {
 
 	private static final int D1 = 9501;

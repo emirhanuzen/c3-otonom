@@ -23,11 +23,13 @@ import com.otonomc3.core.drone.service.DroneLiveState;
 import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.geofence.dto.GeofenceImportResultDto;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
+import com.otonomc3.core.testsupport.LoggedInUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
@@ -41,6 +43,7 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(LoggedInUser.class)
 class GeofenceImporterTest {
 
 	private static final UUID SESSION = UUID.fromString("6f1c2a4e-9b1d-4c3e-8a7f-2d5e6b7c8d9e");

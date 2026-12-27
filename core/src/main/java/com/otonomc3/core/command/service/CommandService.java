@@ -41,6 +41,7 @@ import com.otonomc3.core.mission.service.DroneMissionService;
 import com.otonomc3.core.route.service.RouteBlockedException;
 import com.otonomc3.core.route.service.RoutePlan;
 import com.otonomc3.core.route.service.RouteService;
+import com.otonomc3.core.security.CurrentUser;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -77,8 +78,8 @@ public class CommandService {
 			"İniş dizisi eklenemedi, batarya bitince İHA evin üstünde tur atabilir: ";
 	/**
 	 * issuedBy of a command the core sends by itself, over and over, as part of its upkeep (the fence
-	 * sync's FENCE_UPLOAD); null for any other command. An operation's log leaves such a command out
-	 * unless it fails.
+	 * sync's FENCE_UPLOAD). A user's command has the username, a safety action of the core null. An
+	 * operation's log leaves a SYSTEM command out unless it fails.
 	 */
 	public static final String SYSTEM = "SYSTEM";
 	/** The commands whose altitudes go with an altFrame param. */
@@ -245,7 +246,7 @@ public class CommandService {
 		entity.setStatus(CommandStatus.PENDING);
 		entity.setIssuedAt(clock.instant());
 		entity.setNote(callerNote == null ? note : note == null ? callerNote : callerNote + ". " + note);
-		entity.setIssuedBy(issuedBy);
+		entity.setIssuedBy(issuedBy != null ? issuedBy : CurrentUser.name());
 		CommandDto pending = broadcast(mapper.toDto(repository.save(entity)));
 		announce(new CommandIssuedEvent(pending), pending.id());
 

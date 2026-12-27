@@ -159,6 +159,7 @@ otonom-c3/
 Gereksinimler: Docker Desktop, Java 21, WSL2 (Ubuntu) içinde ArduPilot ve Python sanal ortamları.
 
 1. **Ortam değişkenleri:** `.env.example` dosyasını `.env` olarak kopyalayıp değerleri doldurun. `CESIUM_ION_TOKEN` isteğe bağlıdır: boşsa 3D görünüm düz arazi ve OpenStreetMap ile açılır.
+   **İlk kurulum, ilk yönetici:** `.env` içine `OTONOM_ADMIN_USERNAME` (3-50 karakter: a-z, 0-9, nokta, alt çizgi, tire) ve `OTONOM_ADMIN_PASSWORD` (en az 8 karakter; `\`, `$` ve Türkçe karakter kullanmayın, dosya biçimi bunları değiştirebilir) yazın. Core, veritabanında hiç kullanıcı yokken bu hesabı YONETICI rolüyle oluşturur; değerler boşsa sebebini söyleyip durur. Varsayılan parola yoktur. İlk girişten sonra bu iki satır artık okunmaz, parolayı `.env`'den silebilirsiniz. Diğer hesapları arayüzde **KULLANICI** çekmecesinden ekleyin: operasyonu gönderen onaylayamadığı için onay akışı en az iki hesap ister.
 2. **Altyapı:**
    ```bash
    docker compose up -d
@@ -169,7 +170,7 @@ Gereksinimler: Docker Desktop, Java 21, WSL2 (Ubuntu) içinde ArduPilot ve Pytho
    ```bash
    ./mvnw spring-boot:run -Dspring-boot.run.profiles=sim
    ```
-6. **Arayüz:** `http://localhost:8080`, API belgesi `http://localhost:8080/swagger-ui.html`, RabbitMQ paneli `http://localhost:15672`.
+6. **Arayüz:** `http://localhost:8080` (giriş sayfası açılır), API belgesi `http://localhost:8080/swagger-ui.html` (YONETICI), RabbitMQ paneli `http://localhost:15672`.
 
 Testler: `core/` içinde `./mvnw test` (PostGIS açık olmalı), `edge-adapter/` içinde `python -m pytest`.
 
@@ -179,8 +180,14 @@ Core testleri RabbitMQ kullanmaz: `core/src/test/resources/config/application.pr
 
 Tüm uç noktalar açıklamalarıyla Swagger'da (`/swagger-ui.html`) listelenir. Hatalar `ProblemDetail` ile Türkçe açıklamayla döner; izin verilmeyen durum geçişleri 409 alır.
 
+Bütün uç noktalar giriş ister (401) ve role bakar (403): IZLEYICI görüntüler; OPERATOR komut verir, görev ve operasyon yönetir; ONAYLAYICI ayrıca operasyon onaylar; YONETICI ayrıca bölgeleri ve kullanıcıları yönetir, Swagger ve actuator'ı açar. Yazan istekler `X-XSRF-TOKEN` başlığı ister. Ayrıntı: [docs/design/yetkilendirme.md](docs/design/yetkilendirme.md).
+
 | Yöntem | Yol | Açıklama |
 | --- | --- | --- |
+| POST | `/login`, `/logout` | Giriş (form: `username`, `password`) ve çıkış |
+| GET | `/api/auth/me` | Oturumdaki kullanıcının adı ve rolü |
+| GET, POST | `/api/users` | Kullanıcılar; ekle (YONETICI) |
+| PUT | `/api/users/{id}/role`, `/enabled`, `/password` | Rol, etkin/pasif, parola sıfırlama (YONETICI) |
 | GET | `/api/ui/config` | 3D görünümün ayarları: Cesium ion token'ı (yoksa `null`), arazi kaynağı, gösterim uzaklıkları, çarpışma eşikleri |
 | GET | `/api/operations` | Operasyonlar; `?status=ACTIVE` gibi tek duruma göre süzülebilir |
 | POST | `/api/operations` | Operasyon oluştur (ad, amaç); Planlandı durumunda başlar |

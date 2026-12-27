@@ -29,7 +29,7 @@ window.OtonomReplay = (() => {
 	async function getJson(url) {
 		let response;
 		try {
-			response = await fetch(url);
+			response = await window.OtonomAuth.fetch(url);
 		} catch {
 			throw new Error('Sunucuya ulaşılamadı');
 		}

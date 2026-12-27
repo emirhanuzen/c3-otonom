@@ -33,7 +33,7 @@ public class ReportRepository {
 	}
 
 	public record CommandRow(UUID id, int droneId, CommandType type, CommandStatus status, String detail,
-			Instant issuedAt) {
+			Instant issuedAt, String issuedBy) {
 	}
 
 	/**
@@ -85,24 +85,25 @@ public class ReportRepository {
 
 	public List<CommandRow> commands(long operationId) {
 		return jdbc.query("""
-				SELECT c.id, c.drone_id, c.type, c.status, c.detail, c.issued_at FROM command c
+				SELECT c.id, c.drone_id, c.type, c.status, c.detail, c.issued_at, c.issued_by FROM command c
 				WHERE CAST(c.id AS text) IN (SELECT ref_id FROM operation_event
 				                             WHERE operation_id = :id AND type = 'COMMAND')
 				ORDER BY c.issued_at, c.drone_id
 				""", new MapSqlParameterSource("id", operationId),
 				(rs, i) -> new CommandRow(rs.getObject("id", UUID.class), rs.getInt("drone_id"),
 						CommandType.valueOf(rs.getString("type")), CommandStatus.valueOf(rs.getString("status")),
-						rs.getString("detail"), instant(rs, "issued_at")));
+						rs.getString("detail"), instant(rs, "issued_at"), rs.getString("issued_by")));
 	}
 
 	public List<ReportDto.Entry> timeline(long operationId) {
 		return jdbc.query("""
-				SELECT at, severity, summary FROM operation_event
+				SELECT at, severity, summary, actor FROM operation_event
 				WHERE operation_id = :id AND type IN ('STATUS_CHANGED', 'NOTE', 'DRONE_JOINED', 'DRONE_LEFT')
 				ORDER BY at, id
 				""", new MapSqlParameterSource("id", operationId),
 				(rs, i) -> new ReportDto.Entry(instant(rs, "at"),
-						OperationEventSeverity.valueOf(rs.getString("severity")), rs.getString("summary")));
+						OperationEventSeverity.valueOf(rs.getString("severity")), rs.getString("summary"),
+						rs.getString("actor")));
 	}
 
 	private static OffsetDateTime timestamp(Instant instant) {

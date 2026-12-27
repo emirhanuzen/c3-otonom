@@ -64,7 +64,7 @@ window.OtonomGeofences = (() => {
 	async function request(url, options) {
 		let response;
 		try {
-			response = await fetch(url, options);
+			response = await window.OtonomAuth.fetch(url, options);
 		} catch {
 			throw new Error('Sunucuya ulaşılamadı');
 		}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="tr" data-theme="dark">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Otonom C3 — Giriş</title>
+	<link rel="icon" href="favicon.svg" type="image/svg+xml">
+	<link rel="preconnect" href="https://fonts.googleapis.com">
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+	<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+	<link rel="stylesheet" href="css/map.css">
+	<link rel="stylesheet" href="css/login.css">
+	<script src="js/theme.js"></script>
+</head>
+<body class="login-page">
+	<main class="login-card">
+		<div class="brand">OTONOM-C3</div>
+		<h1>Komuta kontrol girişi</h1>
+		<form class="login-form" method="post" action="/login" novalidate>
+			<label class="login-field"><span class="label">KULLANICI ADI</span>
+				<input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="50"></label>
+			<label class="login-field"><span class="label">PAROLA</span>
+				<input type="password" name="password" autocomplete="current-password"></label>
+			<p class="login-error" role="alert" hidden></p>
+			<button type="submit" class="primary">GİRİŞ</button>
+		</form>
+		<p class="login-note">Hesabınız yoksa ya da parolanızı unuttuysanız yöneticinize başvurun.</p>
+	</main>
+	<script src="js/auth-logic.js"></script>
+	<script src="js/login.js"></script>
+</body>
+</html>

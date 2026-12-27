@@ -150,12 +150,13 @@ public class OperationService {
 		return change(id, action, null, null);
 	}
 
-	/** Sends a PLANNED operation for approval. */
+	/** Sends a PLANNED operation for approval. @param by the username, as in the other approval steps */
 	@Transactional
 	public OperationDto submit(long id, String by) {
 		return change(id, OperationAction.SUBMIT, by.trim(), null);
 	}
 
+	/** @throws OperationSelfApprovalException when the same user sent it for approval, whatever the role */
 	@Transactional
 	public OperationDto approve(long id, String by) {
 		return change(id, OperationAction.APPROVE, by.trim(), null);
@@ -245,6 +246,9 @@ public class OperationService {
 		if (action == OperationAction.START) {
 			checkNotBusy(id, drones.findByOperationIdOrderByDroneIdAsc(id).stream()
 					.map(OperationDroneEntity::getDroneId).toList());
+		}
+		if (action == OperationAction.APPROVE && by != null && by.equals(entity.getSubmittedBy())) {
+			throw new OperationSelfApprovalException(id);
 		}
 		Instant now = now();
 		if (action == OperationAction.START && entity.getPlannedStartAt() != null

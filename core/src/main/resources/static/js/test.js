@@ -12,6 +12,7 @@
 (() => {
 	const Commands = window.OtonomCommands;
 	const Ui = window.OtonomUi;
+	const Auth = window.OtonomAuth;
 	const SimFaults = window.OtonomSimFaults;
 	const HISTORY_SIZE = 20;
 	const RECONNECT_DELAY_MS = 2000;
@@ -65,7 +66,7 @@
 
 	// --- Start ---------------------------------------------------------------------
 
-	fetch('/api/sim/status')
+	Auth.fetch('/api/sim/status')
 		.then((response) => {
 			if (!response.ok) {
 				throw new Error(`HTTP ${response.status}`);
@@ -95,7 +96,7 @@
 		document.getElementById('history').hidden = false;
 		renderFaultLegend();
 
-		fetch('/api/drones')
+		Auth.fetch('/api/drones')
 			.then((response) => {
 				if (!response.ok) {
 					throw new Error(`HTTP ${response.status}`);
@@ -109,12 +110,19 @@
 		const client = new StompJs.Client({
 			brokerURL: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`,
 			reconnectDelay: RECONNECT_DELAY_MS,
+			beforeConnect: () => {
+				client.connectHeaders = Auth.csrfHeaders();
+			},
 			onConnect: () => {
 				setConnection('connected');
 				client.subscribe('/topic/drones', (message) => JSON.parse(message.body).forEach(update));
 				client.subscribe('/topic/commands', (message) => showCommand(JSON.parse(message.body)));
 			},
-			onWebSocketClose: () => setConnection('disconnected'),
+			onWebSocketClose: () => {
+				setConnection('disconnected');
+				// An ended session goes to the login page.
+				Auth.check();
+			},
 			onStompError: (frame) => {
 				console.error('STOMP hatası:', frame.headers.message, frame.body);
 				setConnection('disconnected');
@@ -355,7 +363,7 @@
 
 	/** A link drop accepted before the page was (re)loaded is still counted down. */
 	function restoreLinkDrop(entry, droneId) {
-		fetch(`/api/drones/${droneId}/commands?limit=${RESTORE_LIMIT}`)
+		Auth.fetch(`/api/drones/${droneId}/commands?limit=${RESTORE_LIMIT}`)
 			.then((response) => {
 				if (!response.ok) {
 					throw new Error(`HTTP ${response.status}`);

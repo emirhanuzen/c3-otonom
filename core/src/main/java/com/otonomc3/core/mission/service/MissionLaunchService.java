@@ -28,6 +28,7 @@ import com.otonomc3.core.mission.dto.MissionLaunchEventDto;
 import com.otonomc3.core.mission.dto.MissionValidationDto;
 import com.otonomc3.core.mission.dto.MissionWaypointDto;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
+import com.otonomc3.core.security.CurrentUser;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.event.EventListener;
 import org.springframework.messaging.simp.SimpMessageSendingOperations;
@@ -185,7 +186,10 @@ public class MissionLaunchService {
 				continue;
 			}
 			try {
-				upload(launch);
+				CurrentUser.callAs(launch.startedBy, () -> {
+					upload(launch);
+					return null;
+				});
 			} catch (RuntimeException e) {
 				fail(launch, "Görev yüklenemedi: " + e.getMessage());
 			}
@@ -292,6 +296,8 @@ public class MissionLaunchService {
 		/** Every waypoint this much higher in this launch (0: as stored). */
 		final double altOffsetM;
 		final Instant startedAt;
+		/** The user whose name the later upload carries; null: started by the core. */
+		final String startedBy = CurrentUser.name();
 		MissionLaunchStatus status = MissionLaunchStatus.VALIDATING;
 		String reason;
 		Double takeoffAlt;

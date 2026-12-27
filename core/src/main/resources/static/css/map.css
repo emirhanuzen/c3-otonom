@@ -262,7 +262,7 @@ body {
  * Buttons (DESIGN.md 5): outlined by default, .ghost for the lesser ones, .primary (filled) for the one main
  * action of a panel.
  */
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .login-page, .test-page) button {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -282,16 +282,16 @@ body {
 	transition: background 0.12s ease-out, border-color 0.12s ease-out;
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .login-page, .test-page) button:hover:not(:disabled) {
 	background: var(--ghost);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.ghost {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .login-page, .test-page) button.ghost {
 	border-color: transparent;
 	background: var(--ghost);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.ghost:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .login-page, .test-page) button.ghost:hover:not(:disabled) {
 	background: var(--bg-2);
 }
 
@@ -301,14 +301,14 @@ body {
 	background: var(--bg-3);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.primary,
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.primary:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .login-page, .test-page) button.primary,
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .login-page, .test-page) button.primary:hover:not(:disabled) {
 	border-color: transparent;
 	background: var(--primary-fill);
 	color: var(--primary-text);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.primary:active:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .login-page, .test-page) button.primary:active:not(:disabled) {
 	background: color-mix(in srgb, var(--primary-fill) 90%, transparent);
 }
 
@@ -316,20 +316,20 @@ body {
  * The yes button of a confirmation (HAVALAN, EVE DÖN, İNİŞ YAP, MOTORU KAPAT, BAŞLAT, SİL...): the primary
  * button with a red border, since this is the step that does it. There are no red buttons.
  */
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.confirm-yes,
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button.confirm-yes:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .login-page, .test-page) button.confirm-yes,
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .login-page, .test-page) button.confirm-yes:hover:not(:disabled) {
 	border-color: var(--crit);
 }
 
 /* Disabled, whatever the kind; the reason is in the tooltip. */
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .test-page) button:disabled {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .view-controls, .start-prompt, .login-page, .test-page) button:disabled {
 	border-color: transparent;
 	background: var(--ghost);
 	color: var(--text-3);
 	cursor: not-allowed;
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .test-page) :is(input[type="text"], input[type="number"],
+:where(.drawer, .drone-card, .leaflet-popup, .login-page, .test-page) :is(input[type="text"], input[type="password"], input[type="number"],
 	input[type="datetime-local"], select) {
 	min-height: 32px;
 	padding: 6px 10px;
@@ -345,7 +345,7 @@ body {
 	font-variant-numeric: tabular-nums;
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .test-page) :is(input, select):disabled {
+:where(.drawer, .drone-card, .leaflet-popup, .login-page, .test-page) :is(input, select):disabled {
 	color: var(--text-3);
 	cursor: not-allowed;
 }
@@ -354,7 +354,7 @@ body {
 	font-family: var(--mono);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .test-page) :is(input, select):focus {
+:where(.drawer, .drone-card, .leaflet-popup, .login-page, .test-page) :is(input, select):focus {
 	outline: 2px solid var(--accent);
 	outline-offset: -1px;
 }
@@ -513,6 +513,17 @@ body {
 	background: var(--bg-1);
 }
 
+/* The center in what the sides leave rather than in the exact middle, so the user's name and the connection fit. */
+@media (max-width: 1500px) {
+	.topbar {
+		grid-template-columns: auto minmax(0, 1fr) auto;
+	}
+
+	.topbar-center {
+		justify-content: center;
+	}
+}
+
 .brand {
 	font-size: 13px;
 	font-weight: 700;
@@ -632,6 +643,46 @@ body {
 .alarm-badge.has-critical { border-color: var(--crit); background: var(--crit); color: var(--ink); }
 .alarm-badge.has-critical .status-icon.s-crit { display: block; color: var(--ink); }
 
+/* The logged in user (auth.js): name, role, ÇIKIŞ. Also on the test page. */
+.user-box {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	padding-left: 16px;
+	border-left: 1px solid var(--line);
+	font-size: 12px;
+	font-weight: 500;
+}
+
+.user-box[hidden] {
+	display: none;
+}
+
+.user-name {
+	max-width: 120px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.user-box .user-logout {
+	height: 32px;
+	padding: 0 12px;
+	border: 1px solid transparent;
+	border-radius: var(--radius);
+	background: var(--ghost);
+	color: var(--text-1);
+	font: inherit;
+	font-weight: 700;
+	letter-spacing: 0.02em;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.user-box .user-logout:hover:not(:disabled) { background: var(--bg-2); }
+.user-box .user-logout:disabled { color: var(--text-3); cursor: not-allowed; }
+
 /* --- Icon rail ----------------------------------------------------------------------------------- */
 
 .rail {
@@ -718,6 +769,14 @@ body {
 	line-height: 16px;
 	text-align: center;
 	font-variant-numeric: tabular-nums;
+}
+
+/* The test page without the role for it: the reason is in the tooltip. */
+.rail-test[aria-disabled="true"],
+.rail-test[aria-disabled="true"]:hover {
+	background: transparent;
+	color: var(--text-3);
+	cursor: not-allowed;
 }
 
 .rail-badge.has-warning { background: var(--warn); }
@@ -2930,6 +2989,103 @@ body.alarms-open .alarm-stack {
 	font-size: 12px;
 }
 
+/* --- Users (users.js) -------------------------------------------------------------------------------- */
+
+.drawer .user-new {
+	width: 100%;
+}
+
+.user-list {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	margin-top: 8px !important;
+}
+
+.drawer button.user-row {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	width: 100%;
+	border-color: transparent;
+	background: transparent;
+	font-weight: 500;
+	letter-spacing: 0;
+	text-align: left;
+}
+
+.drawer button.user-row.selected {
+	border-color: var(--accent);
+	background: var(--bg-2);
+}
+
+.user-row .name {
+	min-width: 0;
+	overflow: hidden;
+	font-size: 13px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.user-row.is-disabled .name {
+	color: var(--text-2);
+}
+
+.user-row .badges {
+	display: flex;
+	flex: none;
+	gap: 4px;
+}
+
+.drawer button.user-row.selected .pill:not(.warn) {
+	background: var(--bg-3);
+}
+
+.user-detail {
+	margin-top: 16px;
+	padding-top: 16px;
+	border-top: 1px solid var(--line);
+}
+
+.user-detail-name,
+.user-form-title {
+	margin: 0;
+	font-size: 14px;
+	font-weight: 500;
+	overflow-wrap: anywhere;
+}
+
+.user-login-time,
+.user-role-note {
+	color: var(--text-2);
+	font-size: 11px;
+}
+
+.user-actions {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 8px;
+	margin-top: 16px;
+}
+
+.user-confirm {
+	margin-top: 16px;
+	padding: 12px;
+	border-radius: var(--radius);
+	background: var(--bg-2);
+	font-size: 12px;
+}
+
+.user-confirm .operation-field[hidden] {
+	display: none;
+}
+
+.user-confirm .confirm-actions {
+	display: flex;
+	gap: 8px;
+	margin-top: 12px;
+}
+
 /* --- Operations (operations.js) --------------------------------------------------------------------- */
 
 .operation-toolbar,
@@ -3118,9 +3274,24 @@ body.alarms-open .alarm-stack {
 
 /* INFO and WARN: one line, cut with "…"; the full text is in the title (DESIGN.md 5, event log). */
 .operation-events .summary {
-	flex: 1;
 	min-width: 0;
 	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The summary, and who did it below. */
+.operation-events .what {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-width: 0;
+}
+
+.operation-events .actor {
+	overflow: hidden;
+	color: var(--text-2);
+	font-size: 11px;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }

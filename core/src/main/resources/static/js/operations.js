@@ -23,6 +23,8 @@ window.OtonomOperations = (() => {
 	const Logic = window.OtonomOperationLogic;
 	const Ui = window.OtonomUi;
 	const Layout = window.OtonomLayout;
+	const Auth = window.OtonomAuth;
+	const AuthLogic = window.OtonomAuthLogic;
 	const Commands = window.OtonomCommands;
 	const NAME_MAX_LENGTH = 100;
 	const OBJECTIVE_MAX_LENGTH = 500;
@@ -35,7 +37,7 @@ window.OtonomOperations = (() => {
 	async function request(url, method = 'GET', body = undefined) {
 		let response;
 		try {
-			response = await fetch(url, {
+			response = await window.OtonomAuth.fetch(url, {
 				method,
 				headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
 				body: body === undefined ? undefined : JSON.stringify(body),
@@ -108,8 +110,6 @@ window.OtonomOperations = (() => {
 			<div class="operation-confirm" hidden>
 				<div class="text"></div>
 				<div class="conflict-warnings" hidden></div>
-				<label class="operation-field operation-actor"><span class="label">ADINIZ</span>
-					<input type="text" maxlength="100" autocomplete="name"></label>
 				<label class="operation-field operation-reason"><span class="label">RED SEBEBİ</span>
 					<input type="text" maxlength="500"></label>
 				<div class="mission-reason operation-confirm-reason" hidden></div>
@@ -210,8 +210,6 @@ window.OtonomOperations = (() => {
 		const confirmNoEl = confirmEl.querySelector('.confirm-no');
 		const confirmWarningsEl = confirmEl.querySelector('.conflict-warnings');
 		const confirmRaiseEl = confirmEl.querySelector('.confirm-raise');
-		const actorRowEl = $('.operation-actor');
-		const actorEl = actorRowEl.querySelector('input');
 		const reasonRowEl = $('.operation-reason');
 		const reasonEl = reasonRowEl.querySelector('input');
 		const confirmReasonEl = $('.operation-confirm-reason');
@@ -263,7 +261,6 @@ window.OtonomOperations = (() => {
 		confirmYesEl.addEventListener('click', () => carryOut(false));
 		confirmRaiseEl.addEventListener('click', () => carryOut(true));
 		confirmNoEl.addEventListener('click', cancelConfirm);
-		actorEl.addEventListener('input', renderConfirmInputs);
 		reasonEl.addEventListener('input', renderConfirmInputs);
 		startEl.addEventListener('input', renderForm);
 		autoEl.addEventListener('change', renderForm);
@@ -485,12 +482,18 @@ window.OtonomOperations = (() => {
 		}
 
 		function blockReason(action, operation) {
-			return Logic.blockReason(action, operation, [...operations.values()]);
+			return roleBlock(action, operation) ?? Logic.blockReason(action, operation, [...operations.values()]);
+		}
+
+		/** Why this user may not take the step, or null. */
+		function roleBlock(action, operation) {
+			return AuthLogic.operationBlock(Auth.user(), action, operation);
 		}
 
 		function renderDetail() {
 			const operation = operations.get(selectedId);
 			detailEl.hidden = !operation || form !== null;
+			setBlocked(newEl, Auth.need('OPERATOR'));
 			// One filled button (DESIGN.md 1.8): the form's or the chosen operation's, else "Yeni operasyon".
 			newEl.classList.toggle('primary', detailEl.hidden && form === null);
 			if (!operation) {
@@ -529,18 +532,19 @@ window.OtonomOperations = (() => {
 			setBlocked(replayEl, locked ?? Logic.replayBlockReason(operation)
 				?? (replayLoading ? 'Tekrar açılıyor' : (hooks.replayedId() === operation.id ? 'Bu operasyonun tekrarı açık' : null)));
 			replayEl.title ||= 'Kayıtlı uçuşu haritada tekrar oynat';
-			// Said once for the buttons that only the replay turns off.
+			// Said once for the buttons that only the replay or the user's role turns off.
+			const roleReason = visible.map((action) => roleBlock(action, operation)).find((reason) => reason !== null) ?? null;
 			const replayBlocks = hooks.commandBlock() !== null
 				&& visible.some((action) => isFlight(action) && blockReason(action, operation) === null);
-			commandReasonEl.textContent = replayBlocks ? hooks.commandBlock() : '';
-			commandReasonEl.hidden = !replayBlocks;
+			commandReasonEl.textContent = replayBlocks ? hooks.commandBlock() : roleReason ?? '';
+			commandReasonEl.hidden = !replayBlocks && roleReason === null;
 
 			confirmEl.hidden = !confirm;
 			if (confirm) {
 				confirmEl.querySelector('.text').textContent = Logic.confirmText(confirm.action, operation);
 				confirmYesEl.textContent = Ui.upper(confirm.action === 'REJECT' && operation.status === 'ONAYLANDI'
 					? 'Onayı geri al' : Logic.ACTIONS[confirm.action].confirm);
-				[confirmNoEl, confirmRaiseEl, returnEl, actorEl, reasonEl]
+				[confirmNoEl, confirmRaiseEl, returnEl, reasonEl]
 					.forEach((control) => setBlocked(control, busy ? BUSY : null));
 				renderConfirmInputs();
 				returnRowEl.hidden = confirm.action !== 'COMPLETE';
@@ -568,21 +572,14 @@ window.OtonomOperations = (() => {
 			return !['SUBMIT', 'APPROVE', 'REJECT'].includes(action);
 		}
 
-		/** The name (and the reason of a rejection) an approval step needs; the yes button waits for them. */
+		/** The reason a rejection needs; the yes button waits for it. */
 		function renderConfirmInputs() {
 			if (!confirm) {
 				return;
 			}
-			const needsName = !isFlight(confirm.action);
 			const needsReason = confirm.action === 'REJECT';
-			actorRowEl.hidden = !needsName;
 			reasonRowEl.hidden = !needsReason;
-			let missing = null;
-			if (needsName && actorEl.value.trim() === '') {
-				missing = 'Adınızı yazın';
-			} else if (needsReason && reasonEl.value.trim() === '') {
-				missing = 'Red sebebini yazın';
-			}
+			const missing = needsReason && reasonEl.value.trim() === '' ? 'Red sebebini yazın' : null;
 			confirmReasonEl.textContent = missing ?? '';
 			confirmReasonEl.hidden = missing === null;
 			setBlocked(confirmYesEl, busy ? BUSY : missing);
@@ -691,7 +688,14 @@ window.OtonomOperations = (() => {
 					// Cut to one line by the CSS; an ERROR line is written out in full instead.
 					summary.title = event.summary;
 				}
-				item.append(time, drone, summary);
+				const what = element('span', 'what');
+				what.append(summary);
+				if (event.actor) {
+					const actor = element('span', 'actor', event.actor);
+					actor.title = `Yapan: ${event.actor}`;
+					what.append(actor);
+				}
+				item.append(time, drone, what);
 				return item;
 			}));
 		}
@@ -738,11 +742,10 @@ window.OtonomOperations = (() => {
 			confirm = asked;
 			error = null;
 			returnEl.checked = false;
-			actorEl.value = savedName();
 			reasonEl.value = '';
 			renderDetail();
 			confirmEl.scrollIntoView({ block: 'nearest' });
-			(isFlight(action) ? confirmYesEl : actorEl).focus();
+			(action === 'REJECT' ? reasonEl : confirmYesEl).focus();
 			if (action === 'START') {
 				// A failed check never holds the start up: no warnings then.
 				request(`/api/operations/${asked.id}/conflicts`).then((conflicts) => {
@@ -782,15 +785,6 @@ window.OtonomOperations = (() => {
 			actionButtons.find((button) => button.dataset.action === action).focus();
 		}
 
-		/** The name the operator typed last, so it is not typed for every step. */
-		function savedName() {
-			try {
-				return localStorage.getItem('otonom.operator') ?? '';
-			} catch {
-				return '';
-			}
-		}
-
 		/** @param raised true: the start's "+30 m irtifayla gönder" (every warned drone's mission raised once) */
 		function carryOut(raised) {
 			if (busy || (isFlight(confirm.action) && hooks.commandBlock() !== null)) {
@@ -802,16 +796,8 @@ window.OtonomOperations = (() => {
 				body = { returnHome: returnEl.checked };
 			} else if (raised && action === 'START' && conflicts?.length) {
 				body = { altOffsetsM: window.OtonomConflict.raiseOffsets(conflicts) };
-			} else if (!isFlight(action)) {
-				body = { by: actorEl.value.trim() };
-				if (action === 'REJECT') {
-					body.reason = reasonEl.value.trim();
-				}
-				try {
-					localStorage.setItem('otonom.operator', body.by);
-				} catch {
-					// See savedName().
-				}
+			} else if (action === 'REJECT') {
+				body = { reason: reasonEl.value.trim() };
 			}
 			send(id, action, body);
 		}

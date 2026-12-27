@@ -71,7 +71,7 @@ window.OtonomMissions = (() => {
 	async function request(url, options) {
 		let response;
 		try {
-			response = await fetch(url, options);
+			response = await window.OtonomAuth.fetch(url, options);
 		} catch {
 			throw new Error('Sunucuya ulaşılamadı');
 		}
@@ -438,7 +438,8 @@ window.OtonomMissions = (() => {
 				launchButton.type = 'button';
 				launchButton.className = 'mission-item-launch';
 				launchButton.textContent = 'BAŞLAT';
-				launchButton.title = 'Görevi başlat';
+				launchButton.disabled = editBlock !== null;
+				launchButton.title = editBlock ?? 'Görevi başlat';
 				launchButton.addEventListener('click', (event) => {
 					event.stopPropagation();
 					openListLaunch(mission);

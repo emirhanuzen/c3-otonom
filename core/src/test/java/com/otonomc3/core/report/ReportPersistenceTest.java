@@ -16,12 +16,14 @@ import com.otonomc3.core.alarm.rule.AlarmType;
 import com.otonomc3.core.report.dto.ReportDto;
 import com.otonomc3.core.report.service.ReportNotAvailableException;
 import com.otonomc3.core.report.service.ReportService;
+import com.otonomc3.core.testsupport.LoggedInUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -32,6 +34,7 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(LoggedInUser.class)
 class ReportPersistenceTest {
 
 	private static final int D1 = 9701;

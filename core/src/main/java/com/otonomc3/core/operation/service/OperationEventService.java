@@ -12,6 +12,7 @@ import com.otonomc3.core.operation.persistence.OperationDroneRepository;
 import com.otonomc3.core.operation.persistence.OperationEventEntity;
 import com.otonomc3.core.operation.persistence.OperationEventRepository;
 import com.otonomc3.core.operation.persistence.OperationRepository;
+import com.otonomc3.core.security.CurrentUser;
 import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -64,7 +65,7 @@ public class OperationEventService {
 				.map(mapper::toDto).toList();
 	}
 
-	/** Adds an event that happens now. */
+	/** Adds an event that happens now, with the current user; a command's result has none (its COMMAND event does). */
 	public OperationEventDto add(long operationId, OperationEventType type, OperationEventSeverity severity,
 			Integer droneId, String refId, String summary) {
 		OperationEventEntity event = new OperationEventEntity();
@@ -74,6 +75,7 @@ public class OperationEventService {
 		event.setSeverity(severity);
 		event.setDroneId(droneId);
 		event.setRefId(refId);
+		event.setActor(type == OperationEventType.COMMAND_RESULT ? null : CurrentUser.name());
 		event.setSummary(summary);
 		return mapper.toDto(events.save(event));
 	}

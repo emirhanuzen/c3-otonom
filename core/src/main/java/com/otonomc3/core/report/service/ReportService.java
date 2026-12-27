@@ -47,7 +47,8 @@ public class ReportService {
 				.mapToLong(p -> Duration.between(p.from(), p.to()).toMillis()).sum() / 1000;
 		List<ReportDto.Command> commands = repository.commands(operationId).stream()
 				.map(c -> new ReportDto.Command(c.issuedAt(), c.droneId(), c.type(),
-						CommandDetailTranslator.status(c.status()), CommandDetailTranslator.translate(c.detail())))
+						CommandDetailTranslator.status(c.status()), CommandDetailTranslator.translate(c.detail()),
+						c.issuedBy()))
 				.toList();
 		return new ReportDto(operationId, operation.name(), operation.objective(), operation.status(),
 				replay.from(), replay.to(), Duration.between(replay.from(), replay.to()).toSeconds(), paused,

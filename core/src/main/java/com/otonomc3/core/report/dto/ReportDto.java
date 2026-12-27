@@ -31,10 +31,12 @@ public record ReportDto(long operationId, String name, String objective, Operati
 	}
 
 	public record Command(Instant at, int droneId, CommandType type,
-			@Schema(description = "Türkçe sonuç") String status, String detail) {
+			@Schema(description = "Türkçe sonuç") String status, String detail,
+			@Schema(description = "Komutu veren kullanıcı; core kendisi verdiyse null") String issuedBy) {
 	}
 
-	public record Entry(Instant at, OperationEventSeverity severity, String summary) {
+	public record Entry(Instant at, OperationEventSeverity severity, String summary,
+			@Schema(description = "Yapan kullanıcı; yoksa null") String actor) {
 	}
 
 }

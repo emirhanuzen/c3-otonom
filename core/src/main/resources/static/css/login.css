@@ -1,0 +1,59 @@
+/* Login page (login.html). Tokens, the brand, the labels, the button and the fields come from map.css. */
+
+body.login-page {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 100vh;
+	height: auto;
+	padding: 16px;
+	overflow: auto;
+}
+
+.login-card {
+	width: 100%;
+	max-width: 360px;
+	padding: 32px;
+	border: 1px solid var(--line);
+	border-radius: var(--radius-lg);
+	background: var(--bg-1);
+}
+
+.login-card h1 {
+	margin: 8px 0 24px;
+	color: var(--text-2);
+	font-size: 14px;
+	font-weight: 500;
+}
+
+.login-form,
+.login-field {
+	display: flex;
+	flex-direction: column;
+}
+
+.login-form {
+	gap: 16px;
+}
+
+.login-field {
+	gap: 4px;
+}
+
+.login-form input,
+.login-form button {
+	min-height: 40px;
+}
+
+.login-error {
+	margin: 0;
+	color: var(--crit-text);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+}
+
+.login-note {
+	margin: 24px 0 0;
+	color: var(--text-2);
+	font-size: 11px;
+}

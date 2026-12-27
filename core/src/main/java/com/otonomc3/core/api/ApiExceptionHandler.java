@@ -27,6 +27,7 @@ import com.otonomc3.core.operation.service.DroneBusyException;
 import com.otonomc3.core.operation.service.InvalidOperationQueryException;
 import com.otonomc3.core.operation.service.OperationDroneNotFoundException;
 import com.otonomc3.core.operation.service.OperationNotFoundException;
+import com.otonomc3.core.operation.service.OperationSelfApprovalException;
 import com.otonomc3.core.operation.service.OperationStartRefusedException;
 import com.otonomc3.core.operation.service.OperationStateException;
 import com.otonomc3.core.replay.service.InvalidReplayQueryException;
@@ -38,6 +39,9 @@ import com.otonomc3.core.geofence.service.GeofenceNotFoundException;
 import com.otonomc3.core.geofence.service.InvalidGeofenceException;
 import com.otonomc3.core.geofence.service.PermanentGeofenceException;
 import com.otonomc3.core.telemetry.service.InvalidTelemetryQueryException;
+import com.otonomc3.core.user.service.InvalidUserException;
+import com.otonomc3.core.user.service.UserConflictException;
+import com.otonomc3.core.user.service.UserNotFoundException;
 import org.springframework.context.support.DefaultMessageSourceResolvable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -265,6 +269,35 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
 		problem.setTitle("Report not available");
 		problem.setProperty("operationId", e.getOperationId());
+		return problem;
+	}
+
+	@ExceptionHandler(OperationSelfApprovalException.class)
+	ProblemDetail handleOperationSelfApproval(OperationSelfApprovalException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.FORBIDDEN, e.getMessage());
+		problem.setTitle("Own operation");
+		problem.setProperty("operationId", e.getOperationId());
+		return problem;
+	}
+
+	@ExceptionHandler(InvalidUserException.class)
+	ProblemDetail handleInvalidUser(InvalidUserException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
+		problem.setTitle("Invalid user");
+		return problem;
+	}
+
+	@ExceptionHandler(UserConflictException.class)
+	ProblemDetail handleUserConflict(UserConflictException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+		problem.setTitle("User change refused");
+		return problem;
+	}
+
+	@ExceptionHandler(UserNotFoundException.class)
+	ProblemDetail handleUserNotFound(UserNotFoundException e) {
+		ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
+		problem.setTitle("User not found");
 		return problem;
 	}
 

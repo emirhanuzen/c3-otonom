@@ -44,6 +44,7 @@ import com.otonomc3.core.mission.dto.MissionLegDto;
 import com.otonomc3.core.mission.dto.MissionValidationDto;
 import com.otonomc3.core.mission.dto.MissionWaypointDto;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
+import com.otonomc3.core.security.CurrentUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -189,6 +190,27 @@ class MissionLaunchServiceTest {
 		order.verify(missionService).assign(MISSION, DRONE);
 		// The launch sends nothing else: no ROUTE / MISSION_UPLOAD of its own around the TAKEOFF.
 		verify(commandService, times(1)).issue(anyInt(), any(), any());
+	}
+
+	/** The upload is sent by the scheduled job, long after the request. */
+	@Test
+	void theLaterUploadIsStillTheWorkOfWhoStartedTheMission() {
+		drone(false, 0.0);
+		CommandDto takeoff = command(CommandType.TAKEOFF, CommandStatus.PENDING);
+		when(commandService.issue(DRONE, CommandType.TAKEOFF, Map.of("alt", 100.0))).thenReturn(takeoff);
+		CurrentUser.callAs("ayse", () -> service.launch(MISSION, DRONE));
+		service.onCommandCompleted(completed(takeoff, CommandStatus.ACCEPTED, "armed"));
+		String[] uploadedBy = new String[1];
+		when(missionService.assign(MISSION, DRONE)).thenAnswer(call -> {
+			uploadedBy[0] = CurrentUser.name();
+			return command(CommandType.MISSION_UPLOAD, CommandStatus.PENDING);
+		});
+		drone(true, 95.0);
+
+		service.tick();
+
+		assertThat(uploadedBy).containsExactly("ayse");
+		assertThat(CurrentUser.name()).isNull();
 	}
 
 	@Test

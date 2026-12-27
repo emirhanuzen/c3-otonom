@@ -109,6 +109,24 @@ window.OtonomLayout = (() => {
 		document.querySelector('.rail-test').hidden = !enabled;
 	}
 
+	// --- Role --------------------------------------------------------------------------
+
+	/** The users drawer is for administrators; the test page stays visible and says which role it needs. */
+	window.OtonomAuth.onUser(() => {
+		document.querySelector('.rail-users').hidden = window.OtonomAuth.need('YONETICI') !== null;
+		const testEl = document.querySelector('.rail-test');
+		const reason = window.OtonomAuth.need('OPERATOR');
+		if (reason === null) {
+			testEl.removeAttribute('aria-disabled');
+			testEl.href = 'test.html';
+			testEl.title = 'Simülasyon arızalarını tetikleme sayfası';
+		} else {
+			testEl.removeAttribute('href');
+			testEl.setAttribute('aria-disabled', 'true');
+			testEl.title = reason;
+		}
+	});
+
 	// --- Keys --------------------------------------------------------------------------
 
 	/** True while the operator types into a field; then the shortcuts stay off. */

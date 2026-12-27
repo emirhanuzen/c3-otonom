@@ -106,12 +106,13 @@
 			section('Alarmlar', report.alarms.length > 0 ? table(['Tür', 'Seviye', 'Adet'],
 				report.alarms.map((a) => [ALARM_LABELS[a.type] ?? a.type, SEVERITY_LABELS[a.severity] ?? a.severity,
 					String(a.count)]), [2]) : null, 'Alarm yok'),
-			section('Komutlar', report.commands.length > 0 ? table(['Zaman', 'İHA', 'Komut', 'Sonuç', 'Ayrıntı'],
+			section('Komutlar', report.commands.length > 0 ? table(['Zaman', 'İHA', 'Komut', 'Veren', 'Sonuç', 'Ayrıntı'],
 				report.commands.map((c) => [dateText(c.at), `IHA-${c.droneId}`,
-					window.OtonomCommands.TYPE_LABELS[c.type] ?? c.type, c.status,
+					window.OtonomCommands.TYPE_LABELS[c.type] ?? c.type,
+					c.issuedBy ?? 'otomatik', c.status,
 					c.status === 'kabul edildi' ? '' : c.detail ?? '']), [0]) : null, 'Komut yok'),
-			section('Durum zaman çizelgesi', report.timeline.length > 0 ? table(['Zaman', 'Olay'],
-				report.timeline.map((e) => [dateText(e.at), e.summary]), [0]) : null, 'Kayıt yok'),
+			section('Durum zaman çizelgesi', report.timeline.length > 0 ? table(['Zaman', 'Olay', 'Yapan'],
+				report.timeline.map((e) => [dateText(e.at), e.summary, e.actor ?? '']), [0]) : null, 'Kayıt yok'),
 			element('p', 'Uçulan yol, 1 Hz konum örneklerinden hesaplanan yatay mesafedir; 10 saniyeden uzun veri '
 				+ 'boşlukları katılmaz. — : kaydedilmemiş.', 'note'));
 
@@ -136,7 +137,7 @@
 		}
 		let response;
 		try {
-			response = await fetch(`/api/operations/${id}/report`);
+			response = await window.OtonomAuth.fetch(`/api/operations/${id}/report`);
 		} catch {
 			fail('Sunucuya ulaşılamadı');
 			return;

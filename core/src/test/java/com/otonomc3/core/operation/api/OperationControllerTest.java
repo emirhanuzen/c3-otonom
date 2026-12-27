@@ -45,17 +45,20 @@ import com.otonomc3.core.operation.service.OperationNotFoundException;
 import com.otonomc3.core.operation.service.OperationService;
 import com.otonomc3.core.operation.service.OperationStateException;
 import com.otonomc3.core.operation.service.OperationStatus;
+import com.otonomc3.core.testsupport.LoggedInUser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.stubbing.OngoingStubbing;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(OperationController.class)
+@Import(LoggedInUser.class)
 class OperationControllerTest {
 
 	private static final Instant T0 = Instant.parse("2026-12-21T12:00:00Z");
@@ -84,9 +87,9 @@ class OperationControllerTest {
 	void eventsAreListedAsTheServiceOrdersThem() throws Exception {
 		when(eventService.find(3, 2)).thenReturn(List.of(
 				new OperationEventDto(9L, 3L, T0, OperationEventType.COMMAND_RESULT, OperationEventSeverity.ERROR, 2,
-						"IHA-2", "ref", "IHA-2: Eve dön reddedildi"),
+						"IHA-2", "ref", "IHA-2: Eve dön reddedildi", null),
 				new OperationEventDto(8L, 3L, T0, OperationEventType.STATUS_CHANGED, OperationEventSeverity.INFO, null,
-						null, null, "Operasyon başlatıldı")));
+						null, null, "Operasyon başlatıldı", "ayse")));
 
 		mvc.perform(get("/api/operations/3/events").param("limit", "2"))
 				.andExpect(status().isOk())
@@ -100,7 +103,9 @@ class OperationControllerTest {
 				.andExpect(jsonPath("$[0].droneLabel").value("IHA-2"))
 				.andExpect(jsonPath("$[0].refId").value("ref"))
 				.andExpect(jsonPath("$[0].summary").value("IHA-2: Eve dön reddedildi"))
+				.andExpect(jsonPath("$[0].actor").value(nullValue()))
 				.andExpect(jsonPath("$[1].id").value(8))
+				.andExpect(jsonPath("$[1].actor").value("ayse"))
 				.andExpect(jsonPath("$[1].severity").value("INFO"))
 				.andExpect(jsonPath("$[1].droneLabel").value(nullValue()));
 	}

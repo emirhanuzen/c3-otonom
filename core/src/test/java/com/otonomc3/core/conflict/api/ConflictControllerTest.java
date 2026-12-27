@@ -12,13 +12,16 @@ import com.otonomc3.core.alarm.rule.AlarmSeverity;
 import com.otonomc3.core.conflict.dto.ConflictDto;
 import com.otonomc3.core.conflict.dto.ConflictPointDto;
 import com.otonomc3.core.conflict.service.ConflictService;
+import com.otonomc3.core.testsupport.LoggedInUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(ConflictController.class)
+@Import(LoggedInUser.class)
 class ConflictControllerTest {
 
 	private static final Instant AT = Instant.parse("2026-12-26T10:00:00Z");

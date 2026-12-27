@@ -32,6 +32,7 @@ import com.otonomc3.core.geofence.service.GeofenceKind;
 import com.otonomc3.core.geofence.service.GeofenceService;
 import com.otonomc3.core.geofence.service.GeofenceSource;
 import com.otonomc3.core.geofence.service.GeofenceValidator;
+import com.otonomc3.core.testsupport.LoggedInUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -48,7 +49,7 @@ import org.springframework.test.web.servlet.MockMvc;
  * database's answer (ST_IsValid, area) is played by the mocked repository.
  */
 @WebMvcTest(GeofenceController.class)
-@Import({ GeofenceService.class, GeofenceMapperImpl.class, GeofenceControllerTest.FixedClock.class })
+@Import({ GeofenceService.class, GeofenceMapperImpl.class, GeofenceControllerTest.FixedClock.class, LoggedInUser.class })
 class GeofenceControllerTest {
 
 	private static final Instant NOW = Instant.parse("2026-11-08T12:00:00Z");

@@ -12,8 +12,8 @@ PLANNED --onaya gönder--> ONAY_BEKLIYOR --onayla--> ONAYLANDI --başlat--> ACTI
 
 - Yalnız `PLANNED` operasyon düzenlenir, silinir. İHA listesi `PLANNED`, `ACTIVE`, `PAUSED` durumunda değişir; onaydaki ve onaylı operasyonunki sabittir.
 - Yalnız `ONAYLANDI` operasyon başlatılır.
-- Uç noktalar: `POST /api/operations/{id}/submit` ve `/approve` (`{"by"}`), `/reject` (`{"by","reason"}`).
-- Her geçiş operasyon günlüğüne `STATUS_CHANGED` olarak adla (redde sebeple) yazılır.
+- Uç noktalar: `POST /api/operations/{id}/submit` ve `/approve` (gövdesiz), `/reject` (`{"reason"}`). Yapan, oturumdaki kullanıcıdır.
+- Her geçiş operasyon günlüğüne `STATUS_CHANGED` olarak, yapanıyla (`actor`), redde sebebiyle yazılır.
 
 ### Görev değişince onay düşer
 `ONAY_BEKLIYOR` ya da `ONAYLANDI` operasyon `PLANNED`'a döner, onay ve saat durumu silinir, günlüğe `WARN` "Görev değişti, onay düştü" yazılır, arayüzde operasyon ayrıntısında ve bildirimde görünür. Tetikleyenler:
@@ -23,8 +23,8 @@ PLANNED --onaya gönder--> ONAY_BEKLIYOR --onayla--> ONAYLANDI --başlat--> ACTI
 
 Süren (`ACTIVE`/`PAUSED`) operasyon etkilenmez. Onay, görev değişikliği kaydedilmeden **önce** düşürülür: arada hata olursa onay gereksiz yere düşmüş olur, onaylanmamış bir plan onaylı kalmaz.
 
-### RBAC'e hazırlık
-Bugün ad elle yazılır ve doğrulanmaz; **bu bir yetki denetimi değildir**. Servis katmanı işlemi yapanı parametre olarak alır (`OperationService.submit/approve/reject(id, by, …)`). RBAC gelince controller `by` alanı yerine oturumdaki kullanıcıyı verir ve rol denetler: onaya gönderme `OPERATOR`, onay ve red `APPROVER`; gönderen kendi operasyonunu onaylayamaz. `*_by` sütunlarına kullanıcı adı yazılmaya devam eder, şema değişmez.
+### Yetki
+[Yetkilendirme](yetkilendirme.md) belgesindedir: onaya gönderme `OPERATOR`, onay ve red `ONAYLAYICI`; gönderen kendi operasyonunu onaylayamaz. `*_by` sütunlarında kullanıcı adı durur; RBAC'ten önceki kayıtlarda elle yazılmış, doğrulanmamış adlar vardır.
 
 ## 2. Saatli başlatma
 
@@ -65,7 +65,6 @@ Sonuç değiştiğinde günlüğe `NOTE` yazılır (geçmeyen kontrol `WARN`) ve
 ## 5. Bilinen sınırlar
 
 - Onay, görev içeriğini sürümle saklamaz; değişiklik onayı düşürür ama neyin onaylandığı sonradan görülemez.
-- Onay adları doğrulanmaz (bkz. RBAC).
 - BAŞLAT onayı yalnız harita sayfasında görünür; ses ya da dış bildirim yoktur.
 
 ## 6. Veri modeli

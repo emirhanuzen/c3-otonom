@@ -62,6 +62,7 @@
  */
 (() => {
 	const Ui = window.OtonomUi;
+	const Auth = window.OtonomAuth;
 	/** "SİM ARIZASI: …" badges (sim-fault-logic.js); the core sends simFaults only in the sim profile. */
 	const SimFaultLogic = window.OtonomSimFaults;
 	/** Texts of the estimated impact point of a drone that cannot make it home (impact-logic.js). */
@@ -311,7 +312,8 @@
 		controlEl: document.querySelector('.zone-body'),
 		obscuredLeftPx: () => window.OtonomLayout.coveredLeftPx(map.getContainer()),
 		// The zones go to the autopilots, whose live state is off the screen during a replay.
-		editBlock: () => (replay?.isOpen() ? 'Tekrar modunda bölge değiştirilemez — CANLIYA DÖN' : null),
+		editBlock: () => Auth.need('YONETICI')
+			?? (replay?.isOpen() ? 'Tekrar modunda bölge değiştirilemez — CANLIYA DÖN' : null),
 	});
 	let trailDurationMs = DEFAULT_TRAIL_DURATION_MS;
 
@@ -992,7 +994,7 @@
 			queueMicrotask(() => view3d?.refreshBlock());
 		},
 		onEditEnd: () => view3d?.refreshBlock(),
-		editBlock: () => null,
+		editBlock: () => Auth.need('OPERATOR'),
 		is3d: () => view3d?.isOpen() ?? false,
 		pointBlock: groundPickBlock,
 		focusPlaces,
@@ -1017,7 +1019,7 @@
 			}
 		},
 		onMissions: () => operations?.missionsChanged(),
-		commandBlock: () => replay?.commandBlock() ?? null,
+		commandBlock: () => Auth.need('OPERATOR') ?? replay?.commandBlock() ?? null,
 		obscuredRightPx: () => 0,
 		obscuredLeftPx: () => Layout.coveredLeftPx(map.getContainer()),
 	});
@@ -1673,7 +1675,7 @@
 	}
 
 	function loadFenceStatus(droneId) {
-		fetch(`/api/drones/${droneId}/fence`)
+		Auth.fetch(`/api/drones/${droneId}/fence`)
 			.then((response) => (response.ok ? response.json() : null))
 			.then((fence) => {
 				if (fence) {
@@ -1768,6 +1770,7 @@
 	function updateCommandControls() {
 		const entry = view.drones.get(selectedDroneId);
 		const replayBlock = replay?.commandBlock() ?? null;
+		const roleBlock = Auth.need('OPERATOR');
 		// Why the card's buttons are off as a whole, next to the drone's name; empty when they work.
 		let offlineReason = null;
 		let targetText = '';
@@ -1776,6 +1779,9 @@
 		} else if (replayBlock !== null) {
 			offlineReason = replayBlock;
 			targetText = replayBlock;
+		} else if (roleBlock !== null) {
+			offlineReason = roleBlock;
+			targetText = entry.state.statusText ?? '';
 		} else if (entry.state.linkStatus !== 'ONLINE') {
 			const link = LINK_LABELS[entry.state.linkStatus] ?? entry.state.linkStatus;
 			offlineReason = `${link}, komut gönderilemez`;
@@ -1791,7 +1797,7 @@
 		commandTargetEl.textContent = targetText;
 		commandTargetEl.hidden = targetText === '';
 		commandTargetEl.title = targetText;
-		const online = replayBlock === null && isOnline(selectedDroneId);
+		const online = replayBlock === null && roleBlock === null && isOnline(selectedDroneId);
 		commandButtons.forEach((button) => {
 			const reason = online ? blockReason(selectedDroneId, button.dataset.command)
 				?? (button.dataset.command === 'GOTO' ? groundPickBlock() : null) : null;
@@ -1859,7 +1865,7 @@
 
 	function onCommandButton(type) {
 		const droneId = selectedDroneId;
-		if (replay.isOpen() || !isOnline(droneId) || pendingCommand || blockReason(droneId, type) !== null) {
+		if (Auth.need('OPERATOR') !== null || replay.isOpen() || !isOnline(droneId) || pendingCommand || blockReason(droneId, type) !== null) {
 			return;
 		}
 		if (type === 'GOTO') {
@@ -2300,7 +2306,7 @@
 	function loadAlarms() {
 		const loadId = ++alarmLoadId;
 		pendingAlarmEvents ??= [];
-		fetch(`/api/alarms?active=true&limit=${ALARM_FETCH_LIMIT}`)
+		Auth.fetch(`/api/alarms?active=true&limit=${ALARM_FETCH_LIMIT}`)
 			.then((response) => {
 				if (!response.ok) {
 					throw new Error(`HTTP ${response.status}`);
@@ -2365,7 +2371,7 @@
 	 * were acknowledged meanwhile (another page) go.
 	 */
 	function loadLatchedAlarms() {
-		fetch(`/api/alarms?active=false&limit=${CONFLICT_FETCH_LIMIT}`)
+		Auth.fetch(`/api/alarms?active=false&limit=${CONFLICT_FETCH_LIMIT}`)
 			.then((response) => {
 				if (!response.ok) {
 					throw new Error(`HTTP ${response.status}`);
@@ -2522,8 +2528,11 @@
 			button.type = 'button';
 			button.className = 'alarm-ack ghost';
 			button.textContent = 'ONAYLA';
-			button.disabled = acknowledging.has(alarm.id);
-			if (button.disabled) {
+			const roleBlock = Auth.need('OPERATOR');
+			button.disabled = acknowledging.has(alarm.id) || roleBlock !== null;
+			if (roleBlock !== null) {
+				button.title = roleBlock;
+			} else if (button.disabled) {
 				button.title = ACKNOWLEDGING;
 			} else if (alarm.id === spaceTargetId) {
 				button.title = 'Onayla (Space)';
@@ -2580,18 +2589,25 @@
 		if (acknowledging.has(alarmId)) {
 			return;
 		}
+		if (Auth.need('OPERATOR') !== null) {
+			// By the Space key; the button is off.
+			showToast('failed', 'Alarm', 'Onaylanamadı', Auth.need('OPERATOR'), TOAST_FAILED_MS);
+			return;
+		}
 		acknowledging.add(alarmId);
 		const buttons = () => document.querySelectorAll(`.alarm-item[data-alarm-id="${alarmId}"] .alarm-ack`);
 		buttons().forEach((b) => {
 			b.disabled = true;
 			b.title = ACKNOWLEDGING;
 		});
-		fetch(`/api/alarms/${alarmId}/ack`, { method: 'POST' })
+		Auth.fetch(`/api/alarms/${alarmId}/ack`, { method: 'POST' })
 			.then((response) => {
-				if (!response.ok) {
-					throw new Error(`HTTP ${response.status}`);
-				}
-				return response.json();
+				return response.json().catch(() => null).then((body) => {
+					if (!response.ok) {
+						throw new Error(body?.detail ?? `HTTP ${response.status}`);
+					}
+					return body;
+				});
 			})
 			// The ACKNOWLEDGED event carries the same change; applying the response
 			// right away keeps the panel correct even if the event is missed.
@@ -2630,7 +2646,7 @@
 	}
 
 	function loadConflicts() {
-		fetch('/api/conflicts')
+		Auth.fetch('/api/conflicts')
 			.then((response) => {
 				if (!response.ok) {
 					throw new Error(`HTTP ${response.status}`);
@@ -3202,7 +3218,7 @@
 			showToast('failed', 'Uçuş tekrarı', 'Açılamadı', error.message, TOAST_FAILED_MS));
 	}
 
-	fetch('/api/sim/status')
+	Auth.fetch('/api/sim/status')
 		.then((response) => (response.ok ? response.json() : null))
 		.then((status) => {
 			if (status?.enabled) {
@@ -3211,7 +3227,7 @@
 		})
 		.catch((error) => console.error('Simülasyon durumu alınamadı:', error));
 
-	fetch('/api/drones')
+	Auth.fetch('/api/drones')
 		.then((response) => {
 			if (!response.ok) {
 				throw new Error(`HTTP ${response.status}`);
@@ -3221,10 +3237,23 @@
 		.then((states) => states.forEach(update))
 		.catch((error) => console.error('İlk durum alınamadı:', error));
 
+	// What the role allows is known only now.
+	Auth.onUser(() => {
+		missions.refreshBlock();
+		operations.refreshBlock();
+		geofences.refreshBlock();
+		view3d?.refreshBlock();
+		updateCommandControls();
+		renderAlarms();
+	});
+
 	setConnection('connecting');
 	const client = new StompJs.Client({
 		brokerURL: `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`,
 		reconnectDelay: RECONNECT_DELAY_MS,
+		beforeConnect: () => {
+			client.connectHeaders = Auth.csrfHeaders();
+		},
 		onConnect: () => {
 			setConnection('connected');
 			stompConnected = true;
@@ -3250,6 +3279,8 @@
 			// No feed: the pair cards lose their seconds and the map its lines (Conflict.title).
 			stompConnected = false;
 			refreshConflicts();
+			// The core closes it when the session ends: then this goes to the login page.
+			Auth.check();
 		},
 		onStompError: (frame) => {
 			console.error('STOMP hatası:', frame.headers.message, frame.body);

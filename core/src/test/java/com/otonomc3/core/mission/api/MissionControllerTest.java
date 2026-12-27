@@ -39,6 +39,7 @@ import com.otonomc3.core.mission.service.MissionNotFixableException;
 import com.otonomc3.core.mission.service.MissionNotFoundException;
 import com.otonomc3.core.mission.service.MissionLaunchService;
 import com.otonomc3.core.mission.service.MissionService;
+import com.otonomc3.core.testsupport.LoggedInUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -48,7 +49,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(MissionController.class)
-@Import(MissionConfig.class)
+@Import({ MissionConfig.class, LoggedInUser.class })
 class MissionControllerTest {
 
 	private static final Instant T0 = Instant.parse("2026-11-09T12:00:00Z");

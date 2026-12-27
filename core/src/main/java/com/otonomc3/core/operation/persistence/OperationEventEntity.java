@@ -52,6 +52,10 @@ public class OperationEventEntity {
 	@Column(name = "ref_id", columnDefinition = "text")
 	private String refId;
 
+	/** The user who caused it (added by V17); null for what the core did by itself. */
+	@Column(name = "actor", columnDefinition = "text")
+	private String actor;
+
 	@Column(name = "summary", nullable = false, columnDefinition = "text")
 	private String summary;
 

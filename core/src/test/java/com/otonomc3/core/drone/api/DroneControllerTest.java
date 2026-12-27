@@ -26,6 +26,7 @@ import com.otonomc3.core.mission.service.MissionProgress;
 import com.otonomc3.core.mission.service.MissionProgressService;
 import com.otonomc3.core.spoofing.service.GpsSpoofingDetector;
 import com.otonomc3.core.telemetry.dto.TelemetryMessageDto;
+import com.otonomc3.core.testsupport.LoggedInUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -37,7 +38,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(DroneController.class)
-@Import({ DroneStateAssembler.class, DroneMapperImpl.class, FlightPhaseResolver.class, DroneControllerTest.Config.class })
+@Import({ DroneStateAssembler.class, DroneMapperImpl.class, FlightPhaseResolver.class, DroneControllerTest.Config.class, LoggedInUser.class })
 class DroneControllerTest {
 
 	@TestConfiguration

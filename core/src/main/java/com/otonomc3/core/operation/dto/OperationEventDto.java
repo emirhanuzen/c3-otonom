@@ -21,5 +21,7 @@ public record OperationEventDto(
 		@Schema(description = "İHA'nın kimliği; olay operasyonun bütünüyle ilgiliyse null", example = "2") Integer droneId,
 		@Schema(description = "İHA'nın arayüzdeki adı; droneId null ise null", example = "IHA-2") String droneLabel,
 		@Schema(description = "Komutun UUID'si ya da alarmın kimliği; yoksa null") String refId,
-		@Schema(description = "Tek satır Türkçe açıklama", example = "IHA-2: Eve dön kabul edildi") String summary) {
+		@Schema(description = "Tek satır Türkçe açıklama", example = "IHA-2: Eve dön kabul edildi") String summary,
+		@Schema(description = "Olayı yapan kullanıcı; core'un kendi yaptığı olayda ve komut sonucunda null", example = "ayse")
+		String actor) {
 }

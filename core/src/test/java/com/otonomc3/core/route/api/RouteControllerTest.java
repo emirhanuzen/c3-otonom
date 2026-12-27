@@ -21,16 +21,19 @@ import com.otonomc3.core.drone.service.DroneNotFoundException;
 import com.otonomc3.core.route.dto.RoutePreviewDto;
 import com.otonomc3.core.route.service.RouteBlockedException;
 import com.otonomc3.core.route.service.RouteService;
+import com.otonomc3.core.testsupport.LoggedInUser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(RouteController.class)
+@Import(LoggedInUser.class)
 class RouteControllerTest {
 
 	private static final String TARGET = "{\"lat\":38.6063,\"lon\":39.2914,\"alt\":100}";

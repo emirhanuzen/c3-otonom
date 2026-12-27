@@ -3,8 +3,11 @@ package com.otonomc3.core.operation.service;
 import static com.otonomc3.core.drone.service.Telemetry.drone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.tuple;
+import static org.hamcrest.Matchers.startsWith;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.when;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -20,6 +23,8 @@ import java.util.List;
 import java.util.Optional;
 
 import com.otonomc3.core.command.messaging.CommandPublisher;
+import com.otonomc3.core.command.service.CommandService;
+import com.otonomc3.core.command.service.CommandType;
 import com.otonomc3.core.drone.service.DroneLiveStateService;
 import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.drone.service.Telemetry;
@@ -31,12 +36,14 @@ import com.otonomc3.core.operation.dto.OperationDto;
 import com.otonomc3.core.operation.dto.OperationEventDto;
 import com.otonomc3.core.operation.dto.OperationRequestDto;
 import com.otonomc3.core.operation.persistence.OperationRepository;
+import com.otonomc3.core.testsupport.LoggedInUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.convention.TestBean;
@@ -49,6 +56,7 @@ import org.springframework.test.web.servlet.MockMvc;
  */
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(LoggedInUser.class)
 class ScheduledOperationTest {
 
 	private static final int DRONE = 9601;
@@ -89,6 +97,9 @@ class ScheduledOperationTest {
 
 	@Autowired
 	private OperationCommandService commands;
+
+	@Autowired
+	private CommandService commandService;
 
 	@Autowired
 	private OperationScheduler scheduler;
@@ -163,23 +174,59 @@ class ScheduledOperationTest {
 		assertThat(approved.approval().approvedBy()).isEqualTo("Ayşe");
 		assertThat(approved.approval().rejectionReason()).isNull();
 		assertThat(approved.schedule().state()).isNull();
-		assertThat(summaries(id)).contains("Operasyon onaya gönderildi: Ali", "Operasyon reddedildi: Veli: Görev eksik",
-				"Operasyon onaylandı: Ayşe");
+		// Who did it is the event's actor (theEndpointsTakeTheNameFromTheLogin).
+		assertThat(summaries(id)).contains("Operasyon onaya gönderildi", "Operasyon reddedildi: Görev eksik",
+				"Operasyon onaylandı");
 	}
 
 	@Test
-	void theEndpointsAskForANameAndAReason() throws Exception {
+	void theEndpointsTakeTheNameFromTheLogin() throws Exception {
 		long id = create(null, false);
+		String url = "/api/operations/" + id;
 
-		mvc.perform(post("/api/operations/" + id + "/submit").contentType(MediaType.APPLICATION_JSON)
-				.content("{\"by\":\" \"}")).andExpect(status().isBadRequest());
-		mvc.perform(post("/api/operations/" + id + "/approve").contentType(MediaType.APPLICATION_JSON)
-				.content("{\"by\":\"Ayşe\"}")).andExpect(status().isConflict());
-		mvc.perform(post("/api/operations/" + id + "/submit").contentType(MediaType.APPLICATION_JSON)
-				.content("{\"by\":\"Ali\"}")).andExpect(status().isOk())
-				.andExpect(jsonPath("$.status").value("ONAY_BEKLIYOR"));
-		mvc.perform(post("/api/operations/" + id + "/reject").contentType(MediaType.APPLICATION_JSON)
-				.content("{\"by\":\"Ayşe\"}")).andExpect(status().isBadRequest());
+		mvc.perform(post(url + "/approve")).andExpect(status().isConflict());
+		// The "by" of an older client is ignored.
+		mvc.perform(post(url + "/submit").contentType(MediaType.APPLICATION_JSON).content("{\"by\":\"Sahte\"}"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.status").value("ONAY_BEKLIYOR"))
+				.andExpect(jsonPath("$.approval.submittedBy").value(LoggedInUser.NAME));
+		mvc.perform(post(url + "/reject").contentType(MediaType.APPLICATION_JSON).content("{\"by\":\"Ayşe\"}"))
+				.andExpect(status().isBadRequest());
+		mvc.perform(post(url + "/reject").with(user("veli").roles("ONAYLAYICI")).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"by\":\"Sahte\",\"reason\":\"Eksik\"}")).andExpect(status().isOk())
+				.andExpect(jsonPath("$.approval.rejectedBy").value("veli"));
+
+		assertThat(events.find(id, null)).filteredOn(event -> event.type() == OperationEventType.STATUS_CHANGED)
+				.extracting(OperationEventDto::summary, OperationEventDto::actor)
+				.contains(tuple("Operasyon onaya gönderildi", LoggedInUser.NAME),
+						tuple("Operasyon reddedildi: Eksik", "veli"));
+	}
+
+	@Test
+	void nobodyApprovesTheirOwnSubmissionNotEvenAnAdministrator() throws Exception {
+		long id = create(null, false);
+		String url = "/api/operations/" + id;
+		mvc.perform(post(url + "/submit")).andExpect(status().isOk());
+
+		mvc.perform(post(url + "/approve")).andExpect(status().isForbidden())
+				.andExpect(jsonPath("$.detail").value(startsWith("Kendi onaya gönderdiğiniz")));
+		mvc.perform(post(url + "/approve").with(user(LoggedInUser.NAME).roles("ONAYLAYICI")))
+				.andExpect(status().isForbidden());
+		assertThat(service.find(id).status()).isEqualTo(OperationStatus.ONAY_BEKLIYOR);
+
+		mvc.perform(post(url + "/approve").with(user("ayse").roles("ONAYLAYICI"))).andExpect(status().isOk())
+				.andExpect(jsonPath("$.approval.approvedBy").value("ayse"));
+	}
+
+	@Test
+	void aCommandCarriesTheNameOfItsUserAndASafetyActionNone() throws Exception {
+		airborne();
+		mvc.perform(post("/api/drones/" + DRONE + "/commands").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"type\":\"RTL\"}")).andExpect(status().is2xxSuccessful());
+		commandService.issue(DRONE, CommandType.LOITER, null);
+
+		assertThat(jdbc.queryForList("SELECT issued_by FROM command WHERE drone_id = ? ORDER BY issued_at, type DESC",
+				String.class, DRONE)).containsExactlyInAnyOrder(LoggedInUser.NAME, null);
 	}
 
 	@Test

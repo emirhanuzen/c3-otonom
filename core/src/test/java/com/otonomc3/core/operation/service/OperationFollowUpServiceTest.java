@@ -31,6 +31,7 @@ import com.otonomc3.core.drone.service.Telemetry;
 import com.otonomc3.core.operation.persistence.OperationDroneRepository;
 import com.otonomc3.core.operation.persistence.OperationEntity;
 import com.otonomc3.core.operation.persistence.OperationRepository;
+import com.otonomc3.core.security.CurrentUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -69,6 +70,7 @@ class OperationFollowUpServiceTest {
 
 	/** The operation the last command was issued for. */
 	private Optional<Long> scope = Optional.empty();
+	private String sentBy;
 
 	@BeforeEach
 	void setUp() {
@@ -79,6 +81,7 @@ class OperationFollowUpServiceTest {
 		lenient().when(commandService.issue(anyInt(), any(), any(), any())).thenAnswer(
 				call -> {
 					scope = OperationCommandScope.current();
+					sentBy = CurrentUser.name();
 					return dto(UUID.randomUUID(), call.getArgument(1), CommandStatus.PENDING);
 				});
 	}
@@ -101,6 +104,22 @@ class OperationFollowUpServiceTest {
 		service.tick();
 		verifySent(CommandType.LOITER, 1);
 		assertThat(scope).contains(ID);
+	}
+
+	@Test
+	void theLaterCommandHasTheNameOfWhoPaused() {
+		CurrentUser.callAs("ayse", () -> {
+			pausedDuringUpload();
+			return null;
+		});
+		upload(CommandStatus.ACCEPTED);
+		telemetry(airborne("AUTO"));
+
+		service.tick();
+
+		verifySent(CommandType.LOITER, 1);
+		assertThat(sentBy).isEqualTo("ayse");
+		assertThat(CurrentUser.name()).isNull();
 	}
 
 	@Test

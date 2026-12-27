@@ -1,10 +1,10 @@
 package com.otonomc3.core.operation.api;
 
 import java.net.URI;
+import java.security.Principal;
 import java.util.List;
 
 import com.otonomc3.core.conflict.dto.CommandConflictDto;
-import com.otonomc3.core.operation.dto.OperationActorRequestDto;
 import com.otonomc3.core.operation.dto.OperationChangeDto;
 import com.otonomc3.core.operation.dto.OperationRejectRequestDto;
 import com.otonomc3.core.operation.dto.OperationCompleteRequestDto;
@@ -153,17 +153,18 @@ public class OperationController {
 	@ApiResponse(responseCode = "409", description = "PLANNED değil ya da planlanan zamanı geçmiş",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/operations/{id}/submit")
-	public OperationDto submit(@PathVariable long id, @Valid @RequestBody OperationActorRequestDto request) {
-		return service.submit(id, request.by());
+	public OperationDto submit(@PathVariable long id, Principal principal) {
+		return service.submit(id, principal.getName());
 	}
 
-	@Operation(summary = "Onayla", description = "ONAY_BEKLIYOR -> ONAYLANDI.")
+	@Operation(summary = "Onayla", description = "ONAY_BEKLIYOR -> ONAYLANDI. ONAYLAYICI rolü gerekir; "
+			+ "onaya gönderen kişi onaylayamaz (403).")
 	@ApiResponse(responseCode = "200", description = "Operasyon")
 	@ApiResponse(responseCode = "409", description = "Onay beklemiyor ya da planlanan zamanı geçmiş",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/operations/{id}/approve")
-	public OperationDto approve(@PathVariable long id, @Valid @RequestBody OperationActorRequestDto request) {
-		return service.approve(id, request.by());
+	public OperationDto approve(@PathVariable long id, Principal principal) {
+		return service.approve(id, principal.getName());
 	}
 
 	@Operation(summary = "Reddet ya da onayı geri al", description = "ONAY_BEKLIYOR ya da ONAYLANDI -> PLANNED, sebebiyle.")
@@ -171,8 +172,9 @@ public class OperationController {
 	@ApiResponse(responseCode = "409", description = "Onayda ya da onaylı değil",
 			content = @Content(mediaType = PROBLEM, schema = @Schema(implementation = ProblemDetail.class)))
 	@PostMapping("/api/operations/{id}/reject")
-	public OperationDto reject(@PathVariable long id, @Valid @RequestBody OperationRejectRequestDto request) {
-		return service.reject(id, request.by(), request.reason());
+	public OperationDto reject(@PathVariable long id, @Valid @RequestBody OperationRejectRequestDto request,
+			Principal principal) {
+		return service.reject(id, principal.getName(), request.reason());
 	}
 
 	@Operation(summary = "Operasyonu başlat", description = "ONAYLANDI -> ACTIVE. Saatli operasyonda zamanı gelmişse "

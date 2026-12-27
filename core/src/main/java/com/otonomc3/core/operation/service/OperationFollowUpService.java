@@ -24,6 +24,7 @@ import com.otonomc3.core.operation.persistence.OperationDroneKey;
 import com.otonomc3.core.operation.persistence.OperationDroneRepository;
 import com.otonomc3.core.operation.persistence.OperationEntity;
 import com.otonomc3.core.operation.persistence.OperationRepository;
+import com.otonomc3.core.security.CurrentUser;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -83,7 +84,7 @@ public class OperationFollowUpService {
 	synchronized void add(int droneId, long operationId, OperationStatus status, CommandType command,
 			UUID launchCommand, UUID newestCommand, String note) {
 		followUps.put(droneId, new FollowUp(operationId, status, command, launchCommand, newestCommand, note,
-				clock.instant().plus(MAX_AGE)));
+				clock.instant().plus(MAX_AGE), CurrentUser.name()));
 	}
 
 	/** Called before an operation commands the drone again; waits for a follow-up that is being sent. */
@@ -149,7 +150,8 @@ public class OperationFollowUpService {
 			return false;
 		}
 		CommandDto sent = OperationCommandScope.call(followUp.operationId(),
-				() -> commandService.issue(droneId, followUp.command(), null, followUp.note()));
+				() -> CurrentUser.callAs(followUp.actor(),
+						() -> commandService.issue(droneId, followUp.command(), null, followUp.note())));
 		log.info("Operation {}: {} sent to drone {} after its cancelled launch ({})", followUp.operationId(),
 				followUp.command(), droneId, sent.id());
 		if (sent.status() == CommandStatus.FAILED) {
@@ -160,11 +162,12 @@ public class OperationFollowUpService {
 		return true;
 	}
 
+	/** @param actor the user whose change of the operation it belongs to, or null */
 	private record FollowUp(long operationId, OperationStatus status, CommandType command, UUID launchCommand,
-			UUID newestCommand, String note, Instant deadline) {
+			UUID newestCommand, String note, Instant deadline, String actor) {
 
 		FollowUp after(UUID command) {
-			return new FollowUp(operationId, status, this.command, launchCommand, command, note, deadline);
+			return new FollowUp(operationId, status, this.command, launchCommand, command, note, deadline, actor);
 		}
 
 	}

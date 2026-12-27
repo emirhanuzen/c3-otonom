@@ -20,6 +20,7 @@ import java.util.UUID;
 import com.otonomc3.core.telemetry.dto.TelemetryHistoryItemDto;
 import com.otonomc3.core.telemetry.service.TelemetryHistoryQuery;
 import com.otonomc3.core.telemetry.service.TelemetryQueryService;
+import com.otonomc3.core.testsupport.LoggedInUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -32,7 +33,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.RequestBuilder;
 
 @WebMvcTest(TelemetryController.class)
-@Import(TelemetryControllerTest.FixedClockConfig.class)
+@Import({ TelemetryControllerTest.FixedClockConfig.class, LoggedInUser.class })
 class TelemetryControllerTest {
 
 	private static final UUID SESSION = UUID.fromString("6f1c2a4e-9b1d-4c3e-8a7f-2d5e6b7c8d9e");

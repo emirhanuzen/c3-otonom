@@ -18,14 +18,17 @@ import com.otonomc3.core.alarm.rule.AlarmType;
 import com.otonomc3.core.alarm.service.AlarmNotFoundException;
 import com.otonomc3.core.alarm.service.AlarmQuery;
 import com.otonomc3.core.alarm.service.AlarmService;
+import com.otonomc3.core.testsupport.LoggedInUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(AlarmController.class)
+@Import(LoggedInUser.class)
 class AlarmControllerTest {
 
 	private static final Instant RAISED = Instant.parse("2026-10-31T12:00:00Z");

@@ -97,7 +97,7 @@ Durum renkleri açık zeminde metin olarak 4.5:1 kontrastı tutturamaz; metin ol
 ```
 ┌──────────────────────────────────────────────────────────────┐
 │ ÜST ŞERİT: OTONOM-C3 · [ŞAFAK] T+00:14:32 · UTC/yerel saat · │
-│            SİMÜLASYON · bağlantı · alarm rozeti               │
+│            SİMÜLASYON · bağlantı · alarm rozeti · kullanıcı   │
 ├────┬─────────────────────────────────────────────────────────┤
 │ R  │                                             [2D | 3D]    │
 │    │                                         ┌──────────────┐ │
@@ -131,7 +131,14 @@ Hepsi büyük harf, 12 px / 700, `letter-spacing: 0.02em`, yükseklik 32 px, kö
 - Uyarı/kritik: şeffaf zemin, `--warn` / `--crit` kenarlık ve metin (`DURAKLATILDI`, `ARMED`, `İPTAL`).
 
 ### Üst şerit
-Sol: ürün adı (büyük harf, 13 px / 700, geniş harf aralığı). Orta: süren operasyonun adı **lime etiketi** içinde (`--brand-lime` zemin, `--bg-0` metin, 4 px köşe, büyük harf) + mono T+ sayacı (`T+00:14:32`). Operasyon duraklatılınca etiket yerinde kalır, yanına `--warn` kenarlıklı `DURAKLATILDI` rozeti gelir ve T+ sayacı görünmeye devam eder (sayaç başlangıçtan beri geçen süreyi gösterir, duraklatma onu durdurmaz). Aynı anda birden fazla operasyon sürüyorsa önce aktif olan, sonra duraklatılmış olan gösterilir; diğerlerinin sayısı sayacın yanına `+1` gibi yazılır. Süren operasyon yoksa bu alan görünmez. Ardından UTC ve yerel saat (mono). Sağ: `SİMÜLASYON` etiketi (sadece sim profili, `--warn` kenarlıklı rozet), sunucu bağlantı noktası, alarm rozeti (sayı; kritik varsa `--crit` dolgu).
+Sol: ürün adı (büyük harf, 13 px / 700, geniş harf aralığı). Orta: süren operasyonun adı **lime etiketi** içinde (`--brand-lime` zemin, `--bg-0` metin, 4 px köşe, büyük harf) + mono T+ sayacı (`T+00:14:32`). Operasyon duraklatılınca etiket yerinde kalır, yanına `--warn` kenarlıklı `DURAKLATILDI` rozeti gelir ve T+ sayacı görünmeye devam eder (sayaç başlangıçtan beri geçen süreyi gösterir, duraklatma onu durdurmaz). Aynı anda birden fazla operasyon sürüyorsa önce aktif olan, sonra duraklatılmış olan gösterilir; diğerlerinin sayısı sayacın yanına `+1` gibi yazılır. Süren operasyon yoksa bu alan görünmez. Ardından UTC ve yerel saat (mono). Sağ: `SİMÜLASYON` etiketi (sadece sim profili, `--warn` kenarlıklı rozet), sunucu bağlantı noktası, alarm rozeti (sayı; kritik varsa `--crit` dolgu), 1 px çizgiyle ayrılmış kullanıcı kutusu: ad, nötr rol rozeti, hayalet `ÇIKIŞ`. 1500 px ve altında orta bölüm, yanların bıraktığı boşlukta ortalanır; ad ve bağlantı kesilmez.
+
+### Giriş sayfası
+`login.html`: ortada tek kart (en çok 360 px, `--bg-1`, 1 px `--line`), seçili temada. KULLANICI ADI, PAROLA, tek birincil `GİRİŞ` (40 px yükseklik). Hata kartın içinde, `--crit-text` ile ve ne yapılacağını söyleyerek; hatadan sonra parola silinir ve odak oraya gider.
+
+### Roller
+- Rolün izin vermediği düğme **gizlenmez, pasiftir** ve sebebini söyler: `Bu işlem için ONAYLAYICI rolü gerekir`. Rol sebebi öteki sebeplerden önce gelir. Operasyon ayrıntısında sebep düğmelerin altında da yazar.
+- Yalnız YÖNETİCİ'nin gördüğü tek şey raydaki `KULLANICI` çekmecesidir: liste (ad, rol rozeti, `PASİF`/`KİLİTLİ`), seçilince rol, pasifleştirme, parola sıfırlama. Her değişiklik onay kutusu ister ve açık oturumların kapanacağını söyler.
 
 ### İHA listesi satırı
 `● IHA-2  ▬  AUTO  98 m  22 m/s  %76  ⚠` tek satır. Durum noktası bağlantıyı, son sütun en yüksek aktif alarm seviyesini gösterir. Seçili satır `--bg-2` zemin ve sol kenarda 2 px `--accent` çizgi.
@@ -160,7 +167,7 @@ Panel içinde, eylemin hemen altında açılır (modal ve `window.confirm` yok).
 
 ### Onay, saatli başlatma ve rapor
 Kurallar `docs/design/saatli-operasyon.md`'de.
-- **Operasyon düğmeleri** duruma göre görünür; panelin birincili sıradaki adımdır (ONAYA GÖNDER, ONAYLA, BAŞLAT, DEVAM). Onay adımları onay kutusunda ADINIZ (redde RED SEBEBİ) ister; boşken düğme pasiftir ve sebebini söyler.
+- **Operasyon düğmeleri** duruma göre görünür; panelin birincili sıradaki adımdır (ONAYA GÖNDER, ONAYLA, BAŞLAT, DEVAM). Red, onay kutusunda RED SEBEBİ ister; boşken düğme pasiftir ve sebebini söyler. Adımı kimin attığı oturumdan bilinir, sorulmaz.
 - **Saatli operasyon** ayrıntısında planlanan zaman, mono geri sayım ve geçmeyen kontroller (`--warn-text`, satır satır). Zamanı geçen ya da kontrolü geçmeyen operasyon ayrıca kırmızı noktalı bildirim verir.
 - **BAŞLAT onayı:** kontroller geçince haritanın üst ortasında küçük panel (360 px): geri sayım, eylem metni, çakışma uyarıları, BAŞLAT (birincil, `--crit` kenarlık), AYRINTI, KAPAT. Odağı kendiliğinden almaz (Enter ile yanlışlıkla kalkış olmaz).
 - **Rapor sayfası** (`report.html`): seçili temada kart ve tablolar; yazdırmada her zaman açık tema, A4. Tek birincil YAZDIR / PDF.
@@ -182,7 +189,7 @@ Kayıtlı bir operasyon canlı haritanın yerinde oynatılır; canlıyla karış
 `--bg-0` zemin, 1 px `--line` kenarlık, 6 px köşe, 13 px metin, iç boşluk 6px 10px. Odakta 2 px `--accent` halka.
 
 ### Olay günlüğü
-Satır başına tek olay, üç sütun: mono zaman (`14:32:07`), İHA etiketi (mono, ayrı sütun; operasyonun bütünüyle ilgili olayda boş), Türkçe özet. `INFO` ve `WARN` satırlarında özet tek satırdır; sığmayan kısım "…" ile kesilir, tam metin tooltip'te (`title`) görünür. `ERROR` satırları kısaltılmaz: hata ve sebep tam yazılır, gerekirse alt satıra kayar. Satırlar arasında 1 px `--line`. `ERROR` önem derecesindeki satırlarda (komut reddedildi, başarısız, süresi doldu, zaman aşımı) solda 2 px `--crit` şerit; `WARN` (ertelendi, atlandı) ve `INFO` satırları renksizdir. Başka renk yok.
+Satır başına tek olay, üç sütun: mono zaman (`14:32:07`), İHA etiketi (mono, ayrı sütun; operasyonun bütünüyle ilgili olayda boş), Türkçe özet; altında, olayı bir kullanıcı yaptıysa adı (11 px, `--text-2`). `INFO` ve `WARN` satırlarında özet tek satırdır; sığmayan kısım "…" ile kesilir, tam metin tooltip'te (`title`) görünür. `ERROR` satırları kısaltılmaz: hata ve sebep tam yazılır, gerekirse alt satıra kayar. Satırlar arasında 1 px `--line`. `ERROR` önem derecesindeki satırlarda (komut reddedildi, başarısız, süresi doldu, zaman aşımı) solda 2 px `--crit` şerit; `WARN` (ertelendi, atlandı) ve `INFO` satırları renksizdir. Başka renk yok.
 
 ## 6. Harita sembolojisi
 

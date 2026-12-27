@@ -9,6 +9,7 @@ Core'un operasyon değişikliklerini ve operasyon günlüğüne eklenen olaylar�
 | Protokol | WebSocket üzerinden STOMP |
 | Uç nokta | `/ws` |
 | Kanal | `/topic/operations` |
+| Yetki | Bağlantı giriş yapılmış oturumla (çerez) kurulur ve `CONNECT` çerçevesi `X-XSRF-TOKEN` başlığını (`XSRF-TOKEN` çerezinin değeri) taşır. Her rol abone olabilir; istemci hiçbir kanala mesaj gönderemez. Oturum bitince core bağlantıyı kapatır. Sonradan eklendi (`docs/design/yetkilendirme.md`) |
 
 Her mesaj, ilgili değişiklik veritabanına kaydedildikten sonra gönderilir. Mesajlar JSON'dır ve tek alanlarıyla ayırt edilir. İstemci tanımadığı alanı ve mesajı yok saymalıdır; sonradan alan ya da mesaj türü eklenebilir.
 
@@ -76,7 +77,8 @@ Onaydaki ya da onaylı operasyonun görevi değişirse operasyon `PLANNED` olur;
     "droneId": 2,
     "droneLabel": "IHA-2",
     "refId": "3f2b8c1e-7d4a-4b6e-9f10-2a3b4c5d6e7f",
-    "summary": "IHA-2: Eve dön kabul edildi"
+    "summary": "IHA-2: Eve dön kabul edildi",
+    "actor": null
   }
 }
 ```
@@ -92,6 +94,7 @@ Onaydaki ya da onaylı operasyonun görevi değişirse operasyon `PLANNED` olur;
 | `droneLabel` | metin, `null` olabilir | İHA'nın arayüzdeki adı (`IHA-2`); `droneId` `null` ise `null`. Sonradan eklendi |
 | `refId` | metin, `null` olabilir | Komutun UUID'si ya da alarmın kimliği |
 | `summary` | metin | Operatöre gösterilen tek satır Türkçe açıklama; metni ayrıştırmayın, değişebilir. İHA'nın adı geriye uyum için metinde de geçer |
+| `actor` | metin, `null` olabilir | Olayı yapan kullanıcının adı. Core'un kendi yaptığı olayda (alarm, otomatik eylem, saatli otomatik başlatma), `COMMAND_RESULT` olayında (komutu veren `COMMAND` olayındadır) ve eski kayıtlarda `null`. Sonradan eklendi; onay adımlarının adı artık `summary` içinde geçmez |
 
 | `severity` | Ne zaman |
 |---|---|

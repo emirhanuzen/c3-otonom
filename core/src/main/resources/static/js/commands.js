@@ -53,7 +53,7 @@ window.OtonomCommands = (() => {
 	async function send(droneId, type, params) {
 		let response;
 		try {
-			response = await fetch(`/api/drones/${droneId}/commands`, {
+			response = await window.OtonomAuth.fetch(`/api/drones/${droneId}/commands`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify({ type, params: params ?? {} }),
@@ -80,7 +80,7 @@ window.OtonomCommands = (() => {
 	async function previewRoute(droneId, target) {
 		let response;
 		try {
-			response = await fetch(`/api/drones/${droneId}/route/preview`, {
+			response = await window.OtonomAuth.fetch(`/api/drones/${droneId}/route/preview`, {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json' },
 				body: JSON.stringify(target),

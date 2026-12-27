@@ -63,17 +63,11 @@ final class OperationEventSummary {
 		return STATUS_PREFIX + action.done();
 	}
 
-	/** The approval steps also say who (and why); those texts are not status markers of the replay. */
+	/** A rejection also says why. Who did it is the event's actor. */
 	static String status(OperationAction action, OperationDto operation) {
 		OperationApprovalDto approval = operation.approval();
-		String who = approval == null ? null : switch (action) {
-			case SUBMIT -> approval.submittedBy();
-			case APPROVE -> approval.approvedBy();
-			case REJECT -> approval.rejectedBy() == null ? null
-					: approval.rejectedBy() + ": " + approval.rejectionReason();
-			default -> null;
-		};
-		return who == null ? status(action) : oneLine(status(action) + ": " + who);
+		return action != OperationAction.REJECT || approval == null ? status(action)
+				: oneLine(status(action) + ": " + approval.rejectionReason());
 	}
 
 	static String joined(OperationDroneDto drone) {

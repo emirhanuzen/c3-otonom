@@ -31,14 +31,17 @@ import com.otonomc3.core.drone.service.DroneNotFoundException;
 import com.otonomc3.core.drone.service.LinkStatus;
 import com.otonomc3.core.landing.service.LandingBlockedException;
 import com.otonomc3.core.route.service.RouteBlockedException;
+import com.otonomc3.core.testsupport.LoggedInUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
 @WebMvcTest(CommandController.class)
+@Import(LoggedInUser.class)
 class CommandControllerTest {
 
 	private static final UUID ID = UUID.fromString("3f2b8c1e-7d4a-4b6e-9f10-2a3b4c5d6e7f");
