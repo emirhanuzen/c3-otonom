@@ -13,7 +13,7 @@
  * Choosing a mission, "Yeni görev" or "İçe aktar" (a .waypoints file) opens the editor:
  * a map click adds a waypoint, a numbered marker is dragged to move it and clicked to change
  * its altitude or delete it. Every change is checked with POST /api/missions/validate: blocked
- * legs are red, clear legs violet (--accent) and dashed, waypoints inside a zone get a red ring.
+ * legs are red, clear legs blue (--accent) and dashed, waypoints inside a zone get a red ring.
  * Turns sharper than otonom.mission.sharp-turn-deg come back as validation warnings: listed under the
  * summary, their waypoints get an orange ring. With "Köşe yumuşatma" on, "Otomatik düzelt" also adds
  * two points after each sharp corner (smoothCorners=true).

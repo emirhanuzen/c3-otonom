@@ -139,11 +139,11 @@ body.report-page {
 		color-scheme: light;
 		--bg-0: #ffffff;
 		--bg-1: #ffffff;
-		--bg-2: #efedf4;
-		--line: #e5e7eb;
-		--text-1: #1f1633;
-		--text-2: #5b5470;
-		--text-3: #9a94a8;
+		--bg-2: #edeff2;
+		--line: #dce0e5;
+		--text-1: #1c2127;
+		--text-2: #5f6b7c;
+		--text-3: #8f99a8;
 	}
 
 	body.report-page {

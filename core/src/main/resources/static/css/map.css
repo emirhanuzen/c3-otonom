@@ -7,7 +7,7 @@
  * darker in the light one (--warn-text, --crit-text), to stay readable (4.5:1). Map layers that Leaflet draws with SVG attributes
  * read the tokens through OtonomUi.color() (ui.js).
  *
- * Quiet normal, loud abnormal: normal state is told in violet grays; green, orange and red appear only
+ * Quiet normal, loud abnormal: normal state is told in neutral grays; green, orange and red appear only
  * in the shape coded status icons (ui.js), badges, the battery bar's low levels and real alarms. Only an
  * unacknowledged critical alarm blinks. 8 px grid; radius 4 px for badges, 6 px for fields, 8 px for buttons,
  * 12 px for cards. No shadows: depth is told by --line and the background tones.
@@ -21,49 +21,52 @@
 :root,
 :root[data-theme="dark"] {
 	color-scheme: dark;
-	--bg-0: #150f23;
-	--bg-1: #1f1633;
-	--bg-2: #2a2145;
-	--line: #362d59;
-	--text-1: #f2f0f7;
-	--text-2: #bdb8c0;
-	--text-3: #6f6880;
+	--bg-0: #111418;
+	--bg-1: #1c2127;
+	--bg-2: #252a31;
+	--line: #2f343c;
+	--text-1: #f6f7f9;
+	--text-2: #abb3bf;
+	--text-3: #738091;
 	--ghost: rgba(255, 255, 255, 0.08);
-	--accent: #8b7ff0;
-	--accent-strong: #6a5fc1;
-	--primary-fill: #f2f0f7;
-	--primary-text: #150f23;
+	--accent: #4c90f0;
+	--accent-text: var(--accent);
+	--accent-strong: #2d72d2;
+	--primary-fill: #f6f7f9;
+	--primary-text: #111418;
 
 	/* The status colors as text (light theme: darker). */
 	--warn-text: var(--warn);
 	--crit-text: var(--crit);
-	/* Attitude indicator: sky and ground as two violet grays. */
-	--adi-sky: #5a5080;
-	--adi-ground: #2f264d;
-	/* Base map tiles (DESIGN.md 6): dim, low contrast and slightly violet, so they do not compete with the symbols. */
-	--tile-filter: invert(1) grayscale(1) brightness(0.62) contrast(0.72) sepia(0.5) hue-rotate(215deg) saturate(1.5);
+	/* Attitude indicator: sky and ground as two blue grays. */
+	--adi-sky: #5f6b7c;
+	--adi-ground: #343b45;
+	/* Base map tiles (DESIGN.md 6): dim, low contrast and slightly blue gray, so they do not compete with the symbols. */
+	--tile-filter: invert(1) grayscale(1) brightness(0.62) contrast(0.72) sepia(0.3) hue-rotate(180deg);
 }
 
 :root[data-theme="light"] {
 	color-scheme: light;
-	--bg-0: #f6f5f9;
+	--bg-0: #f6f7f9;
 	--bg-1: #ffffff;
-	--bg-2: #efedf4;
-	--line: #e5e7eb;
-	--text-1: #1f1633;
-	--text-2: #5b5470;
-	--text-3: #9a94a8;
-	--ghost: rgba(31, 22, 51, 0.06);
-	--accent: #6a5fc1;
-	--accent-strong: #422082;
-	--primary-fill: #150f23;
+	--bg-2: #edeff2;
+	--line: #dce0e5;
+	--text-1: #1c2127;
+	--text-2: #5f6b7c;
+	--text-3: #8f99a8;
+	--ghost: rgba(28, 33, 39, 0.06);
+	--accent: #2d72d2;
+	/* --accent as text is below 4.5:1 on --bg-0 and --bg-2 here. */
+	--accent-text: var(--accent-strong);
+	--accent-strong: #215db0;
+	--primary-fill: #1c2127;
 	--primary-text: #ffffff;
 
 	--warn-text: color-mix(in srgb, var(--warn) 55%, var(--text-1));
 	--crit-text: color-mix(in srgb, var(--crit) 70%, var(--text-1));
-	--adi-sky: #cdc7de;
-	--adi-ground: #8f86a8;
-	--tile-filter: grayscale(0.55) contrast(0.85) brightness(1.02);
+	--adi-sky: #c5cbd3;
+	--adi-ground: #8f99a8;
+	--tile-filter: grayscale(0.8) contrast(0.85) brightness(1.02);
 }
 
 :root {
@@ -79,14 +82,14 @@
 	--zone-mission: #a371f7;
 
 	/* Text on the lime label and on a --warn or --crit fill: the dark theme's --bg-0 in both themes. */
-	--ink: #150f23;
+	--ink: #111418;
 	/* Text on an --accent-strong fill. */
 	--on-accent: #ffffff;
 
 	/* Drone colors (symbol frame, trail, route, mission): blue, cyan, pink and yellow-green tones, never a
-	   status red, orange or green nor the violet of --accent. The same in both themes, so the trails need
+	   status red, orange or green nor the blue of --accent. The same in both themes, so the trails need
 	   no redraw. */
-	--uav-1: #3b82f6;
+	--uav-1: #14b8a6;
 	--uav-2: #06b6d4;
 	--uav-3: #a3b818;
 	--uav-4: #ec4899;
@@ -95,7 +98,7 @@
 	--uav-7: #0ea5e9;
 	--uav-8: #d946ef;
 	/* Frame and airplane of the filled APP-6 drone symbol: dark on every drone color and on the stale gray. */
-	--uav-ink: #150f23;
+	--uav-ink: #111418;
 
 	/* Derived from the tokens above. */
 	--bg-3: color-mix(in srgb, var(--bg-2) 86%, var(--text-1));
@@ -236,7 +239,7 @@ body {
 
 .pill.crit {
 	border-color: var(--crit);
-	background: transparent;
+	background: var(--bg-1);
 	color: var(--crit-text);
 }
 
@@ -845,7 +848,7 @@ body.drawer-open .leaflet-top.leaflet-left {
 }
 
 .leaflet-control-attribution a {
-	color: var(--accent);
+	color: var(--accent-text);
 }
 
 .leaflet-popup-content-wrapper,
@@ -999,7 +1002,7 @@ body.drawer-open :is(.view3d-notes, .view3d-credits) {
 /* The id outweighs Cesium's own style sheet, whose links are white. */
 #map3d .view3d-credits a,
 #map3d .view3d-credits a:visited {
-	color: var(--accent);
+	color: var(--accent-text);
 }
 
 .view3d-credits img {
@@ -1457,6 +1460,12 @@ body.replay {
 .drone-list :is(.alt, .speed, .battery) {
 	text-align: right;
 	white-space: nowrap;
+}
+
+/* On the selected row's --bg-2; the reason is at .tile:has(.crit-text). */
+.drone-list .battery.crit-text {
+	border-radius: var(--radius-badge);
+	background: var(--bg-1);
 }
 
 .drone-list .age {
@@ -1977,6 +1986,12 @@ body.replay {
 	line-height: 1.35;
 }
 
+/* Critical text is below 4.5:1 on the dark --bg-2, so its box takes the panel's tone. */
+.tile:has(.crit-text) {
+	background: var(--bg-1);
+	box-shadow: inset 0 0 0 1px var(--line);
+}
+
 .tile.wide {
 	grid-column: span 2;
 }
@@ -2347,7 +2362,7 @@ body.alarms-open .alarm-stack {
 }
 
 .alarm-title:hover .alarm-title-text {
-	color: var(--accent);
+	color: var(--accent-text);
 }
 
 /* A pair alarm's title: the names give way first, the live seconds always stay in view. */
@@ -2777,7 +2792,7 @@ body.alarms-open .alarm-stack {
 }
 
 .coordinate-hint {
-	color: var(--accent);
+	color: var(--accent-text);
 }
 
 /* --- Missions (missions.js) ------------------------------------------------------------------------- */
@@ -2980,6 +2995,13 @@ body.alarms-open .alarm-stack {
 	white-space: pre-line;
 }
 
+/* In a --bg-2 box; the reason is at .tile:has(.crit-text). */
+:where(.geofence-form, .mission-editor) :is(.geofence-error, .mission-error, .mission-point-error) {
+	padding: 6px 8px;
+	border-radius: var(--radius-field);
+	background: var(--bg-1);
+}
+
 .mission-info {
 	display: flex;
 	align-items: center;
@@ -3038,7 +3060,7 @@ body.alarms-open .alarm-stack {
 }
 
 .drawer button.user-row.selected .pill:not(.warn) {
-	background: var(--bg-3);
+	background: var(--bg-1);
 }
 
 .user-detail {

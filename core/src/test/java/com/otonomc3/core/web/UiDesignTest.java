@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
@@ -16,7 +18,7 @@ class UiDesignTest {
 
 	/** A color written out instead of a token. */
 	private static final Pattern HEX_COLOR = Pattern.compile("#[0-9a-fA-F]{3,8}\\b");
-	/** A line that defines a token, e.g. "--bg-0: #150f23;". */
+	/** A line that defines a token, e.g. "--bg-0: #111418;". */
 	private static final Pattern TOKEN_LINE = Pattern.compile("(?m)^\\s*--[\\w-]+:.*$");
 	private static final Pattern COMMENT = Pattern.compile("(?s)/\\*.*?\\*/");
 
@@ -28,6 +30,36 @@ class UiDesignTest {
 		assertThat(HEX_COLOR.matcher(TOKEN_LINE.matcher(css).replaceAll("")).find()).as("hex color in %s", sheet).isFalse();
 		// The Turkish i needs toLocaleUpperCase('tr-TR') (OtonomUi.upper).
 		assertThat(css).doesNotContain("text-transform", "gradient(to ", "linear-gradient");
+	}
+
+	/** DESIGN.md 2: 4.5:1 for the main, secondary and status text; the dark --crit-text is never put on --bg-2. */
+	@ParameterizedTest
+	@ValueSource(strings = { "dark", "light" })
+	void textIsReadableOnTheBackgrounds(String theme) throws IOException {
+		String css = read("/static/css/map.css");
+		String block = css.substring(css.indexOf(":root[data-theme=\"" + theme + "\"] {"));
+		block = block.substring(0, block.indexOf('}'));
+		boolean light = theme.equals("light");
+		double[] text = color(block, "--text-1");
+		double[] warn = color(css, "--warn");
+		double[] crit = color(css, "--crit");
+		if (light) {
+			assertThat(block).contains("--warn-text: color-mix(in srgb, var(--warn) 55%, var(--text-1));",
+					"--crit-text: color-mix(in srgb, var(--crit) 70%, var(--text-1));");
+			warn = mix(warn, text, 0.55);
+			crit = mix(crit, text, 0.70);
+		}
+		for (String background : new String[] { "--bg-0", "--bg-1", "--bg-2" }) {
+			double[] ground = color(block, background);
+			assertThat(contrast(text, ground)).as("--text-1 on %s", background).isGreaterThanOrEqualTo(4.5);
+			assertThat(contrast(color(block, "--text-2"), ground)).as("--text-2 on %s", background).isGreaterThanOrEqualTo(4.5);
+			assertThat(contrast(warn, ground)).as("--warn-text on %s", background).isGreaterThanOrEqualTo(4.5);
+			assertThat(contrast(color(block, light ? "--accent-strong" : "--accent"), ground))
+					.as("--accent-text on %s", background).isGreaterThanOrEqualTo(4.5);
+			if (light || !background.equals("--bg-2")) {
+				assertThat(contrast(crit, ground)).as("--crit-text on %s", background).isGreaterThanOrEqualTo(4.5);
+			}
+		}
 	}
 
 	@Test
@@ -49,6 +81,32 @@ class UiDesignTest {
 	void theDrawersHaveTheKeysOfTheGuide() throws IOException {
 		assertThat(read("/static/js/layout.js")).contains(
 				"{ f: 'fleet', g: 'missions', b: 'zones', o: 'operations', a: 'alarms' }");
+	}
+
+	private static double[] color(String css, String token) {
+		Matcher value = Pattern.compile("(?m)^\\s*" + token + ": #([0-9a-f]{6});").matcher(css);
+		assertThat(value.find()).as(token).isTrue();
+		int rgb = Integer.parseInt(value.group(1), 16);
+		return new double[] { rgb >> 16, rgb >> 8 & 0xff, rgb & 0xff };
+	}
+
+	private static double[] mix(double[] a, double[] b, double share) {
+		double[] mixed = new double[3];
+		Arrays.setAll(mixed, i -> a[i] * share + b[i] * (1 - share));
+		return mixed;
+	}
+
+	/** The WCAG contrast ratio. */
+	private static double contrast(double[] a, double[] b) {
+		double first = luminance(a);
+		double second = luminance(b);
+		return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+	}
+
+	private static double luminance(double[] rgb) {
+		double[] linear = Arrays.stream(rgb).map(v -> v / 255)
+				.map(v -> v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)).toArray();
+		return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
 	}
 
 	private static String read(String path) throws IOException {

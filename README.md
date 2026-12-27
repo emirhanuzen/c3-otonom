@@ -43,7 +43,7 @@ ArduPlane SITL ──MAVLink──► Kenar adaptörü ──► RabbitMQ ──
 - **Core:** Telemetriyi tekrarsız olarak PostGIS'e kaydeder, İHA'ların canlı durumunu ve uçuş aşamasını tutar, kural motorunu çalıştırır, yasak bölge ve rota hesaplarını yapar, komutları doğrulayıp gönderir, operasyonları yönetir.
 - **Web arayüzü:** Canlı harita, seçili İHA kartı (yapay ufuk, pusula, yerden ve kalkışa göre irtifa), alarm paneli, operasyon, görev ve bölge yönetimi.
 
-Arayüz, komuta-kontrol yer istasyonlarının sakin ve veri yoğun ekran dilini izler: derin mor zemin, renk yalnızca anormal durumda, büyük harfli komut etiketleri ve tek vurgu rengi olarak üst şeritteki aktif operasyon etiketi; kurallar [docs/DESIGN.md](docs/DESIGN.md) içindedir.
+Arayüz, komuta-kontrol yer istasyonlarının sakin ve veri yoğun ekran dilini izler: nötr grafit gri zemin, mavi vurgu, renk yalnızca anormal durumda, büyük harfli komut etiketleri ve üst şeritte tek lime etiket olarak aktif operasyon; kurallar [docs/DESIGN.md](docs/DESIGN.md) içindedir.
 
 Mimari kararlar `docs/adr/`, mesaj sözleşmeleri `docs/contracts/`, arayüz tasarım rehberi `docs/DESIGN.md` içindedir.
 

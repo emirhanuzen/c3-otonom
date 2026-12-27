@@ -54,10 +54,11 @@ window.OtonomView3d = (() => {
 	const ENTER_PITCH = -50;
 	const FOCUS_PITCH = -35;
 	const FOCUS_RANGE_M = 1500;
-	/** Imagery under the symbols, as --tile-filter does for the 2D tiles. */
+	/** Imagery under the symbols, as --tile-filter does for the 2D tiles: dim and nearly gray. alpha lets the
+	 * globe's base color (--bg-2) through, which gives the slight blue gray tone. */
 	const IMAGERY_LOOK = {
-		dark: { saturation: 0.35, brightness: 0.45, contrast: 0.9 },
-		light: { saturation: 0.7, brightness: 1.05, contrast: 0.9 },
+		dark: { saturation: 0.2, brightness: 0.45, contrast: 0.9, alpha: 0.6 },
+		light: { saturation: 0.45, brightness: 1.05, contrast: 0.9, alpha: 0.85 },
 	};
 	/** DESIGN.md 6: the active leg solid, the coming ones dashed, the flown ones faded. */
 	const LEG_STYLES = {
