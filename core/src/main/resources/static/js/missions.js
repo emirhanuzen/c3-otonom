@@ -187,6 +187,8 @@ window.OtonomMissions = (() => {
 	 * hooks.selectedDroneId(): the drone selected on the map, or null ("Seçili İHA'nın yanına taşı").
 	 * hooks.onLaunch(launch): every step of a mission launch (MissionLaunchDto), for map.js's toasts.
 	 * hooks.droneState(id): the drone's live state (DroneStateResponseDto) or null, for the progress lines.
+	 * hooks.commandBlock(): why no command can be given to any drone now (a flight replay is open), or null; after it
+	 * changed map.js calls refreshBlock().
 	 * hooks.onMissions(): after the list of missions (list()) changed.
 	 * hooks.obscuredRightPx(), hooks.obscuredLeftPx(): how much of the map's right and left edges the
 	 * panels over it cover, kept free when fitting.
@@ -536,8 +538,8 @@ window.OtonomMissions = (() => {
 			text.className = 'mission-launch-text';
 			const actions = document.createElement('div');
 			actions.className = 'mission-launch-actions';
-			const blockReason = state.droneId == null ? 'İHA seçin'
-				: (isLaunching(state.droneId) ? 'Bu İHA için başlatma sürüyor' : null);
+			const blockReason = hooks.commandBlock() ?? (state.droneId == null ? 'İHA seçin'
+				: (isLaunching(state.droneId) ? 'Bu İHA için başlatma sürüyor' : null));
 			if (state.confirming) {
 				text.textContent = launchQuestion(mission, state.droneId);
 				const conflicts = state.conflicts ?? [];
@@ -577,6 +579,10 @@ window.OtonomMissions = (() => {
 					});
 				}, blockReason !== null);
 				start.title = blockReason ?? '';
+				if (hooks.commandBlock() !== null) {
+					text.textContent = blockReason;
+					row.append(text);
+				}
 				actions.append(select, start, smallButton('Vazgeç', 'ghost', () => {
 					listLaunch = null;
 					renderList();
@@ -714,7 +720,10 @@ window.OtonomMissions = (() => {
 		 * known item every leg is dashed.
 		 */
 		function drawAssigned(assignment) {
-			assignedKeys.get(assignment.droneId)?.layer.remove();
+			const drawn = assignedKeys.get(assignment.droneId);
+			if (drawn) {
+				assignedLayer.removeLayer(drawn.layer);
+			}
 			const mission = missions.find((m) => m.id === assignment.missionId);
 			if (!mission) {
 				assignedKeys.delete(assignment.droneId);
@@ -1320,6 +1329,8 @@ window.OtonomMissions = (() => {
 				id: editor.id, dirty: editor.dirty, name: editor.name, count, busy: editor.busy,
 				confirming: editor.confirm !== null, droneId, validation, launching: isLaunching(droneId),
 			});
+			reasons.assign = hooks.commandBlock() ?? reasons.assign;
+			reasons.launch = hooks.commandBlock() ?? reasons.launch;
 			setReason(saveEl, saveReasonEl, reasons.save);
 			deleteEl.hidden = editor.id === null;
 			deleteEl.disabled = busy;
@@ -1390,7 +1401,7 @@ window.OtonomMissions = (() => {
 		}
 
 		function assignBlockReason(droneId, validation) {
-			return Logic.actionReasons({ id: editor.id, dirty: editor.dirty, name: editor.name,
+			return hooks.commandBlock() ?? Logic.actionReasons({ id: editor.id, dirty: editor.dirty, name: editor.name,
 				count: editor.waypoints.length, droneId, validation }).assign;
 		}
 
@@ -1719,6 +1730,27 @@ window.OtonomMissions = (() => {
 			updateProgress,
 			launchLabel,
 			isEditing: () => editor !== null,
+			/** The assigned missions' lines, which are about the live drones, on or off the map. */
+			setMapVisible: (visible) => {
+				if (visible) {
+					assignedLayer.addTo(map);
+				} else {
+					assignedLayer.remove();
+				}
+			},
+			/** hooks.commandBlock() changed: an open question goes, the buttons say the reason or work again. */
+			refreshBlock: () => {
+				if (listLaunch && !listLaunch.busy) {
+					listLaunch.confirming = false;
+				}
+				renderList();
+				if (editor) {
+					if (!editor.busy) {
+						cancelConfirm();
+					}
+					renderPanel();
+				}
+			},
 			/** The drone list or the drones' link changed: refresh the assign list. */
 			refreshDrones: () => {
 				if (editor) {

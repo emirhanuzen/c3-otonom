@@ -1,6 +1,6 @@
 # 3D Görünüm ve Uçuş Tekrarı — Tasarım Belgesi
 
-Durum: **Onaylandı** (2026-12-27); kararlar bölüm 10'da. Aşama 1 uygulandı, Aşama 2–4 sırada.
+Durum: **Onaylandı** (2026-12-27); kararlar bölüm 10'da. Aşama 1 ve 2 uygulandı, Aşama 3–4 sırada.
 Önerilen dal: `feat/3d-gorunum`
 
 ## 1. Amaç ve kapsam
@@ -107,10 +107,10 @@ Tekrarla ilgili REST uçları:
    - `TelemetryRecord` ve eşleme kodu genişler. Mevcut migration'lara dokunulmaz.
 2. **RTL irtifası.** Core bunu yalnız simülasyonda `simFaults.rtlAltitudeM` ile biliyor. Gerçek sistemde RTL halkası çizilemez.
    - Öneri: telemetri şemasına geriye uyumlu `status.rtlAltitudeM` alanı. Adaptör kademeli RTL kurulumunda bu değeri zaten okuyor.
-   - Aynı alan `V14`'e `rtl_altitude_m` olarak eklenebilir. Karar bölüm 10, K6.
+   - Aynı alan `V14`'e `rtl_altitude_m` olarak eklendi (bölüm 10, K6).
 3. **Geofence irtifası.** Yeni migration `V15__geofence_altitude.sql`: `floor_m`, `ceiling_m` (nullable) ve `altitude_ref` (`AGL`/`MSL`).
    - `null` taban "yerden", `null` tavan "sınırsız" anlamına gelir.
-   - Aynı migration'da kalıcı silme yerine `deleted_at` (yumuşak silme) önerilir; tekrarın silinmiş bölgeyi gösterebilmesi bunu gerektirir. Karar K2.
+   - Aynı migration'da kalıcı silme yerine `deleted_at` (yumuşak silme) uygulanır; tekrarın silinmiş bölgeyi gösterebilmesi bunu gerektirir (K2).
 4. **Planlı rota.** Migration gerekmez. Bir İHA'nın t anındaki rotası, t'den önceki son kabul edilmiş (`ACCEPTED`) `ROUTE`/`MISSION_UPLOAD` komutunun `params.waypoints` alanıdır. `GOTO` için tek hedef nokta kullanılır.
 5. **Alarm seviye geçişleri.** `operation_event` (`ALARM`) yeterli. Operasyona bağlı olmayan alarmlar (`alarm` tablosu) yalnız oluşma ve kapanma aralığıyla gösterilir.
 6. **Çarpışma ve düşme noktası geometrisi** kaydedilmiyor.
@@ -476,11 +476,21 @@ Her aşama kendi başına çalışır, test edilir ve ayrı commit'lenebilir. He
   - Yeni `js/replay-logic.js` (saf mantık): saat (oynat, duraklat, hız, sarma, sınırlar), sütunlu izde ikili arama ve ara değerleme (yön için en kısa yay), parça planı, işaret birleştirme, tekrar zamanına göre bayatlık
   - Yeni `js/replay.js` (zaman çubuğu, veri yükleme, mod geçişi)
   - `js/map.js` (veri kaynağı soyutlaması `live`/`replay`, komutların pasifleşmesi, bayatlığın tekrar zamanına bağlanması)
-  - `js/operations.js` (`TEKRAR İZLE` düğmesi)
+  - `js/operations.js` (`TEKRAR` düğmesi: başlatılmış her operasyonda, biten ve süren)
   - `index.html`, `css/map.css` (zaman çubuğu, `TEKRAR` rozeti, tekrar şeridi)
 - **Test:**
   - Yeni `ReplayLogicJsTest` ve `replay-logic.test.js` (GraalJS): ×10 hızda sınırda durma, geri sarma, boşlukta ara değerleme yapılmaması, 359°→1° yön geçişi, parça planı, işaret birleştirme.
   - Başsız Edge kontrolü: Aşama 1'deki sentetik operasyon açılır; işaret sayısı doğrulanır; işarete tıklanınca saat 5 sn önceye gider ve İHA işareti doğru konuma taşınır; komut düğmeleri pasif ve sebepli; canlı alarm yığını görünür; `CANLIYA DÖN` canlıya döndürür; konsolda hata yok; 1366×768'de harita oranı ölçülür.
+
+- **Uygulama (2026-12-27):**
+  - `js/replay-logic.js` Leaflet'i ve DOM'u bilmez; oturum (`createSession`) saati, istenecek parçaları, ara değerlenmiş durumları, izleri, rotaları ve etkin alarmları verir. Aşama 4'te 3D aynı oturumu kullanır.
+  - `js/map.js` iki kaynak tutar (`live`, `replayed`). Canlı kaynak tekrar sırasında da güncellenir ama gizlidir; çıkınca harita konumu, yakınlaştırma ve seçili İHA da geri gelir.
+  - Tekrarda kapalı olanlar: İHA komutları, görev başlatma ve atama, operasyon durum düğmeleri ("Tekrar modunda komut verilemez — CANLIYA DÖN"), bölge çizme/değiştirme/silme. Görev düzenleme ve canlı alarmı onaylama açıktır.
+  - Canlı alarm kartları tekrarda `CANLI` rozeti taşır; başlığına tıklamak tekrarı kapatıp İHA'nın canlı konumuna gider.
+  - Bölgeler Aşama 4'e (V15) kadar bugünkü hâliyle çizilir; şerit bunu söyler. Yerden yükseklik, GPS, hava hızı ve otopilot bölgeleri kaydedilmediği için kartta "—" görünür; çarpışma satırı "tekrarda tahmin yok" der.
+  - Alarmın onayı ve kapanışı çubukta işaretlenmez (olay günlüğünde vardır). Birleşen işaret, en yüksek seviyeli olayın 5 sn öncesine gider.
+  - Süren operasyonda oynatma başı son kayda gelince durmaz, yeni kayıtları bekler. Biten operasyonun sonunda durur; `OYNAT` baştan başlatır.
+  - Ölçüm: 1366×768'de tekrar açık, çekmece ve kart kapalıyken harita ekranın %77'si.
 
 ### Aşama 3 — 3D temel görünüm (canlı)
 
@@ -500,11 +510,11 @@ Her aşama kendi başına çalışır, test edilir ve ayrı commit'lenebilir. He
 ### Aşama 4 — 3D güvenlik katmanları ve 3D'de tekrar
 
 - **Değişecek dosyalar:**
-  - Yeni migration `V15__geofence_altitude.sql` (taban, tavan, dayanak; K2 kabul edilirse `deleted_at`)
+  - Yeni migration `V15__geofence_altitude.sql` (taban, tavan, dayanak; K2: `deleted_at`)
   - `geofence` DTO, servis ve içe aktarma (OSM bölgeleri için varsayılan taban/tavan)
   - `js/geofences.js` (Bölgeler çekmecesinde TABAN / TAVAN alanları)
   - `js/view3d.js` (bölge hacimleri, koruma silindirleri, düşme noktası, RTL halkaları, tekrar kaynağının 3D'ye bağlanması: model tekrarda V14'teki `roll`/`pitch` ile yatar ve yunuslar; Cesium saati tekrar saatinden sürülür)
-  - `docs/contracts` ve adaptör şeması (K6 kabul edilirse `status.rtlAltitudeM`, geriye uyumlu)
+  - `docs/contracts` ve adaptör şeması (K6: `status.rtlAltitudeM`, geriye uyumlu)
 - **Test:**
   - Gerçek PostGIS'e karşı geofence irtifa testleri (null taban/tavan, MSL/AGL, yumuşak silmenin tekrarda görünmesi).
   - `scene-logic` testleri: silindir boyutları ve eşiklerin ayardan gelmesi, tavanı olmayan hacim.

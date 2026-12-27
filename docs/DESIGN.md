@@ -156,6 +156,14 @@ Sağ alt, 4 sn, tek satır, `--bg-1` zemin + `--line` kenarlık. Komut sonuçlar
 Panel içinde, eylemin hemen altında açılır (modal ve `window.confirm` yok). `--bg-2` zemin, 8 px köşe. Metin eylemi ve hedefi söyler; butonlar: eylemin adı (birincil, `--crit` kenarlıklı) + VAZGEÇ (hayalet). Esc vazgeçer.
 - **Komut öncesi çakışma uyarısı** (GOTO, görev ata/başlat, operasyon başlat; `docs/design/carpisma-uyarisi.md` 3.7): hedef havadaki başka bir İHA'nın hedefine ya da bekleme dairesine yakınsa onay metninin altında her uyarı bir satır, `--warn-text` (`Çakışma uyarısı: IHA-2'nin bekleme dairesine 40 m, aynı irtifa`). Komutu engellemez: eylemin düğmesi yerinde ve birincil kalır; yanına çerçeveli `+30 M İRTİFAYLA GÖNDER` gelir. +30 m de yetmeyen İHA'lar ayrı satırda söylenir. Uyarı yoksa satır ve düğme yer kaplamaz.
 
+### Uçuş tekrarı
+Kayıtlı bir operasyon canlı haritanın yerinde oynatılır; canlıyla karışmaması esastır (`docs/design/3d-gorunum.md` 6.1-6.2).
+- **Üst şerit:** canlı operasyonun etiketinden sonra vurgu rozeti `TEKRAR` + mono `21:14:32 · T+00:14:32`. Tekrar edilen operasyon lime almaz, süren operasyon olsa bile.
+- **Şerit** (haritanın üstünde, 40 px, `--bg-1`): `Tekrar: Şafak Operasyonu · 26.12.2026`, yanında canlı veri olmadığı ya da kaydın neden gelmediği; sağda hayalet `CANLIYA DÖN`.
+- **Zaman çubuğu** (haritanın altında, 56 px, panel zemini): `OYNAT`/`DURAKLAT` (birincil), `−10 SN`, `+10 SN`, hız `×1 ×4 ×10`, mono saat, çubuk. Çubukta duraklatmalar, yüklenen kısım ve 2 px `--accent` oynatma başı; üstünde 2×12 px işaretler: alarm seviye renginde, durum değişikliği ve (Katmanlar'dan açılırsa) komut nötr. İşaret olaydan 5 sn önceye gider ve duraklatır.
+- Komut veren düğmeler pasiftir: `Tekrar modunda komut verilemez — CANLIYA DÖN`. Canlı alarmlar görünmeye ve onaylanmaya devam eder, kartları nötr `CANLI` rozeti taşır.
+- Kaydedilmeyen değer `—`. Bayatlık tekrarın kendi saatine göredir; 10 sn'den uzun boşlukta `veri yok: 24 sn`. Tekrardaki alarm yanıp sönmez.
+
 ### Giriş kutuları
 `--bg-0` zemin, 1 px `--line` kenarlık, 6 px köşe, 13 px metin, iç boşluk 6px 10px. Odakta 2 px `--accent` halka.
 
@@ -177,7 +185,7 @@ Satır başına tek olay, üç sütun: mono zaman (`14:32:07`), İHA etiketi (mo
 
 - Animasyon sadece durum geçişi için: 120-180 ms, `ease-out`. Kayan, zıplayan, parlayan efekt yok.
 - Her etkileşimli öğenin görünür odak halkası var (`--accent`, 2 px).
-- Klavye: `Esc` mod/çekmece kapat, `1-9` İHA seç, `F` filo, `G` görevler, `B` bölgeler, `O` operasyonlar, `A` alarmlar, `Space` seçili kritik alarmı onayla.
+- Klavye: `Esc` mod/çekmece kapat, `1-9` İHA seç, `F` filo, `G` görevler, `B` bölgeler, `O` operasyonlar, `A` alarmlar, `Space` seçili kritik alarmı onayla. Yalnız uçuş tekrarında: `P` oynat/duraklat, `←`/`→` 10 sn (`Shift` ile 60 sn), `[`/`]` hız.
 - Harita üzerindeki paneller tıklama ve kaydırmayı haritaya geçirmez.
 
 ## 8. Yapılmayacaklar

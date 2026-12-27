@@ -25,7 +25,7 @@ class UiFlightRulesTest {
 
 	@ParameterizedTest
 	@ValueSource(strings = { "map.js", "missions.js", "mission-logic.js", "operations.js", "operation-logic.js",
-			"commands.js", "test.js" })
+			"commands.js", "test.js", "replay-logic.js", "replay.js" })
 	void scriptsHaveNoFlightRulesOfTheirOwn(String script) throws IOException {
 		String source = read("/static/js/" + script);
 

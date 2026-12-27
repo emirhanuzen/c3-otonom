@@ -13,6 +13,9 @@
  * missions are stored one request at a time; when one fails, the form knows what was stored, so saving
  * again goes on from there.
  *
+ * "Tekrar" opens the flight replay (replay.js) of an operation that was started, ended or not. While a replay is open
+ * the life cycle buttons are off, since they send commands.
+ *
  * The decisions and texts are in operation-logic.js. The messages of /topic/operations are described in
  * docs/contracts/operation-events-v1.md.
  */
@@ -92,7 +95,9 @@ window.OtonomOperations = (() => {
 				${Object.entries(Logic.ACTIONS)
 					.map(([action, { button }]) => `<button type="button" data-action="${action}">${Ui.upper(button)}</button>`).join('')}
 				<button type="button" class="operation-edit">DÜZENLE</button>
+				<button type="button" class="operation-replay ghost">TEKRAR</button>
 			</div>
+			<div class="mission-reason operation-command-reason" hidden></div>
 			<div class="operation-confirm" hidden>
 				<div class="text"></div>
 				<div class="conflict-warnings" hidden></div>
@@ -143,6 +148,9 @@ window.OtonomOperations = (() => {
 	 * hooks.drones(): [{ droneId, label, online }]; hooks.droneColor(id), hooks.droneLabel(id).
 	 * hooks.missions(): the stored missions (MissionDto).
 	 * hooks.onChanged(): after the operations changed, for the selected drone's card.
+	 * hooks.commandBlock(): why no command can be given now (a flight replay is open), or null; after it changed
+	 * map.js calls refreshBlock().
+	 * hooks.startReplay(id): opens the operation's replay, rejects with the reason; hooks.replayedId(): the one open, or null.
 	 * hooks.onResult({ operationId, title, status, lines, rejected }): what a change did for each drone, for a toast.
 	 */
 	function attach(paneEl, hooks) {
@@ -155,6 +163,8 @@ window.OtonomOperations = (() => {
 		let confirm = null;
 		let busy = false;
 		let error = null;
+		/** The replay of an operation is being opened. */
+		let replayLoading = false;
 		/** The open form (see openForm), or null. */
 		let form = null;
 		let loadId = 0;
@@ -173,6 +183,8 @@ window.OtonomOperations = (() => {
 		const dronesEl = $('.operation-drones');
 		const actionButtons = [...detailEl.querySelectorAll('[data-action]')];
 		const editEl = $('.operation-edit');
+		const replayEl = $('.operation-replay');
+		const commandReasonEl = $('.operation-command-reason');
 		const confirmEl = detailEl.querySelector('.operation-confirm');
 		const confirmYesEl = confirmEl.querySelector('.confirm-yes');
 		const confirmNoEl = confirmEl.querySelector('.confirm-no');
@@ -202,6 +214,7 @@ window.OtonomOperations = (() => {
 		filterEl.addEventListener('change', renderList);
 		newEl.addEventListener('click', () => leaveForm(() => openForm(null)));
 		editEl.addEventListener('click', () => openForm(operations.get(selectedId)));
+		replayEl.addEventListener('click', openReplay);
 		actionButtons.forEach((button) => button.addEventListener('click', () => ask(button.dataset.action)));
 		confirmYesEl.addEventListener('click', () => carryOut(false));
 		confirmRaiseEl.addEventListener('click', () => carryOut(true));
@@ -413,10 +426,18 @@ window.OtonomOperations = (() => {
 
 			const locked = busy ? BUSY : (confirm ? ANSWER_FIRST : null);
 			actionButtons.forEach((button) => {
-				setBlocked(button, locked ?? blockReason(button.dataset.action, operation));
+				setBlocked(button, locked ?? blockReason(button.dataset.action, operation) ?? hooks.commandBlock());
 				button.classList.toggle('primary', button.dataset.action === Logic.PRIMARY_ACTIONS[operation.status]);
 			});
 			setBlocked(editEl, locked ?? blockReason('EDIT', operation));
+			setBlocked(replayEl, locked ?? Logic.replayBlockReason(operation)
+				?? (replayLoading ? 'Tekrar açılıyor' : (hooks.replayedId() === operation.id ? 'Bu operasyonun tekrarı açık' : null)));
+			replayEl.title ||= 'Kayıtlı uçuşu haritada tekrar oynat';
+			// Said once for the buttons that only the replay turns off.
+			const replayBlocks = hooks.commandBlock() !== null
+				&& actionButtons.some((button) => blockReason(button.dataset.action, operation) === null);
+			commandReasonEl.textContent = replayBlocks ? hooks.commandBlock() : '';
+			commandReasonEl.hidden = !replayBlocks;
 
 			confirmEl.hidden = !confirm;
 			if (confirm) {
@@ -529,6 +550,24 @@ window.OtonomOperations = (() => {
 			}
 		}
 
+		async function openReplay() {
+			const id = selectedId;
+			replayLoading = true;
+			error = null;
+			renderDetail();
+			let failure = null;
+			try {
+				await hooks.startReplay(id);
+			} catch (e) {
+				failure = `Tekrar açılamadı: ${e.message}`;
+			}
+			replayLoading = false;
+			if (selectedId === id) {
+				error = failure;
+			}
+			renderDetail();
+		}
+
 		function cancelConfirm() {
 			if (busy) {
 				return;
@@ -541,7 +580,7 @@ window.OtonomOperations = (() => {
 
 		/** @param raised true: the start's "+30 m irtifayla gönder" (every warned drone's mission raised once) */
 		async function carryOut(raised) {
-			if (busy) {
+			if (busy || hooks.commandBlock() !== null) {
 				return;
 			}
 			const { id, action, conflicts } = confirm;
@@ -813,6 +852,13 @@ window.OtonomOperations = (() => {
 			handleMessage,
 			missionsChanged,
 			ownsEscape,
+			/** hooks.commandBlock() or hooks.replayedId() changed: an open question goes, the buttons follow. */
+			refreshBlock: () => {
+				if (!busy) {
+					confirm = null;
+				}
+				renderDetail();
+			},
 			/** The drone list or the drones' link changed: refresh the form's choices. */
 			refreshDrones: () => {
 				if (form) {

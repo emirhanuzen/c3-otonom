@@ -211,7 +211,8 @@ Durum değiştiren uç noktalar her İHA için sonucu da döner (gönderildi, at
 - [ ] Saatli operasyonlar, onay akışı ve operasyon raporu
 - [ ] İHA'lar arası çarpışma uyarısı
 - [ ] GPS sahteciliği tespiti
-- [ ] Uçuş tekrar oynatma ve analiz
+- [x] Uçuş tekrarı (2D): zaman çubuğu, hız, alarm işaretleri
+- [ ] 3D görünüm ve uçuş analizi
 - [ ] Kullanıcı girişi ve yetkilendirme
 - [ ] 10+ İHA ile ölçeklenebilirlik ve ağ bozulması deneyleri
 

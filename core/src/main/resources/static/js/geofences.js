@@ -141,12 +141,15 @@ window.OtonomGeofences = (() => {
 	 * hooks.isMapBusy(): true while map.js uses map clicks (GOTO target), so a click
 	 * on a zone does not open its panel then. hooks.onDrawStart(): called when
 	 * drawing starts, so map.js can cancel a pending command.
+	 * hooks.editBlock(): why no zone can be drawn, changed or deleted now (a flight replay is open), or null; after it
+	 * changed map.js calls refreshBlock().
 	 * hooks.controlEl: the element the drawing control and the zone list go into (the "Bölgeler" drawer).
 	 * hooks.obscuredLeftPx(): how much of the map's left edge the drawer covers, kept free when fitting.
 	 */
 	function attach(map, hooks = {}) {
 		const isMapBusy = hooks.isMapBusy ?? (() => false);
 		const onDrawStart = hooks.onDrawStart ?? (() => {});
+		const editBlock = hooks.editBlock ?? (() => null);
 		const obscuredLeftPx = hooks.obscuredLeftPx ?? (() => 0);
 
 		const pane = map.createPane('geofences');
@@ -406,8 +409,8 @@ window.OtonomGeofences = (() => {
 					}));
 			}
 			actions.querySelectorAll('button').forEach((b) => {
-				b.disabled = panel.busy;
-				b.title = panel.busy ? 'İşlem sürüyor' : '';
+				b.disabled = panel.busy || editBlock() !== null;
+				b.title = editBlock() ?? (panel.busy ? 'İşlem sürüyor' : '');
 			});
 			root.append(actions);
 
@@ -557,7 +560,7 @@ window.OtonomGeofences = (() => {
 		let doubleClickZoomWasOn = false;
 
 		function startDrawing() {
-			if (drawing) {
+			if (drawing || editBlock() !== null) {
 				return;
 			}
 			onDrawStart();
@@ -801,6 +804,15 @@ window.OtonomGeofences = (() => {
 				}
 			},
 			cancelDrawing,
+			/** hooks.editBlock() changed. */
+			refreshBlock: () => {
+				drawButtonEl.disabled = editBlock() !== null;
+				drawButtonEl.title = editBlock() ?? '';
+				if (zonePanel) {
+					zonePanel.confirming = false;
+				}
+				refreshZonePanel();
+			},
 			isDrawing: () => drawing !== null,
 		};
 	}

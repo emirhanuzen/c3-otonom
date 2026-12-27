@@ -85,6 +85,15 @@
 		return null;
 	}
 
+	/** Why the operation cannot be replayed (replay.js), or null: it needs to have been started. */
+	function replayBlockReason(operation) {
+		if (operation.startedAt) {
+			return null;
+		}
+		return operation.status === 'PLANNED' ? 'Operasyon henüz başlatılmadı, kayıtlı uçuş yok'
+			: 'Operasyon hiç başlatılmadı, kayıtlı uçuş yok';
+	}
+
 	/** "3 İHA, 2 görev": the drones, and how many of them fly a mission. */
 	function sizeText(operation) {
 		const withMission = operation.drones.filter((d) => d.missionId != null).length;
@@ -211,6 +220,7 @@
 		ACTIONS,
 		runningOperationOf,
 		blockReason,
+		replayBlockReason,
 		confirmText,
 		formatElapsed,
 		elapsedText,

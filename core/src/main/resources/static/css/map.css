@@ -115,6 +115,9 @@
 	--rail-w: 68px;
 	--drawer-w: 340px;
 	--card-w: 720px;
+	/* What an open flight replay takes from the map: the strip above it and the time bar below it (body.replay). */
+	--strip-h: 0px;
+	--bar-h: 0px;
 	--gap: 8px;
 	--radius-badge: 4px;
 	--radius-field: 6px;
@@ -257,7 +260,7 @@ body {
  * Buttons (DESIGN.md 5): outlined by default, .ghost for the lesser ones, .primary (filled) for the one main
  * action of a panel.
  */
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -277,16 +280,16 @@ body {
 	transition: background 0.12s ease-out, border-color 0.12s ease-out;
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button:hover:not(:disabled) {
 	background: var(--ghost);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button.ghost {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.ghost {
 	border-color: transparent;
 	background: var(--ghost);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button.ghost:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.ghost:hover:not(:disabled) {
 	background: var(--bg-2);
 }
 
@@ -296,14 +299,14 @@ body {
 	background: var(--bg-3);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button.primary,
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button.primary:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.primary,
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.primary:hover:not(:disabled) {
 	border-color: transparent;
 	background: var(--primary-fill);
 	color: var(--primary-text);
 }
 
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button.primary:active:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.primary:active:not(:disabled) {
 	background: color-mix(in srgb, var(--primary-fill) 90%, transparent);
 }
 
@@ -311,13 +314,13 @@ body {
  * The yes button of a confirmation (HAVALAN, EVE DÖN, İNİŞ YAP, MOTORU KAPAT, BAŞLAT, SİL...): the primary
  * button with a red border, since this is the step that does it. There are no red buttons.
  */
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button.confirm-yes,
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button.confirm-yes:hover:not(:disabled) {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.confirm-yes,
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button.confirm-yes:hover:not(:disabled) {
 	border-color: var(--crit);
 }
 
 /* Disabled, whatever the kind; the reason is in the tooltip. */
-:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .test-page) button:disabled {
+:where(.drawer, .drone-card, .leaflet-popup, .alarm-stack, .replay-strip, .replay-bar, .test-page) button:disabled {
 	border-color: transparent;
 	background: var(--ghost);
 	color: var(--text-3);
@@ -718,9 +721,9 @@ body {
 
 #map {
 	position: fixed;
-	top: var(--topbar-h);
+	top: calc(var(--topbar-h) + var(--strip-h));
 	right: 0;
-	bottom: 0;
+	bottom: var(--bar-h);
 	left: var(--rail-w);
 	z-index: 0;
 	background: var(--bg-0);
@@ -806,12 +809,233 @@ body.drawer-open .leaflet-top.leaflet-left {
 	color: var(--text-2);
 }
 
+/* --- Flight replay (replay.js) ----------------------------------------------------------------------- */
+
+body.replay {
+	--strip-h: 40px;
+	--bar-h: 56px;
+}
+
+/* TEKRAR 21:14:32 · T+00:14:32, beside the live operation's label; never lime. */
+.topbar-replay {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 13px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+/* Room for the replay's clock on a 1366 px screen. */
+@media (max-width: 1500px) {
+	body.replay .topbar-center {
+		gap: 16px;
+	}
+
+	body.replay .topbar-operation .operation-title {
+		max-width: 140px;
+	}
+}
+
+.replay-strip {
+	position: fixed;
+	top: var(--topbar-h);
+	right: 0;
+	left: var(--rail-w);
+	z-index: 1030;
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	height: var(--strip-h);
+	padding: 0 12px 0 16px;
+	border-bottom: 1px solid var(--line);
+	background: var(--bg-1);
+}
+
+.replay-name {
+	min-width: 0;
+	overflow: hidden;
+	font-weight: 500;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.replay-note {
+	flex: none;
+	max-width: 60%;
+	overflow: hidden;
+	color: var(--text-2);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.replay-note.crit-text {
+	color: var(--crit-text);
+}
+
+.replay-exit {
+	flex: none;
+	margin-left: auto;
+}
+
+.replay-bar {
+	position: fixed;
+	right: 0;
+	bottom: 0;
+	left: var(--rail-w);
+	z-index: 1045;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	height: var(--bar-h);
+	padding: 0 16px;
+	border-top: 1px solid var(--line);
+	background: var(--panel);
+	backdrop-filter: blur(8px);
+}
+
+.replay-bar button {
+	flex: none;
+	white-space: nowrap;
+}
+
+/* The same width for OYNAT and DURAKLAT, so nothing moves. */
+.replay-play {
+	width: 116px;
+}
+
+.replay-speed {
+	background: transparent;
+}
+
+.replay-speed button {
+	min-height: 26px;
+	padding: 2px 8px;
+	border: none;
+	border-radius: var(--radius-field);
+	color: var(--text-2);
+}
+
+.replay-speed button[aria-checked="true"] {
+	background: var(--bg-2);
+	box-shadow: inset 0 -2px 0 var(--accent);
+	color: var(--text-1);
+}
+
+.replay-clock {
+	flex: none;
+	margin: 0 8px;
+	font-size: 13px;
+}
+
+.replay-timeline {
+	position: relative;
+	flex: 1;
+	min-width: 120px;
+	height: 40px;
+	margin: 0 8px;
+}
+
+/* The whole height takes the pointer; the line itself is thin. */
+.replay-track {
+	position: absolute;
+	inset: 0;
+	border-radius: var(--radius-badge);
+	cursor: pointer;
+	touch-action: none;
+}
+
+.replay-line {
+	position: absolute;
+	inset: 26px 0 auto 0;
+	height: 6px;
+	overflow: hidden;
+	border-radius: 3px;
+	background: var(--line);
+}
+
+.replay-loaded-part,
+.replay-pause {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+}
+
+.replay-loaded-part {
+	background: var(--line-strong);
+}
+
+/* The operation was paused. */
+.replay-pause {
+	background: var(--bg-2);
+	box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+.replay-head {
+	position: absolute;
+	top: 4px;
+	bottom: 4px;
+	width: 2px;
+	margin-left: -1px;
+	background: var(--accent);
+	pointer-events: none;
+}
+
+/* Above the line: only the marks take the pointer, the rest goes to the track. */
+.replay-marks {
+	position: absolute;
+	inset: 4px 0 auto 0;
+	height: 20px;
+	pointer-events: none;
+}
+
+/* A 2x12 px notch inside a wider button. */
+.replay-bar .replay-mark {
+	position: absolute;
+	top: 0;
+	width: 10px;
+	min-height: 0;
+	height: 20px;
+	margin-left: -5px;
+	padding: 0;
+	border: none;
+	border-radius: var(--radius-badge);
+	background: transparent;
+	color: var(--text-3);
+	pointer-events: auto;
+}
+
+.replay-bar .replay-mark::before {
+	content: "";
+	width: 2px;
+	height: 12px;
+	background: currentColor;
+}
+
+.replay-bar .replay-mark:hover {
+	background: var(--ghost);
+}
+
+.replay-bar .replay-mark.warn { color: var(--warn); }
+.replay-bar .replay-mark.crit { color: var(--crit); }
+
+/* A replayed drone's home. */
+.home-mark {
+	border: none;
+	background: none;
+	color: var(--text-1);
+}
+
+.home-mark .icon {
+	display: block;
+}
+
 /* --- Drawer ------------------------------------------------------------------------------------- */
 
 .drawer {
 	position: fixed;
-	top: calc(var(--topbar-h) + var(--gap));
-	bottom: var(--gap);
+	top: calc(var(--topbar-h) + var(--strip-h) + var(--gap));
+	bottom: calc(var(--bar-h) + var(--gap));
 	left: calc(var(--rail-w) + var(--gap));
 	z-index: 1050;
 	display: flex;
@@ -1228,7 +1452,7 @@ body.drawer-open .leaflet-top.leaflet-left {
 
 .drone-card {
 	position: fixed;
-	bottom: 12px;
+	bottom: calc(var(--bar-h) + 12px);
 	left: calc(var(--rail-w) + (100vw - var(--rail-w)) / 2);
 	z-index: 1040;
 	width: min(var(--card-w), calc(100vw - var(--rail-w) - 32px));
@@ -1759,7 +1983,7 @@ body.drawer-open .leaflet-top.leaflet-left {
 
 .alarm-stack {
 	position: fixed;
-	top: calc(var(--topbar-h) + 12px);
+	top: calc(var(--topbar-h) + var(--strip-h) + 12px);
 	right: 12px;
 	z-index: 1040;
 	display: flex;
@@ -1861,6 +2085,11 @@ body.alarms-open .alarm-stack {
 	text-overflow: ellipsis;
 }
 
+/* "CANLI" on the live alarms while a replay is open. */
+.alarm-title .pill {
+	flex: none;
+}
+
 .alarm-title:hover .alarm-title-text {
 	color: var(--accent);
 }
@@ -1947,12 +2176,12 @@ body.alarms-open .alarm-stack {
 	--toasts-bottom: 32px;
 	position: fixed;
 	right: 12px;
-	bottom: var(--toasts-bottom);
+	bottom: calc(var(--bar-h) + var(--toasts-bottom));
 	z-index: 1060;
 	display: flex;
 	flex-direction: column;
 	justify-content: flex-end;
-	max-height: calc(100vh - var(--toasts-bottom) - var(--topbar-h) - 24px - var(--alarm-stack-h, 0px));
+	max-height: calc(100vh - var(--toasts-bottom) - var(--topbar-h) - var(--strip-h) - var(--bar-h) - 24px - var(--alarm-stack-h, 0px));
 	overflow: hidden;
 	gap: 6px;
 	width: 340px;

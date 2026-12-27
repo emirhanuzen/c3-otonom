@@ -49,6 +49,11 @@
  * fills the top bar's running time; this file forwards /topic/operations to it, shows what a change did
  * for each drone in a toast and names the drone's running operation on its card.
  *
+ * A recorded operation is replayed on the same map (replay.js, replay-logic.js; docs/design/3d-gorunum.md). There are two
+ * sources of drones, `live` and `replayed`, each with its own layers, list and alarms; the map, the card and the list
+ * show the one that is the `view`. The live one is updated all the time, also while it is hidden, so leaving the replay
+ * shows the live state at once. While a replay is open no command can be given, and the alarm stack and badge stay live.
+ *
  * The base map is OpenStreetMap under a CSS filter of the theme (--tile-filter): dim and low
  * contrast in the dark theme, so the tiles do not compete with the symbols (CARTO Dark Matter
  * needs an API key).
@@ -64,6 +69,7 @@
 	/** Texts and rules of the collision warning between two drones (conflict-logic.js). */
 	const Conflict = window.OtonomConflict;
 	/** The GPS spoofing badge of the card and the list row (gps-spoof-logic.js). */
+	const ReplayLogic = window.OtonomReplayLogic;
 	const GpsSpoof = window.OtonomGpsSpoof;
 	const MissionLogic = window.OtonomMissionLogic;
 	const CENTER = [38.6069, 39.2914]; // Elazığ Airport
@@ -123,6 +129,15 @@
 	};
 
 	/** STALE and LOST data is old: shown faded, with its age. */
+	/** The same three by the replay's own time (state.replay). */
+	const REPLAY_LINK_LABELS = {
+		ONLINE: 'Kayıt',
+		STALE: 'Gecikmeli',
+		LOST: 'Veri yok',
+	};
+	const linkLabel = (state) => (state.outside ? 'Operasyonda değil'
+		: (state.replay ? REPLAY_LINK_LABELS : LINK_LABELS)[state.linkStatus] ?? state.linkStatus);
+
 	const isStale = (state) => state.linkStatus !== 'ONLINE';
 	/** How much a stale drone's trail and vector fade; --stale-opacity of map.css does the rest. */
 	const STALE_OPACITY = 0.5;
@@ -180,48 +195,73 @@
 		renderFenceLayer();
 		geofences.restyle();
 		symbolCache.clear();
-		drones.forEach((entry) => {
-			if (entry.marker) {
-				entry.symbolKey = null;
-				updateMarker(entry);
-			}
-			updateImpact(entry);
-		});
+		redrawMarkers();
+		drones.forEach((entry) => updateImpact(entry));
 		renderConflicts();
 	});
 
 	/**
-	 * droneId -> { state, marker, vector, impact, symbolKey, segments, listItem }. segments are the trail's
-	 * pieces, oldest first: { line, points, startedAt }, points being { latLng, time }.
+	 * What the map, the list and the card show: the live state, or a replay. All of a source's layers are under its
+	 * root, which is on the map only while the source is the view; layers off the map can still be updated.
 	 */
-	const drones = new Map();
-	/** Speed vectors of the drones. */
-	const vectorLayer = L.layerGroup().addTo(map);
+	function createSource(replay, listEl) {
+		const root = L.layerGroup();
+		const layer = () => L.layerGroup().addTo(root);
+		return {
+			replay,
+			root,
+			listEl,
+			/**
+			 * droneId -> { source, state, marker, vector, impact, symbolKey, segments, listItem }. segments are the live
+			 * trail's pieces, oldest first: { line, points, startedAt }, points being { latLng, time }. A replayed drone
+			 * has path, trail, route and home instead (see enterReplay).
+			 */
+			drones: new Map(),
+			/** alarmId -> alarm (AlarmDto; in a replay those active at its playhead); active alarms only. */
+			alarms: new Map(),
+			/** alarmId -> { line, label, dash1, dash2, mark } on conflictLayer. */
+			conflictDrawings: new Map(),
+			/**
+			 * All trail pieces, so they can be shown or hidden together. They are in Leaflet's overlay pane, below the
+			 * marker pane, so plane icons and their labels always stay above the trails.
+			 */
+			trailLayer: layer(),
+			/** A replay's planned routes and homes. */
+			routeLayer: layer(),
+			/** Speed vectors of the drones. */
+			vectorLayer: layer(),
+			/**
+			 * Collision warnings between two drones, only of pairs with an active COLLISION_RISK alarm; nothing otherwise
+			 * (DESIGN.md 1.1). Per pair: a line between the drones, and (live only) before the closest approach dashed lines
+			 * to the predicted positions and a hollow diamond between them.
+			 */
+			conflictLayer: layer(),
+			markerLayer: layer(),
+		};
+	}
 
-	/**
-	 * All trail pieces, so they can be shown or hidden together. They are in
-	 * Leaflet's overlay pane, below the marker pane, so plane icons and their
-	 * labels always stay above the trails.
-	 */
-	const trailLayer = L.layerGroup().addTo(map);
+	const live = createSource(false, document.querySelector('.drone-list:not(.replay-list)'));
+	const replayed = createSource(true, document.querySelector('.replay-list'));
+	live.root.addTo(map);
+	/** The source on the screen. */
+	let view = live;
+	/** The live drones; commands, missions and operations always go by these. */
+	const { drones } = live;
 
 	/**
 	 * Estimated impact points (core: returnBattery.impactPoint), only of drones that cannot make it home; nothing
 	 * otherwise (DESIGN.md 1.1). Per drone: a --crit dashed line from the drone, the uncertainty circle and an X.
+	 * Not recorded, so a replay has none.
 	 */
-	const impactLayer = L.layerGroup().addTo(map);
+	const impactLayer = L.layerGroup().addTo(live.root);
+	/** GOTO targets, their routes and previews. */
+	const targetLayer = L.layerGroup().addTo(live.root);
 	const IMPACT_ICON = L.divIcon({
 		className: 'impact-mark',
 		html: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 3 L13 13 M13 3 L3 13"/></svg>',
 		iconSize: [16, 16],
 		iconAnchor: [8, 8],
 	});
-	/**
-	 * Collision warnings between two drones (core: /topic/conflicts), only of pairs with an active COLLISION_RISK
-	 * alarm; nothing otherwise (DESIGN.md 1.1). Per pair: a line between the drones, and before the closest approach
-	 * dashed lines to the predicted positions and a hollow diamond between them.
-	 */
-	const conflictLayer = L.layerGroup().addTo(map);
 	const conflictIcon = (severity) => L.divIcon({
 		className: `conflict-mark ${severity === 'CRITICAL' ? 'crit' : 'warn'}`,
 		html: '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 1.5 L14.5 8 L8 14.5 L1.5 8 Z"/></svg>',
@@ -231,8 +271,6 @@
 	const CONFLICT_ICONS = { CRITICAL: conflictIcon('CRITICAL'), WARNING: conflictIcon('WARNING') };
 	/** An invisible anchor for the label in the middle of a pair's line. */
 	const CONFLICT_ANCHOR_ICON = L.divIcon({ className: 'conflict-anchor', html: '', iconSize: [0, 0] });
-	/** alarmId -> { line, label, dash1, dash2, mark } on conflictLayer. */
-	const conflictDrawings = new Map();
 	/** The latest /topic/conflicts list, and when it came. */
 	let conflicts = [];
 	let conflictsById = new Map();
@@ -249,6 +287,8 @@
 	let missions = null;
 	/** Set right after missions (operations.js renders into the "Operasyonlar" drawer). */
 	let operations = null;
+	/** Set last (replay.js: the time bar and the replay's data). */
+	let replay = null;
 
 	const geofences = window.OtonomGeofences.attach(map, {
 		// A click on a zone picks the GOTO target, or adds a mission waypoint, instead of opening the zone's panel.
@@ -256,6 +296,8 @@
 		onDrawStart: () => cancelPendingCommand(),
 		controlEl: document.querySelector('.zone-body'),
 		obscuredLeftPx: () => window.OtonomLayout.coveredLeftPx(map.getContainer()),
+		// The zones go to the autopilots, whose live state is off the screen during a replay.
+		editBlock: () => (replay?.isOpen() ? 'Tekrar modunda bölge değiştirilemez — CANLIYA DÖN' : null),
 	});
 	let trailDurationMs = DEFAULT_TRAIL_DURATION_MS;
 
@@ -274,7 +316,7 @@
 	let fenceVisible = false;
 
 	/** alarmId -> alarm (AlarmDto); active alarms only. */
-	const alarms = new Map();
+	const { alarms } = live;
 	/**
 	 * Ids of alarms known to be cleared. An event sent concurrently with the
 	 * clearing (for example an acknowledgement) may arrive after it and must not
@@ -342,7 +384,6 @@
 
 	const Layout = window.OtonomLayout;
 	const connectionEl = document.querySelector('.topbar .connection');
-	const listEl = document.querySelector('.drone-list');
 	const fleetSummaryEl = document.querySelector('.fleet-summary');
 	const cardEl = document.querySelector('.drone-card');
 	/** Elements of the selected drone's card, set by setupDroneCard(). */
@@ -356,6 +397,9 @@
 	/** Attitude indicator: px per degree of pitch; the horizon stays inside the instrument within ±PITCH_LIMIT. */
 	const ADI_PX_PER_DEG = 1.6;
 	const ADI_PITCH_LIMIT_DEG = 40;
+	/** A replayed drone's values that telemetry storage does not have. */
+	const NOT_RECORDED = 'Tekrarda yok: bu değer kaydedilmiyor';
+	const REPLAY_ROUTE_LABELS = { MISSION_UPLOAD: 'Görev', ROUTE: 'Rota', GOTO: 'Noktaya git' };
 	/** Climb rates smaller than this (m/s) count as level. */
 	const LEVEL_CLIMB_MS = 0.2;
 
@@ -389,7 +433,12 @@
 			// See readSymbology().
 		}
 		renderSymbologyChoice();
-		drones.forEach((entry) => {
+		redrawMarkers();
+	}
+
+	/** Every symbol anew: the theme or the symbology changed, or a source came back on the map (new elements). */
+	function redrawMarkers() {
+		view.drones.forEach((entry) => {
 			if (entry.marker) {
 				entry.symbolKey = null;
 				updateMarker(entry);
@@ -420,13 +469,18 @@
 		durationEl.addEventListener('change', (event) => {
 			trailDurationMs = Number(event.target.value);
 			pruneAllTrails();
+			if (view.replay) {
+				showReplayFrame(replay.session(), true);
+			}
 		});
 		document.querySelector('.trail-visible').addEventListener('change', (event) => {
-			if (event.target.checked) {
-				map.addLayer(trailLayer);
-			} else {
-				map.removeLayer(trailLayer);
-			}
+			[live, replayed].forEach((source) => {
+				if (event.target.checked) {
+					source.root.addLayer(source.trailLayer);
+				} else {
+					source.root.removeLayer(source.trailLayer);
+				}
+			});
 		});
 		document.querySelector('.trail-clear').addEventListener('click', clearAllTrails);
 		document.querySelector('.fence-visible').addEventListener('change', (event) => {
@@ -602,7 +656,7 @@
 
 	/** The selected drone's card; hidden while no drone is selected. */
 	function renderDroneCard() {
-		const entry = drones.get(selectedDroneId);
+		const entry = view.drones.get(selectedDroneId);
 		cardEl.hidden = !entry;
 		document.body.classList.toggle('has-card', Boolean(entry));
 		if (!entry) {
@@ -623,20 +677,19 @@
 		renderSimFaultBadge(card.simFault, state.simFaults);
 
 		const ageS = state.ageMs / 1000;
-		Ui.setStatusIcon(card.linkIcon, Ui.LINK_KINDS[state.linkStatus], LINK_LABELS[state.linkStatus] ?? '');
-		card.linkText.textContent = stale
-			? `${LINK_LABELS[state.linkStatus] ?? state.linkStatus} · son veri ${formatAge(state.ageMs)} önce`
-			: (LINK_LABELS[state.linkStatus] ?? state.linkStatus);
+		Ui.setStatusIcon(card.linkIcon, linkKind(state), linkLabel(state));
+		card.linkText.textContent = staleText(state);
 
 		renderInstruments(state);
 
 		const percent = state.battery?.percent;
-		const fence = fenceStatuses.get(state.droneId);
+		// The fence state is the live one, and not recorded.
+		const fence = state.replay ? null : fenceStatuses.get(state.droneId);
 		setFieldHtml('alt', Ui.numHtml(state.position?.altRel, 0, 'm'));
 		const terrain = state.terrain;
 		const agl = terrain?.terrainStatus === 'OK' ? terrain.agl : null;
 		setFieldHtml('agl', Ui.numHtml(agl, 0, 'm'));
-		card.aglRow.title = terrainReason(terrain);
+		card.aglRow.title = state.replay ? NOT_RECORDED : terrainReason(terrain);
 		setFieldHtml('speed', Ui.numHtml(state.velocity?.groundSpeed, 1, 'm/s'));
 		setFieldHtml('airspeed', Ui.numHtml(state.velocity?.airSpeed, 1, 'm/s'));
 		setFieldHtml('climb', Ui.numHtml(state.velocity?.climbRate, 1, 'm/s'));
@@ -645,10 +698,15 @@
 			: `<span class="num">${String(Math.round(heading) % 360).padStart(3, '0')}°</span>`);
 		setFieldHtml('battery', percent == null ? Ui.numHtml(null) : `<span class="num">%${percent}</span>`);
 		setFieldHtml('gps', gpsHtml(state.gps));
-		setFieldHtml('link', stale
+		setFieldHtml('link', state.ageMs == null ? Ui.numHtml(null) : stale
 			? `<span class="num">${formatAge(state.ageMs)}</span> önce`
 			: `<span class="num">${Ui.formatNumber(ageS, 1)}</span><span class="unit">sn</span>`);
 		setField('fence', fenceText(fence));
+		if (state.replay) {
+			card.fields.fence.title = NOT_RECORDED;
+		}
+		card.fields.gps.title = state.replay ? NOT_RECORDED : '';
+		card.fields.airspeed.title = state.replay ? NOT_RECORDED : '';
 		card.fields.fence.classList.toggle('crit-text', fence?.status === 'FAILED');
 
 		renderConflictLine();
@@ -657,6 +715,12 @@
 		card.batteryMeter.className = `meter battery-meter ${batteryLevel(percent)}`;
 		card.batteryMeter.firstElementChild.style.width = `${Math.max(0, Math.min(100, percent ?? 0))}%`;
 
+		if (state.replay) {
+			// The strip above the map names the operation; its progress is not recorded, only the item flown to.
+			card.operation.hidden = true;
+			renderReplayRouteLine(state);
+			return;
+		}
 		const mission = missions.progress(state);
 		const operation = operations?.operationOf(state.droneId) ?? null;
 		card.mission.hidden = !mission;
@@ -683,6 +747,21 @@
 			}
 			card.missionMeter.firstElementChild.style.width = `${Math.round((mission.fraction ?? 0) * 100)}%`;
 		}
+	}
+
+	/** "Görev · 4/12 nokta": the planned route the replayed drone flies, from the command that gave it. */
+	function renderReplayRouteLine(state) {
+		const route = replay.session()?.routeAt(state.droneId) ?? null;
+		card.mission.hidden = route === null;
+		if (route === null) {
+			return;
+		}
+		card.missionMeter.hidden = true;
+		const count = route.waypoints.length;
+		const seq = state.status?.missionSeq;
+		const point = route.type !== 'GOTO' && seq >= 1 && seq <= count ? `${seq}/${count}` : String(count);
+		setHtml(card.missionLine, `<span class="mission-title">${Ui.escapeHtml(REPLAY_ROUTE_LABELS[route.type] ?? 'Rota')}</span>`
+			+ `<span class="sep">·</span><span><span class="num">${point}</span><span class="unit">nokta</span></span>`);
 	}
 
 	/** Why the height above the ground is shown or missing (the tooltip of "YER"). */
@@ -823,15 +902,26 @@
 		return formatDuration(Math.max(0, ms));
 	}
 
+	/** "Gecikmeli · son veri 6 sn önce"; the status alone while the data is fresh, or there never was any. */
+	function staleText(state) {
+		return isStale(state) && state.ageMs != null
+			? `${linkLabel(state)} · son veri ${formatAge(state.ageMs)} önce` : linkLabel(state);
+	}
+
+	/** The status icon; a drone that is not in the replayed operation at the moment has no status. */
+	function linkKind(state) {
+		return state.outside ? 'off' : Ui.LINK_KINDS[state.linkStatus];
+	}
+
 	function updateFleetSummary() {
 		const counts = { ONLINE: 0, STALE: 0, LOST: 0 };
-		drones.forEach((entry) => {
+		[...view.drones.values()].filter((entry) => !entry.state.outside).forEach((entry) => {
 			counts[entry.state.linkStatus] = (counts[entry.state.linkStatus] ?? 0) + 1;
 		});
-		const html = drones.size === 0 ? '' : [
-			['ONLINE', 'çevrimiçi'],
+		const html = view.drones.size === 0 ? '' : [
+			['ONLINE', view.replay ? 'kayıt' : 'çevrimiçi'],
 			['STALE', 'gecikmeli'],
-			['LOST', 'kayıp'],
+			['LOST', view.replay ? 'veri yok' : 'kayıp'],
 		].map(([status, text]) => `<span class="summary-item">${Ui.statusIcon(Ui.LINK_KINDS[status])}`
 			+ `<span class="num">${counts[status]}</span> ${text}</span>`).join('');
 		if (fleetSummaryEl.innerHTML !== html) {
@@ -846,7 +936,7 @@
 		if (Layout.isTyping(event) || event.ctrlKey || event.metaKey || event.altKey || !/^[1-9]$/.test(event.key)) {
 			return;
 		}
-		const droneId = [...drones.keys()].sort((a, b) => a - b)[Number(event.key) - 1];
+		const droneId = [...view.drones.keys()].sort((a, b) => a - b)[Number(event.key) - 1];
 		if (droneId != null) {
 			selectDrone(droneId);
 			focusDrone(droneId);
@@ -901,6 +991,7 @@
 			}
 		},
 		onMissions: () => operations?.missionsChanged(),
+		commandBlock: () => replay?.commandBlock() ?? null,
 		obscuredRightPx: () => 0,
 		obscuredLeftPx: () => Layout.coveredLeftPx(map.getContainer()),
 	});
@@ -917,12 +1008,25 @@
 		droneLabel: (droneId) => label(droneId),
 		missions: () => missions.list(),
 		onChanged: () => renderDroneCard(),
+		commandBlock: () => replay?.commandBlock() ?? null,
+		replayedId: () => replay?.operationId() ?? null,
+		startReplay: (operationId) => replay.start(operationId),
 		onResult: ({ operationId, title, status, lines, rejected }) => {
 			// The operation's earlier result is outdated, and still in its log.
 			operationToasts.get(operationId)?.remove();
 			operationToasts.set(operationId, showToast(rejected ? 'failed' : 'accepted', title, status,
 				lines.join('\n'), rejected ? TOAST_REJECTED_MS : TOAST_OPERATION_MS));
 		},
+	});
+
+	replay = window.OtonomReplay.attach({
+		onEnter: enterReplay,
+		onExit: leaveReplay,
+		onFrame: showReplayFrame,
+		onData: showReplayData,
+		onMarker: focusReplayMarker,
+		droneLabel: (droneId) => label(droneId),
+		alarmTypeLabel: (type) => ALARM_TYPE_LABELS[type] ?? type,
 	});
 
 	// Esc ends a map mode first (its own handler does that); only then does it close the drawer.
@@ -943,7 +1047,8 @@
 	}
 
 	/** One line: status · name · color · mode · altitude · speed · battery · highest alarm; the age below when stale. */
-	function createListItem(droneId) {
+	function createListItem(source, droneId) {
+		const { listEl } = source;
 		const item = document.createElement('li');
 		item.dataset.droneId = droneId;
 		item.tabIndex = 0;
@@ -987,8 +1092,7 @@
 		listItem.classList.toggle('no-position', !entry.marker);
 		listItem.classList.toggle('selected', state.droneId === selectedDroneId);
 		listItem.classList.toggle('is-stale', stale);
-		const linkText = LINK_LABELS[state.linkStatus] ?? state.linkStatus;
-		Ui.setStatusIcon(listItem.querySelector('.link-icon'), Ui.LINK_KINDS[state.linkStatus], linkText);
+		Ui.setStatusIcon(listItem.querySelector('.link-icon'), linkKind(state), linkLabel(state));
 		const mode = listItem.querySelector('.mode');
 		mode.textContent = state.status?.mode ?? '—';
 		mode.title = `Uçuş modu: ${state.status?.mode ?? 'bilinmiyor'}`;
@@ -998,7 +1102,7 @@
 		const battery = listItem.querySelector('.battery');
 		setHtml(battery, percent == null ? Ui.numHtml(null) : `<span class="num">%${percent}</span>`);
 		battery.className = `battery${percent != null && percent <= BATTERY_CRITICAL_PERCENT ? ' crit-text' : ''}`;
-		const severity = highestAlarm(state.droneId);
+		const severity = highestAlarm(entry.source.alarms, state.droneId);
 		const alarmEl = listItem.querySelector('.alarm-level');
 		if (severity) {
 			Ui.setStatusIcon(alarmEl, Ui.SEVERITY_KINDS[severity], `${ALARM_SEVERITY_LABELS[severity]} alarm`);
@@ -1011,12 +1115,12 @@
 		const age = listItem.querySelector('.age');
 		age.hidden = !stale;
 		if (stale) {
-			age.textContent = `${linkText} · son veri ${formatAge(state.ageMs)} önce`;
+			age.textContent = staleText(state);
 		}
 	}
 
 	function focusDrone(droneId) {
-		const entry = drones.get(droneId);
+		const entry = view.drones.get(droneId);
 		if (!entry?.marker) {
 			return;
 		}
@@ -1025,15 +1129,21 @@
 
 	// --- Drones ------------------------------------------------------------------
 
+	function createEntry(source, droneId) {
+		const entry = { source, segments: [], marker: null, vector: null, impact: null, symbolKey: null };
+		entry.listItem = createListItem(source, droneId);
+		source.drones.set(droneId, entry);
+		return entry;
+	}
+
+	/** A live state of GET /api/drones or /topic/drones; during a replay it only goes into the hidden live layers. */
 	function update(state) {
 		let entry = drones.get(state.droneId);
 		const linkChanged = entry?.state.linkStatus !== state.linkStatus;
 		// The mission editor's altitude label follows the drone's terrain data.
 		const terrainChanged = entry?.state.terrain?.terrainStatus !== state.terrain?.terrainStatus;
 		if (!entry) {
-			entry = { segments: [], marker: null, vector: null, impact: null, symbolKey: null };
-			entry.listItem = createListItem(state.droneId);
-			drones.set(state.droneId, entry);
+			entry = createEntry(live, state.droneId);
 			loadFenceStatus(state.droneId);
 		}
 		entry.state = state;
@@ -1061,12 +1171,12 @@
 		updateVector(entry);
 		updateImpact(entry);
 		updateListItem(entry);
-		if (conflictDrawings.size > 0 || conflicts.length > 0) {
+		if (live.conflictDrawings.size > 0 || conflicts.length > 0) {
 			renderConflicts();
 		}
 		updateFleetSummary();
 		missions.updateProgress();
-		if (state.droneId === selectedDroneId) {
+		if (state.droneId === selectedDroneId && view === live) {
 			updateCommandControls();
 			renderDroneCard();
 		}
@@ -1098,7 +1208,7 @@
 		});
 		// The marker's DOM is updated in place (see updateMarker) instead of calling
 		// setIcon, which would rebuild it several times a second and swallow clicks.
-		entry.marker = L.marker(latLng, { icon, title: label(droneId) }).addTo(map);
+		entry.marker = L.marker(latLng, { icon, title: label(droneId) }).addTo(entry.source.markerLayer);
 		// Its values are on the card of the selected drone.
 		entry.marker.on('click', () => selectDrone(droneId));
 	}
@@ -1148,7 +1258,7 @@
 		}
 		const mark = element.querySelector('.drone-mark');
 		const status = state.linkStatus.toLowerCase();
-		const ring = hasCriticalAlarm(state.droneId) ? ' has-critical' : '';
+		const ring = highestAlarm(entry.source.alarms, state.droneId) === 'CRITICAL' ? ' has-critical' : '';
 		const selected = state.droneId === selectedDroneId ? ' selected' : '';
 		mark.className = `drone-mark status-${status}${ring}${selected}`;
 
@@ -1177,7 +1287,8 @@
 		}
 		entry.labelLeft = labelLeft;
 		labelEl.textContent = markerLabel(state);
-		ageEl.textContent = isStale(state) ? formatAge(state.ageMs) : '';
+		ageEl.textContent = !isStale(state) ? ''
+			: `${state.replay && state.linkStatus === 'LOST' ? 'veri yok: ' : ''}${formatAge(state.ageMs)}`;
 		placeLabel(entry);
 		scheduleLabelLayout();
 	}
@@ -1206,7 +1317,7 @@
 	 */
 	function layoutLabels() {
 		const markers = [];
-		drones.forEach((entry) => {
+		view.drones.forEach((entry) => {
 			if (entry.marker && entry.marker.getElement() && map.hasLayer(entry.marker)) {
 				const point = map.latLngToLayerPoint(entry.marker.getLatLng());
 				markers.push({ id: entry.state.droneId, x: point.x, y: point.y, labelLeft: entry.labelLeft ?? 18,
@@ -1214,7 +1325,7 @@
 			}
 		});
 		labelOffsets = MissionLogic.labelOffsets(markers);
-		drones.forEach((entry) => placeLabel(entry));
+		view.drones.forEach((entry) => placeLabel(entry));
 	}
 
 	/** Puts the drone's label (and age) where the last layout said, with its leader line when moved. */
@@ -1264,7 +1375,9 @@
 		const heading = state.position?.heading;
 		const speed = state.velocity?.groundSpeed;
 		if (!start || state.linkStatus === 'LOST' || heading == null || speed == null || speed < VECTOR_MIN_SPEED_MS) {
-			entry.vector?.remove();
+			if (entry.vector) {
+				entry.source.vectorLayer.removeLayer(entry.vector);
+			}
 			entry.vector = null;
 			return;
 		}
@@ -1281,7 +1394,7 @@
 			pane: 'vectors',
 		};
 		if (!entry.vector) {
-			entry.vector = L.polyline([start, end], style).addTo(vectorLayer);
+			entry.vector = L.polyline([start, end], style).addTo(entry.source.vectorLayer);
 		} else {
 			entry.vector.setLatLngs([start, end]);
 			entry.vector.setStyle(style);
@@ -1407,7 +1520,7 @@
 	function renderFenceLayer() {
 		fenceLayer.clearLayers();
 		const polygons = fenceStatuses.get(selectedDroneId)?.polygons;
-		if (!fenceVisible || !polygons?.features?.length) {
+		if (!fenceVisible || view.replay || !polygons?.features?.length) {
 			map.removeLayer(fenceLayer);
 			return;
 		}
@@ -1449,11 +1562,11 @@
 			return;
 		}
 		cancelPendingCommand();
-		const previous = drones.get(selectedDroneId);
+		const previous = view.drones.get(selectedDroneId);
 		selectedDroneId = droneId;
 		// "Seçili İHA'nın yanına taşı" of the mission editor depends on the selection.
 		missions.refreshDrones();
-		[previous, drones.get(droneId)].forEach((entry) => {
+		[previous, view.drones.get(droneId)].forEach((entry) => {
 			if (entry) {
 				updateListItem(entry);
 				if (entry.marker) {
@@ -1477,12 +1590,16 @@
 
 	/** Buttons work only for a selected, ONLINE drone and while no confirm box or point pick is open. */
 	function updateCommandControls() {
-		const entry = drones.get(selectedDroneId);
+		const entry = view.drones.get(selectedDroneId);
+		const replayBlock = replay?.commandBlock() ?? null;
 		// Why the card's buttons are off as a whole, next to the drone's name; empty when they work.
 		let offlineReason = null;
 		let targetText = '';
 		if (!entry) {
 			offlineReason = 'İHA seçilmedi';
+		} else if (replayBlock !== null) {
+			offlineReason = replayBlock;
+			targetText = replayBlock;
 		} else if (entry.state.linkStatus !== 'ONLINE') {
 			const link = LINK_LABELS[entry.state.linkStatus] ?? entry.state.linkStatus;
 			offlineReason = `${link}, komut gönderilemez`;
@@ -1497,7 +1614,8 @@
 		}
 		commandTargetEl.textContent = targetText;
 		commandTargetEl.hidden = targetText === '';
-		const online = isOnline(selectedDroneId);
+		commandTargetEl.title = targetText;
+		const online = replayBlock === null && isOnline(selectedDroneId);
 		commandButtons.forEach((button) => {
 			const reason = online ? blockReason(selectedDroneId, button.dataset.command) : null;
 			button.disabled = !online || pendingCommand !== null || reason !== null;
@@ -1564,7 +1682,7 @@
 
 	function onCommandButton(type) {
 		const droneId = selectedDroneId;
-		if (!isOnline(droneId) || pendingCommand || blockReason(droneId, type) !== null) {
+		if (replay.isOpen() || !isOnline(droneId) || pendingCommand || blockReason(droneId, type) !== null) {
 			return;
 		}
 		if (type === 'GOTO') {
@@ -1675,7 +1793,7 @@
 				radius: 4, color, weight: 2, fillColor: Ui.color('--bg-1'), fillOpacity: 1, interactive: false,
 			}).addTo(layer));
 		}
-		return layer.addTo(map);
+		return layer.addTo(targetLayer);
 	}
 
 	document.addEventListener('keydown', (event) => {
@@ -1716,12 +1834,12 @@
 	/** @param raised true: the "+30 m irtifayla gönder" of the check before a command (a GOTO only) */
 	function confirmPendingCommand(raised = false) {
 		const command = pendingCommand;
-		if (!command || !isOnline(command.droneId) || blockReason(command.droneId, command.type) !== null) {
+		if (!command || replay.isOpen() || !isOnline(command.droneId) || blockReason(command.droneId, command.type) !== null) {
 			return;
 		}
 		pendingCommand = null;
 		confirmEl.hidden = true;
-		command.previewLayer?.remove();
+		dropTarget(command.previewLayer);
 		updateCommandControls();
 		const params = raised && command.conflicts?.length
 			? window.OtonomConflict.raisedGoto(command.params, command.conflicts, GOTO_MAX_ALT_M) : command.params;
@@ -1732,8 +1850,8 @@
 		if (!pendingCommand && !pickingTarget) {
 			return;
 		}
-		pendingCommand?.marker?.remove();
-		pendingCommand?.previewLayer?.remove();
+		dropTarget(pendingCommand?.marker);
+		dropTarget(pendingCommand?.previewLayer);
 		pendingCommand = null;
 		pickingTarget = false;
 		commandHintEl.hidden = true;
@@ -1752,7 +1870,7 @@
 			}
 			handleCommandEvent(command);
 		} catch (error) {
-			targetMarker?.remove();
+			dropTarget(targetMarker);
 			showToast('failed', `${label(droneId)} · ${Commands.TYPE_LABELS[type] ?? type}`,
 				'Gönderilemedi', error.message, TOAST_FAILED_MS);
 		}
@@ -1760,14 +1878,21 @@
 
 	// --- GOTO target markers -----------------------------------------------------------
 
-	function createTargetMarker(droneId, latLng) {
+	function createTargetMarker(droneId, latLng, layer = targetLayer) {
 		const icon = L.divIcon({
 			className: 'goto-target',
 			iconSize: [18, 18],
 			iconAnchor: [9, 9],
 			html: `<span style="--drone-color: ${droneColor(droneId)}"></span>`,
 		});
-		return L.marker(latLng, { icon, interactive: false, keyboard: false }).addTo(map);
+		return L.marker(latLng, { icon, interactive: false, keyboard: false }).addTo(layer);
+	}
+
+	/** Takes a target, route or preview off the map for good (nothing when there is none). */
+	function dropTarget(layer) {
+		if (layer) {
+			targetLayer.removeLayer(layer);
+		}
 	}
 
 	/** One target per drone: a new GOTO replaces the previous one. */
@@ -1796,8 +1921,8 @@
 	function removeGotoTarget(droneId) {
 		const target = gotoTargets.get(droneId);
 		if (target) {
-			target.marker.remove();
-			target.line?.remove();
+			dropTarget(target.marker);
+			dropTarget(target.line);
 			gotoTargets.delete(droneId);
 		}
 	}
@@ -2075,10 +2200,10 @@
 		renderDroneCard();
 	}
 
-	/** CRITICAL, WARNING or null: the drone's highest active alarm, those about a pair it is in included. */
-	function highestAlarm(droneId) {
+	/** CRITICAL, WARNING or null: the drone's highest of the active alarms, those about a pair it is in included. */
+	function highestAlarm(active, droneId) {
 		let highest = null;
-		for (const alarm of alarms.values()) {
+		for (const alarm of active.values()) {
 			if (Conflict.involves(alarm, droneId)) {
 				if (alarm.severity === 'CRITICAL') {
 					return 'CRITICAL';
@@ -2095,15 +2220,6 @@
 			.filter((alarm) => alarm.severity === 'CRITICAL' && !alarm.acknowledged)
 			.sort(compareAlarms);
 		return open.find((alarm) => Conflict.involves(alarm, selectedDroneId)) ?? open[0] ?? null;
-	}
-
-	function hasCriticalAlarm(droneId) {
-		for (const alarm of alarms.values()) {
-			if (Conflict.involves(alarm, droneId) && alarm.severity === 'CRITICAL') {
-				return true;
-			}
-		}
-		return false;
 	}
 
 	/** CRITICAL first, then newest first. */
@@ -2166,13 +2282,16 @@
 			item.dataset.pair = '';
 		}
 		const severityLabel = ALARM_SEVERITY_LABELS[alarm.severity] ?? alarm.severity;
-		item.innerHTML = `<span class="alarm-title" title="${pair ? 'İki İHA\'yı kadraja al' : 'İHA\'yı seç ve git'}">${
-			Ui.statusIcon(Ui.SEVERITY_KINDS[alarm.severity], severityLabel)}<span class="alarm-title-text"></span></span>`
+		const goTo = pair ? 'İki İHA\'yı kadraja al' : 'İHA\'yı seç ve git';
+		item.innerHTML = `<span class="alarm-title" title="${view.replay ? `Canlı alarm. Canlıya dön: ${goTo}` : goTo}">${
+			view.replay ? '<span class="pill">CANLI</span>' : ''}${Ui.statusIcon(Ui.SEVERITY_KINDS[alarm.severity], severityLabel)}<span class="alarm-title-text"></span></span>`
 			+ '<span class="alarm-severity"></span>'
 			+ '<span class="alarm-message"></span><span class="alarm-duration"></span><span class="alarm-action"></span>';
 
 		const title = item.querySelector('.alarm-title');
 		title.addEventListener('click', () => {
+			// The alarm is about now: its drone is not where the replay shows it.
+			replay.exit();
 			selectDrone(alarm.droneId);
 			if (pair) {
 				focusPair(alarm.droneId, alarm.peerDroneId);
@@ -2344,26 +2463,30 @@
 	 * Faded with stale data. No blinking, no fill.
 	 */
 	function renderConflicts() {
-		const now = Date.now();
+		drawConflicts(live, conflictFeedLive() ? conflicts : [], Date.now());
+	}
+
+	/** @param nowMs the source's own time, for the age of stale data */
+	function drawConflicts(source, list, nowMs) {
 		const shown = new Set();
-		for (const conflict of conflictFeedLive() ? Conflict.drawable(conflicts, alarms) : []) {
-			const from = positionOf(drones.get(conflict.droneId)?.state ?? {});
-			const to = positionOf(drones.get(conflict.peerDroneId)?.state ?? {});
+		for (const conflict of Conflict.drawable(list, source.alarms)) {
+			const from = positionOf(source.drones.get(conflict.droneId)?.state ?? {});
+			const to = positionOf(source.drones.get(conflict.peerDroneId)?.state ?? {});
 			if (from && to) {
-				drawConflict(conflict, from, to, now);
+				drawConflict(source, conflict, from, to, nowMs);
 				shown.add(conflict.alarmId);
 			}
 		}
-		for (const [alarmId, drawing] of conflictDrawings) {
+		for (const [alarmId, drawing] of source.conflictDrawings) {
 			if (!shown.has(alarmId)) {
-				Object.values(drawing).forEach((layer) => layer && conflictLayer.removeLayer(layer));
-				conflictDrawings.delete(alarmId);
+				Object.values(drawing).forEach((layer) => layer && source.conflictLayer.removeLayer(layer));
+				source.conflictDrawings.delete(alarmId);
 			}
 		}
 	}
 
-	function drawConflict(conflict, from, to, nowMs) {
-		const severity = alarms.get(conflict.alarmId)?.severity ?? conflict.severity;
+	function drawConflict({ alarms: active, conflictLayer, conflictDrawings }, conflict, from, to, nowMs) {
+		const severity = active.get(conflict.alarmId)?.severity ?? conflict.severity;
 		const color = Ui.color(severity === 'CRITICAL' ? '--crit' : '--warn');
 		const fade = conflict.stale ? STALE_OPACITY : 1;
 		const common = { interactive: false, pane: 'vectors' };
@@ -2436,8 +2559,8 @@
 
 	/** Both drones of a pair in view; the one alone when the other has no position. */
 	function focusPair(droneId, peerDroneId) {
-		const a = drones.get(droneId)?.marker;
-		const b = drones.get(peerDroneId)?.marker;
+		const a = view.drones.get(droneId)?.marker;
+		const b = view.drones.get(peerDroneId)?.marker;
 		if (!a || !b) {
 			focusDrone(a ? droneId : peerDroneId);
 			return;
@@ -2455,7 +2578,7 @@
 			return;
 		}
 		const droneId = selectedDroneId;
-		const pairAlarms = droneId == null ? [] : [...alarms.values()]
+		const pairAlarms = droneId == null ? [] : [...view.alarms.values()]
 			.filter((alarm) => alarm.type === Conflict.TYPE && Conflict.isPair(alarm) && Conflict.involves(alarm, droneId))
 			.sort((a, b) => ((b.severity === 'CRITICAL') - (a.severity === 'CRITICAL'))
 				|| (liveConflict(a.id)?.tCpaS ?? Infinity) - (liveConflict(b.id)?.tCpaS ?? Infinity));
@@ -2464,13 +2587,225 @@
 		if (!alarm) {
 			return;
 		}
-		const text = Conflict.cardLine(alarm, liveConflict(alarm.id), droneId, label)
+		// No prediction is recorded, so a replay gives no seconds (3d-gorunum.md 2.6).
+		const line = (a) => Conflict.cardLine(a, view.replay ? undefined : liveConflict(a.id), droneId, label);
+		const text = line(alarm) + (view.replay ? ' · tekrarda tahmin yok' : '')
 			+ (pairAlarms.length > 1 ? ` (+${pairAlarms.length - 1})` : '');
 		if (element.textContent !== text) {
 			element.textContent = text;
 		}
 		element.className = `card-conflict ${alarm.severity === 'CRITICAL' ? 'crit-text' : 'warn-text'}`;
-		element.title = pairAlarms.map((a) => Conflict.cardLine(a, liveConflict(a.id), droneId, label)).join('\n');
+		element.title = pairAlarms.map(line).join('\n');
+	}
+
+	// --- Replay (replay.js) ----------------------------------------------------------
+	//
+	// Drawn from the session of replay-logic.js into the `replayed` source, which takes the live one's place on the map.
+
+	/** The live view to come back to: { center, zoom, droneId }. */
+	let savedView = null;
+	/** The map is moved to the recorded tracks once, unless the operator already went to a drone or a mark. */
+	let replayFitted = false;
+	const trailClearEl = document.querySelector('.trail-clear');
+
+	function enterReplay(session) {
+		if (view === live) {
+			savedView = { center: map.getCenter(), zoom: map.getZoom(), droneId: selectedDroneId };
+			cancelPendingCommand();
+			geofences.cancelDrawing();
+		}
+		selectDrone(null);
+		clearReplay();
+		showSource(replayed);
+		replayFitted = false;
+		session.summary().drones.forEach(({ droneId }) => {
+			const entry = createEntry(replayed, droneId);
+			entry.state = { droneId, replay: true, linkStatus: 'LOST', ageMs: null, position: null };
+			const line = { color: droneColor(droneId), interactive: false, lineCap: 'round', lineJoin: 'round' };
+			// The whole recorded way, faint, under the trail flown so far.
+			entry.path = L.polyline([], { ...line, weight: 1.5, opacity: 0.3 }).addTo(replayed.trailLayer);
+			entry.trail = L.polyline([], { ...line, weight: 3, opacity: TRAIL_OPACITY }).addTo(replayed.trailLayer);
+		});
+		updateFleetSummary();
+	}
+
+	function leaveReplay() {
+		selectDrone(null);
+		showSource(live);
+		clearReplay();
+		map.setView(savedView.center, savedView.zoom, { animate: false });
+		if (drones.has(savedView.droneId)) {
+			selectDrone(savedView.droneId);
+		}
+		savedView = null;
+	}
+
+	function clearReplay() {
+		['trailLayer', 'routeLayer', 'vectorLayer', 'conflictLayer', 'markerLayer']
+			.forEach((name) => replayed[name].clearLayers());
+		replayed.drones.clear();
+		replayed.alarms.clear();
+		replayed.conflictDrawings.clear();
+		replayed.listEl.replaceChildren();
+	}
+
+	/** Puts the source on the map and into the list, and tells everything that says or blocks something by it. */
+	function showSource(source) {
+		view.root.remove();
+		view = source;
+		view.root.addTo(map);
+		// The strip and the time bar take their room from the map (map.css, body.replay).
+		map.invalidateSize({ animate: false });
+		[live, replayed].forEach(({ listEl }) => {
+			listEl.hidden = listEl !== view.listEl;
+		});
+		missions.setMapVisible(!view.replay);
+		trailClearEl.disabled = view.replay;
+		trailClearEl.title = view.replay ? 'Tekrarda izler kayıttan çizilir, temizlenmez' : '';
+		redrawMarkers();
+		renderFenceLayer();
+		updateFleetSummary();
+		updateCommandControls();
+		renderAlarms();
+		missions.refreshBlock();
+		operations.refreshBlock();
+		geofences.refreshBlock();
+	}
+
+	/** The playhead moved. full: also what need not follow every frame (symbols, list, trails, routes, card). */
+	function showReplayFrame(session, full) {
+		const { t, states, alarms: active, conflicts: pairs } = session.snapshot();
+		if (full) {
+			replayed.alarms.clear();
+			active.forEach((alarm, id) => replayed.alarms.set(id, alarm));
+		}
+		states.forEach((state, droneId) => {
+			const entry = replayed.drones.get(droneId) ?? createEntry(replayed, droneId);
+			// null: not in the operation at this moment.
+			entry.state = state ?? { droneId, replay: true, outside: true, linkStatus: 'LOST', ageMs: null, position: null };
+			const latLng = positionOf(entry.state);
+			if (!latLng && entry.marker) {
+				replayed.markerLayer.removeLayer(entry.marker);
+				entry.marker = null;
+				entry.symbolKey = null;
+			} else if (latLng && !entry.marker) {
+				createMarker(entry, latLng);
+				updateMarker(entry);
+			} else if (latLng) {
+				entry.marker.setLatLng(latLng);
+			}
+			updateVector(entry);
+			if (!full) {
+				return;
+			}
+			if (entry.marker) {
+				updateMarker(entry);
+			}
+			updateListItem(entry);
+			entry.trail?.setLatLngs(session.trail(droneId, trailDurationMs))
+				.setStyle({ opacity: isStale(entry.state) ? TRAIL_OPACITY * STALE_OPACITY : TRAIL_OPACITY });
+			drawReplayRoute(entry, session);
+			drawReplayHome(entry, session);
+		});
+		drawConflicts(replayed, pairs, t);
+		if (full) {
+			updateFleetSummary();
+			updateCommandControls();
+			renderDroneCard();
+		}
+	}
+
+	/** More of the tracks arrived. */
+	function showReplayData(session) {
+		const { from, to } = session.summary();
+		const all = L.latLngBounds([]);
+		replayed.drones.forEach((entry, droneId) => {
+			const pieces = session.path(droneId, from, to);
+			entry.path?.setLatLngs(pieces);
+			pieces.forEach((piece) => piece.forEach((point) => all.extend(point)));
+		});
+		if (!replayFitted && session.isOverviewLoaded() && all.isValid()) {
+			replayFitted = true;
+			map.fitBounds(all, { paddingTopLeft: [Layout.coveredLeftPx(map.getContainer()) + 40, 40],
+				paddingBottomRight: [40, 40], maxZoom: 16, animate: false });
+		}
+	}
+
+	/** A mark of the timeline: its drones in view, the lower number selected (as a click on a live alarm does). */
+	function focusReplayMarker(session, droneIds) {
+		if (droneIds.length === 0) {
+			return;
+		}
+		replayFitted = true;
+		selectDrone(droneIds[0]);
+		if (droneIds.length > 1) {
+			focusPair(droneIds[0], droneIds[1]);
+		} else {
+			focusDrone(droneIds[0]);
+		}
+	}
+
+	/**
+	 * The planned route the drone was flying (DESIGN.md 6): the active leg solid, the coming ones dashed, the flown ones
+	 * faded; numbered points only for the selected drone. A GOTO is its target alone.
+	 */
+	function drawReplayRoute(entry, session) {
+		const { droneId, outside, status } = entry.state;
+		const route = outside ? null : session.routeAt(droneId);
+		const selected = droneId === selectedDroneId;
+		const key = route && `${route.commandId}|${route.from}|${status?.missionSeq ?? ''}|${selected}`;
+		if (entry.routeKey === key) {
+			return;
+		}
+		entry.routeKey = key;
+		if (entry.route) {
+			replayed.routeLayer.removeLayer(entry.route);
+			entry.route = null;
+		}
+		if (!route) {
+			return;
+		}
+		entry.route = L.layerGroup().addTo(replayed.routeLayer);
+		const color = droneColor(droneId);
+		const styles = {
+			active: { weight: 2.5, opacity: 0.95 },
+			next: { weight: 1.5, opacity: 0.8, dashArray: '6 4' },
+			done: { weight: 1.5, opacity: 0.3 },
+		};
+		ReplayLogic.routeLegs(route, status?.missionSeq ?? null).forEach(({ from, to, kind }) => {
+			L.polyline([route.waypoints[from].slice(0, 2), route.waypoints[to].slice(0, 2)],
+				{ ...styles[kind], color, interactive: false }).addTo(entry.route);
+		});
+		if (route.type === 'GOTO') {
+			createTargetMarker(droneId, L.latLng(route.waypoints[0][0], route.waypoints[0][1]), entry.route);
+		} else if (selected) {
+			route.waypoints.forEach((point, i) => {
+				L.marker(point.slice(0, 2), { interactive: false, keyboard: false, zIndexOffset: -500, icon: L.divIcon({
+					className: 'mission-point-marker', html: `<div class="mission-point">${i + 1}</div>`,
+					iconSize: [22, 22], iconAnchor: [11, 11],
+				}) }).addTo(entry.route);
+			});
+		}
+	}
+
+	function drawReplayHome(entry, session) {
+		const { droneId, outside } = entry.state;
+		const home = outside ? null : session.homeAt(droneId);
+		const key = home && `${home.lat}|${home.lon}`;
+		if (entry.homeKey === key) {
+			return;
+		}
+		entry.homeKey = key;
+		if (entry.home) {
+			replayed.routeLayer.removeLayer(entry.home);
+			entry.home = null;
+		}
+		if (home) {
+			entry.home = L.marker([home.lat, home.lon], { keyboard: false, zIndexOffset: -1000,
+				title: `${label(droneId)} · kalkış noktası (home)`,
+				icon: L.divIcon({ className: 'home-mark', html: icon('home'), iconSize: [16, 16], iconAnchor: [8, 8] }),
+			}).addTo(replayed.routeLayer);
+		}
 	}
 
 	// --- Trails ------------------------------------------------------------------
@@ -2516,7 +2851,7 @@
 			lineCap: 'round',
 			lineJoin: 'round',
 			interactive: false,
-		}).addTo(trailLayer);
+		}).addTo(live.trailLayer);
 		// Does nothing while the trails are hidden; showing them again re-adds the
 		// pieces in creation order, which is also oldest to newest.
 		line.bringToFront();
@@ -2541,7 +2876,7 @@
 				return;
 			}
 			if (drop === segment.points.length) {
-				trailLayer.removeLayer(segment.line);
+				live.trailLayer.removeLayer(segment.line);
 				entry.segments.shift();
 				continue;
 			}
@@ -2558,7 +2893,7 @@
 
 	function clearAllTrails() {
 		drones.forEach((entry) => {
-			entry.segments.forEach((segment) => trailLayer.removeLayer(segment.line));
+			entry.segments.forEach((segment) => live.trailLayer.removeLayer(segment.line));
 			entry.segments = [];
 		});
 	}
@@ -2626,7 +2961,7 @@
 	setInterval(updateAlarmDurations, ALARM_DURATION_REFRESH_MS);
 	// The live seconds, the stale age and a lost feed (CONFLICT_FEED_TIMEOUT_MS) show without a new message.
 	setInterval(() => {
-		if (conflicts.length > 0 || conflictDrawings.size > 0) {
+		if (conflicts.length > 0 || live.conflictDrawings.size > 0) {
 			refreshConflicts();
 		}
 	}, ALARM_DURATION_REFRESH_MS);

@@ -48,6 +48,14 @@ const tests = {
 		});
 	},
 
+	'an operation can be replayed once it was started, whatever became of it'() {
+		assertEqual(['ACTIVE', 'PAUSED', 'COMPLETED', 'ABORTED'].map((s) => Logic.replayBlockReason(operation(s))),
+			[null, null, null, null], 'started');
+		assertEqual(Logic.replayBlockReason(operation('PLANNED')), 'Operasyon henüz başlatılmadı, kayıtlı uçuş yok', 'planned');
+		assertEqual(Logic.replayBlockReason(operation('ABORTED', { startedAt: null })),
+			'Operasyon hiç başlatılmadı, kayıtlı uçuş yok', 'aborted before the start');
+	},
+
 	'only what is active, paused or aborted stands out, and only a step forward is the main button'() {
 		const statuses = Object.keys(Logic.STATUS_LABELS);
 		assertEqual(statuses.map((s) => Logic.STATUS_BADGES[s] ?? 'neutral'),
